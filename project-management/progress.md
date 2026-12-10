@@ -6,17 +6,17 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 0: Foundation (in progress) |
-| Next task | T0.4 (needs ADR), then close T0.8 |
+| Current phase | Phase 1: Passthrough proxy with streaming (not started) |
+| Next task | T1.0 (Ollama host ADR, from T0.4), then T1.1 |
 | Last release | none |
-| Blockers | T0.4: ADR superseding ADR-002 (Ollama in WSL, CPU only); `make` and real `.env` not visible from the Claude Code shell |
+| Blockers | T1.0 needs the owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
 
 ## Phase tracker
 
 | Phase | Status | Started | Finished | Notes |
 | --- | --- | --- | --- | --- |
-| 0 Foundation | In progress | 2026-12-10 | | |
+| 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Not started | | | |
 | 2 Tenants and limits | Not started | | | |
 | 3 Guardrails | Not started | | | |
@@ -42,13 +42,16 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 ## Log
 
-### 2026-12-10 (T0.8, in progress)
+### 2026-12-10 (Phase 0 closed)
+- Owner deferred T0.4 (Ollama host, VRAM/CPU check) to Phase 1 as T1.0 and closed Phase 0. Exit evidence: fresh clone of `5deb396` passes the `make up` and `make test` recipes; CI green on the same commit.
+- Caveats carried forward: the Makefile itself has not been executed through `make` (not on this shell's PATH); `f428eac`/`2491a10` and this commit are local until pushed from the owner's terminal.
+
+### 2026-12-10 (T0.8)
 - Fresh clone of GitHub `main` (`5deb396`) into a scratch dir, throwaway `.env` with dummy Postgres values, `COMPOSE_PROJECT_NAME=scg-fresh` to keep it off the real volumes.
 - `make up` recipe: redis 7.4.12, qdrant v1.20.3, postgres 16.16 all `healthy`. `make test` recipe: 17 passed. Lint and `mypy --strict` also clean in the clone. `make down` recipe removed the containers.
 - The three throwaway `scg-fresh_*` volumes were deleted with the owner's OK.
 - Recipes were run directly because `make` is not on the Claude Code shell's PATH; the owner should run `make up && make test` once to exercise the Makefile itself.
 - CI green on `5deb396` (see T0.6).
-- **Phase 0 not closed:** T0.4 is still open (Ollama-in-WSL ADR superseding ADR-002, VRAM/CPU check). Close Phase 0 after T0.4, or when the owner defers T0.4 explicitly.
 
 ### 2026-12-10 (T0.7)
 - Reviewed requirements.md, design.md, ADR-001, ADR-002 against Phase 0 reality, then ran `docs-sync-checker`.

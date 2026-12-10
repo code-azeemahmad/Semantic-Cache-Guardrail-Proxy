@@ -9,14 +9,15 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T0.1 Create repo, WSL2 checkout under `~/semantic-gateway` (actual: `~/projects/Semantic-Cache-Guardrail-Proxy`), `core.autocrlf input`; commit this doc set
 - [x] T0.2 `uv init proxy`; add runtime and dev deps (incl. pytest-cov); record pins in `docs/tech-stack.md`
 - [x] T0.3 `deploy/compose.yaml`: Redis 7, Qdrant ≥ 1.11 pinned, Postgres 16, named volumes, healthchecks
-- [ ] T0.4 Set Ollama env vars; `ollama list`; `host.docker.internal` check from a container; `ollama ps` (record VRAM result in progress.md)
+- [ ] T0.4 Set Ollama env vars; `ollama list`; `host.docker.internal` check from a container; `ollama ps` (record VRAM result in progress.md) — **deferred to Phase 1 as T1.0** (owner, 2026-12-10)
 - [x] T0.5 `.env.example`, `config.py` (pydantic-settings), Makefile targets, `.pre-commit-config.yaml` (ruff, mypy, gitleaks)
 - [x] T0.6 CI workflow: lint + unit tests
 - [x] T0.7 Review requirements.md, design.md, ADR-001, ADR-002 against reality
-- [~] T0.8 **(exit)** Fresh clone: `make up && make test`; CI green
+- [x] T0.8 **(exit)** Fresh clone: `make up && make test`; CI green
 
 ## Phase 1: Passthrough proxy with streaming (1.5 d)
 
+- [ ] T1.0 (from T0.4) Ollama host: owner writes the ADR superseding ADR-002 (Ollama in WSL2, CPU only); Ollama env vars; container → Ollama reachability (`host.docker.internal` or WSL IP); `ollama ps` and CPU latency check, revisit `TTFT_TIMEOUT_S`; record in progress.md
 - [ ] T1.1 App factory + lifespan with shared `httpx.AsyncClient` (2 s / 120 s / pool 20)
 - [ ] T1.2 Chat request schema (validation rules from api.md) and `GatewayError` + handler
 - [ ] T1.3 `ModelProvider` protocol and Ollama provider (non-stream + stream, `include_usage` always)
