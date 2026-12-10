@@ -23,6 +23,7 @@ from gateway.auth.key_cache import RedisKeyCache
 from gateway.auth.key_directory import PostgresKeyDirectory
 from gateway.auth.lookup import Authenticator
 from gateway.auth.tenant_store import PostgresTenantDirectory, RedisTenantCache
+from gateway.cache.exact import ExactCache
 from gateway.config import Settings, get_settings
 from gateway.db.session import build_engine, build_sessionmaker
 from gateway.guardrails.pii import PiiDetectorError, shared_pii_detector
@@ -112,11 +113,14 @@ def create_app(
     authenticator: Authenticator | None = None,
     rate_gate: RateLimitGate | None = None,
     guards: GuardRunner | None = None,
+    exact_cache: ExactCache | None = None,
 ) -> FastAPI:
     """Build the app; `provider`, `authenticator`, `rate_gate` and `guards` replace the real
     ones (tests, fakes). Without an injected authenticator the lifespan builds Redis, Postgres,
     the authenticator and (unless injected) the rate gate. Unless injected, the lifespan builds
-    the guard runner on the process-wide PII detector (loaded once, then shared)."""
+    the guard runner on the process-wide PII detector (loaded once, then shared). The L1
+    cache uses the lifespan's Redis; with an injected authenticator it is off unless
+    `exact_cache` is given."""
     resolved = settings if settings is not None else get_settings()
     configure_logging(resolved)
 
@@ -146,6 +150,8 @@ def create_app(
                 )
                 if rate_gate is None:
                     app.state.rate_gate = await build_rate_gate(redis)
+                if exact_cache is None:
+                    app.state.exact_cache = ExactCache(redis)
             app.state.http_client = build_http_client(resolved)
             stack.push_async_callback(app.state.http_client.aclose)
             if provider is None:
@@ -164,6 +170,8 @@ def create_app(
         app.state.rate_gate = rate_gate
     if guards is not None:
         app.state.guards = guards
+    if exact_cache is not None:
+        app.state.exact_cache = exact_cache
     install_error_handlers(app)
     app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)

@@ -36,6 +36,15 @@ def chunk_text(chunk: ChatChunk) -> str:
     return content if isinstance(content, str) else ""
 
 
+def chunk_finish_reason(chunk: ChatChunk) -> str | None:
+    """The finish reason a chunk reports, if any."""
+    choices = chunk.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return None
+    reason = choices[0].get("finish_reason")
+    return reason if isinstance(reason, str) else None
+
+
 def chunk_usage(chunk: ChatChunk) -> Usage | None:
     """The usage a chunk reports, if it reports a well-formed one."""
     usage = chunk.get("usage")

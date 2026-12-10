@@ -91,7 +91,7 @@ Indexes: `(tenant_id, created_at DESC)` for the log view; `(created_at)` for pru
 | `rl:{tenant}` | hash | 2x full-refill time (`2 * burst / (rpm / 60000)` ms) | `tokens` (float), `ts` (ms); written only by `token_bucket.lua` |
 | `budget:{tenant}:{yyyymmdd}` | integer | 48 h | Tokens used today (reserved + reconciled) |
 | `exact:{tenant}:{ns}:{sha256}` | JSON string | `exact_ttl_seconds` | `{answer, model, usage: {prompt_tokens, completion_tokens}, created_at}` (`CachedAnswer`: answer non-empty, `model` the resolved model, `created_at` unix seconds; extra fields rejected, an invalid value is deleted on read and is a miss). Never the prompt |
-| `tenant:{tenant}` | JSON string | 300 s | `{status, policy}` ([ADR-009](decisions/ADR-009-immediate-tenant-state.md)); request path fills it with SET NX, admin PATCH/PUT overwrite it |
+| `tenant:{tenant}` | JSON string | 300 s | `{status, cache_ns, policy}` (`cache_ns` required, ≥ 1: an entry written before it existed fails validation, is deleted and re-read from Postgres) ([ADR-009](decisions/ADR-009-immediate-tenant-state.md)); request path fills it with SET NX, admin PATCH/PUT overwrite it |
 | `apikey:{hash}` | JSON string | 300 s | `{tenant_id, key_id, revoked}` (`KeyRecord`, extra fields rejected; an invalid value is deleted and treated as a miss). Written on a Postgres hit with SET NX, including revoked keys; never for unknown keys. The revoke route overwrites it with a revoked record (no NX) |
 
 Every key includes the tenant (the key cache is keyed by hash, which maps to exactly one tenant). Redis JSON values are validated with Pydantic models on read. Key hashing rules: [design.md §4](design.md#4-cache-keys).

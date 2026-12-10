@@ -7,7 +7,7 @@ import structlog
 from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 
-import gateway.api.chat as chat_module
+import gateway.api.upstream as upstream_module
 from gateway.config import Settings
 from gateway.main import create_app
 from gateway.providers.base import (
@@ -201,7 +201,7 @@ def test_error_after_first_chunk_becomes_final_error_event() -> None:
 def test_keep_alive_comments_while_waiting_for_first_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(chat_module, "KEEPALIVE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(upstream_module, "KEEPALIVE_INTERVAL_S", 0.05)
     provider = FakeProvider(script=[Sleep(0.3), *HAPPY])
 
     response = post(provider, stream=True)
@@ -214,7 +214,7 @@ def test_keep_alive_comments_while_waiting_for_first_token(
 
 
 def test_slow_first_chunk_then_error_is_an_error_event(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(chat_module, "KEEPALIVE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(upstream_module, "KEEPALIVE_INTERVAL_S", 0.05)
     provider = FakeProvider(script=[Sleep(0.2), ProviderTimeoutError("x")])
 
     response = post(provider, stream=True)
@@ -306,7 +306,7 @@ async def test_missing_provider_is_a_500() -> None:
 def test_stream_always_closes_the_upstream_generator(
     monkeypatch: pytest.MonkeyPatch, script: list[Any]
 ) -> None:
-    monkeypatch.setattr(chat_module, "KEEPALIVE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(upstream_module, "KEEPALIVE_INTERVAL_S", 0.05)
     provider = FakeProvider(script=script)
 
     post(provider, stream=True)

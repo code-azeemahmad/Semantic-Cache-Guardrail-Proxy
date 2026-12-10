@@ -7,8 +7,8 @@ from unittest.mock import patch
 import pytest
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 
-from gateway.api.chat import _completion_json
 from gateway.api.sse import DONE
+from gateway.api.upstream import completion_json as relay_json
 from gateway.cache.exact import CachedAnswer, CachedUsage
 from gateway.cache.replay import CHUNK_CHARS, completion_json, replay_events, split_text
 from gateway.providers.base import ChatResult, Usage
@@ -134,8 +134,8 @@ def test_json_body_matches_the_relay_format_for_the_same_answer() -> None:
         finish_reason="stop",
         usage=Usage(prompt_tokens=12, completion_tokens=18),
     )
-    with patch("gateway.api.chat.time.time", return_value=CREATED):
-        relayed = _completion_json(result, COMPLETION_ID, MODEL)
+    with patch("gateway.api.upstream.time.time", return_value=CREATED):
+        relayed = relay_json(result, COMPLETION_ID, MODEL)
 
     assert completion_json(ANSWER, COMPLETION_ID, MODEL, CREATED) == relayed
 

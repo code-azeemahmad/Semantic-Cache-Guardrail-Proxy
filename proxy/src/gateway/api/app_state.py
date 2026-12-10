@@ -1,0 +1,43 @@
+"""Shared objects the app factory puts on `app.state` (built in the lifespan, or injected)."""
+
+from fastapi import Request
+
+from gateway.cache.exact import ExactCache
+from gateway.config import Settings
+from gateway.guardrails.runner import GuardRunner
+from gateway.providers.base import ModelProvider
+from gateway.ratelimit.gate import RateLimitGate
+
+
+def settings(request: Request) -> Settings:
+    settings = getattr(request.app.state, "settings", None)
+    if not isinstance(settings, Settings):
+        raise RuntimeError("app settings missing: build the app with create_app()")
+    return settings
+
+
+def provider(request: Request) -> ModelProvider:
+    provider = getattr(request.app.state, "provider", None)
+    if not isinstance(provider, ModelProvider):
+        raise RuntimeError("model provider missing: the app lifespan has not started")
+    return provider
+
+
+def rate_gate(request: Request) -> RateLimitGate:
+    gate = getattr(request.app.state, "rate_gate", None)
+    if not isinstance(gate, RateLimitGate):
+        raise RuntimeError("rate limiter missing: the app lifespan has not started")
+    return gate
+
+
+def guards(request: Request) -> GuardRunner:
+    guards = getattr(request.app.state, "guards", None)
+    if guards is None:
+        raise RuntimeError("guard runner missing: the app lifespan has not started")
+    return guards  # type: ignore[no-any-return]
+
+
+def exact_cache(request: Request) -> ExactCache | None:
+    """The L1 store, or None when the app runs without Redis (L1 is skipped)."""
+    cache = getattr(request.app.state, "exact_cache", None)
+    return cache if isinstance(cache, ExactCache) else None

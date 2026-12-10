@@ -37,8 +37,10 @@ class PostgresTenantDirectory:
             raise StoreUnavailableError from exc
         if row is None:
             return None
-        status, policy = row
+        status, cache_ns, policy = row
         try:
-            return TenantState.model_validate({"status": status, "policy": policy})
+            return TenantState.model_validate(
+                {"status": status, "cache_ns": cache_ns, "policy": policy}
+            )
         except ValidationError as exc:  # a row the gateway cannot read is not a usable policy
             raise StoreUnavailableError from exc

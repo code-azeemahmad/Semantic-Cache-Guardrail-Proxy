@@ -7,7 +7,7 @@ overwrite it after the Postgres commit, so changes apply on the next request.
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 TENANT_STATE_TTL_S = 300
 
@@ -38,6 +38,9 @@ class TenantState(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     status: Literal["active", "suspended"]
+    # L1 keys include it; a flush increments it. Required, so an entry cached before it was
+    # added fails validation and is re-read from Postgres instead of guessing a namespace.
+    cache_ns: int = Field(ge=1)
     policy: TenantPolicy
 
 

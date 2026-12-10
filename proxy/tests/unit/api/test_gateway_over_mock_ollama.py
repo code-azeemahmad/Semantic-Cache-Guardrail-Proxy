@@ -12,7 +12,7 @@ import httpx
 import pytest
 from openai import AsyncOpenAI
 
-import gateway.api.chat as chat_module
+import gateway.api.upstream as upstream_module
 from gateway.config import Settings
 from gateway.main import create_app
 from tests.fakes.auth import AUTH_HEADERS, TEST_KEY, make_authenticator
@@ -102,4 +102,4 @@ async def test_upstream_failures_reach_the_client_as_openai_errors(
 
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "overloaded"
-    assert response.headers["retry-after"] == str(chat_module.UPSTREAM_RETRY_AFTER_S)
+    assert response.headers["retry-after"] == str(upstream_module.UPSTREAM_RETRY_AFTER_S)

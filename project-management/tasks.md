@@ -60,7 +60,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T4.1 `cache/keys.py`: NFC (ADR-014, was NFKC), trim, collapse whitespace, keep case; every message with its role; canonical JSON params; unit tests
 - [x] T4.2 `pipeline/eligibility.py` pure `(eligible, reason)`; unit tests per rule
 - [x] T4.3 `cache/exact.py` with TTL and namespace; `cache/replay.py` (SSE + JSON)
-- [ ] T4.4 Orchestrator v1 (auth → limits → guards → eligibility → L1 → upstream → write); `X-Cache`; bypass/refresh
+- [x] T4.4 Orchestrator v1 (auth → limits → guards → eligibility → L1 → upstream → write); `X-Cache`; bypass/refresh
 - [ ] T4.5 `/admin/tenants/{id}/cache/flush`
 - [ ] T4.6 **(exit)** HIT-L1 p95 < 15 ms; whitespace variants match; max_tokens/system change misses; interrupted stream never cached; SDK parses replay
 

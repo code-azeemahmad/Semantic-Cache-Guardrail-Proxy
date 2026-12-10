@@ -8,25 +8,27 @@ import asyncio
 import json
 from typing import Any
 
+import fakeredis
 import pytest
 import structlog
 
-import gateway.api.chat as chat_module
+import gateway.api.upstream as upstream_module
 from gateway.api.relay import Relay, client_gone, watch_disconnect
 from gateway.api.schemas import ChatCompletionRequest
+from gateway.cache.exact import ExactCache
 from gateway.config import Settings
 from gateway.main import create_app
 from gateway.providers.base import ChatResult
 from tests.fakes.auth import AUTH_HEADERS, make_authenticator
 from tests.fakes.guards import make_guards
 from tests.fakes.ratelimit import RecordingLimiter, make_rate_gate
-from tests.unit.api.fake_provider import FakeProvider, Sleep, chunk
+from tests.unit.api.fake_provider import FakeProvider, Sleep, chunk, usage_chunk
 from tests.unit.api.log_helpers import events_of
 
 RELEASE_DEADLINE_S = 1.0  # T1.9 exit: 0 open upstream streams within 1 s of a disconnect
 STALL = Sleep(30)  # upstream that would hold the stream open far past the deadline
 BODY = {"model": "default", "stream": True, "messages": [{"role": "user", "content": "hi"}]}
-to_err = chat_module.to_gateway_error
+to_err = upstream_module.to_gateway_error
 
 
 def settings() -> Settings:
@@ -80,6 +82,7 @@ async def run(
     client: Client,
     spec_version: str = "2.3",
     limiter: RecordingLimiter | None = None,
+    exact_cache: ExactCache | None = None,
 ) -> list[dict[str, Any]]:
     """Run one request; returns its logs (captured after create_app reconfigures structlog)."""
     app = create_app(
@@ -88,6 +91,7 @@ async def run(
         authenticator=make_authenticator(),
         rate_gate=make_rate_gate(limiter),
         guards=make_guards(),
+        exact_cache=exact_cache,
     )
     scope = {
         "type": "http",
@@ -115,7 +119,7 @@ async def run(
 
 @pytest.fixture
 def fast_keepalive(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(chat_module, "KEEPALIVE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(upstream_module, "KEEPALIVE_INTERVAL_S", 0.05)
 
 
 @pytest.mark.usefixtures("fast_keepalive")
@@ -149,7 +153,7 @@ async def test_disconnect_before_the_response_starts_closes_the_upstream_within_
     logs = await run(provider, client)
 
     assert provider.closed
-    assert client.status in (None, chat_module.CLIENT_CLOSED_REQUEST)
+    assert client.status in (None, upstream_module.CLIENT_CLOSED_REQUEST)
     assert events_of(logs) == ["client_disconnected"]
 
 
@@ -321,3 +325,35 @@ async def test_slow_settlement_runs_after_the_upstream_is_closed() -> None:
     await run(provider, Client(disconnect_after=1), limiter=limiter)
 
     assert closed_when_settling == [True]
+
+
+CACHEABLE = {
+    "model": "default",
+    "messages": [{"role": "user", "content": "What is the capital of France?"}],
+    "temperature": 0,
+    "stream": True,
+}
+
+
+def cached_entries(server: fakeredis.FakeServer) -> list[str]:
+    return list(fakeredis.FakeRedis(server=server, decode_responses=True).keys("exact:*"))
+
+
+async def test_a_mid_stream_disconnect_is_never_cached() -> None:
+    server = fakeredis.FakeServer()
+    cache = ExactCache(fakeredis.FakeAsyncRedis(server=server, decode_responses=True))
+    script = [chunk("The capital "), Sleep(0.2), chunk("is Paris.", finish="stop"), usage_chunk()]
+
+    await run(FakeProvider(script=script), Client(1, body=CACHEABLE), exact_cache=cache)
+
+    assert cached_entries(server) == []
+
+
+async def test_the_same_stream_read_to_the_end_is_cached() -> None:
+    server = fakeredis.FakeServer()
+    cache = ExactCache(fakeredis.FakeAsyncRedis(server=server, decode_responses=True))
+    script = [chunk("The capital "), Sleep(0.05), chunk("is Paris.", finish="stop"), usage_chunk()]
+
+    await run(FakeProvider(script=script), Client(10_000, body=CACHEABLE), exact_cache=cache)
+
+    assert len(cached_entries(server)) == 1

@@ -48,6 +48,16 @@ class Relay:
         self.usage: Usage | None = None
         self.text_chars = 0
         self.produced = False  # at least one upstream chunk arrived
+        # For the cache write (design step 13). The answer is user-facing text: never log it.
+        self._parts: list[str] = []
+        self.finish_reason: str | None = None
+        self.completed = False  # `[DONE]` was sent and the stream ended normally
+        self.client_gone = False  # set by RelayResponse when the client disconnected
+
+    @property
+    def answer(self) -> str:
+        """The text relayed so far."""
+        return "".join(self._parts)
 
     def first_arrived(self) -> bool:
         """True if the first upstream read returned a chunk."""
@@ -55,7 +65,13 @@ class Relay:
 
     def _account(self, chunk: ChatChunk) -> None:
         self.produced = True
-        self.text_chars += len(sse.chunk_text(chunk))
+        text = sse.chunk_text(chunk)
+        self.text_chars += len(text)
+        if text:
+            self._parts.append(text)
+        finish_reason = sse.chunk_finish_reason(chunk)
+        if finish_reason is not None:
+            self.finish_reason = finish_reason
         usage = sse.chunk_usage(chunk)
         if usage is not None:
             self.usage = usage
@@ -116,6 +132,7 @@ class Relay:
                 chunk = await anext(self._upstream, None)
             self.finished = True
             yield sse.DONE
+            self.completed = True  # resumed after [DONE]: the server asked for more, so sent
         except ProviderError as exc:
             logger.warning("upstream_stream_error", error_class=type(exc).__name__)
             self.finished = True
@@ -159,15 +176,20 @@ class RelayResponse(StreamingResponse):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         async def watched_receive() -> Message:
             message = await receive()
-            if message["type"] == "http.disconnect":
+            # After the last byte the server reports a disconnect too: that is not a client
+            # leaving mid-answer, so it must not veto the cache write.
+            if message["type"] == "http.disconnect" and not self._relay.completed:
                 self._client_gone = True
             return message
 
         try:
             await super().__call__(scope, watched_receive, send)
         except (OSError, ClientDisconnect):  # ASGI spec >= 2.4 servers report it via send
-            self._client_gone = True  # nobody to answer: not an error for the catch-all
+            # nobody to answer: not an error for the catch-all; after completion, not a leave
+            if not self._relay.completed:
+                self._client_gone = True
         finally:
+            self._relay.client_gone = self._client_gone
             with anyio.CancelScope(shield=True):
                 await self._events.aclose()  # runs the relay's finally if it is parked at yield
                 await self._relay.release()  # covers a body that never started

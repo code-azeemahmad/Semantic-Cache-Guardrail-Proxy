@@ -1,11 +1,15 @@
 """Tenant status and policy on every request (ADR-009, docs/design.md step 3)."""
 
+import json
+
+import fakeredis
 import pytest
 
 from gateway.api.admin_schemas import PolicyIn
 from gateway.api.errors import AuthenticationError, OverloadedError, TenantSuspendedError
 from gateway.auth.lookup import KeyRecord
 from gateway.auth.tenant_state import TENANT_STATE_TTL_S, TenantPolicy, TenantState, tenant_key
+from gateway.auth.tenant_store import RedisTenantCache
 from gateway.db.models import Policy
 from tests.fakes.auth import (
     ACTIVE,
@@ -21,7 +25,7 @@ from tests.fakes.auth import (
 )
 
 BEARER = f"Bearer {TEST_KEY}"
-SUSPENDED = TenantState(status="suspended", policy=DEFAULT_POLICY)
+SUSPENDED = TenantState(status="suspended", cache_ns=1, policy=DEFAULT_POLICY)
 TENANT = str(TEST_TENANT_ID)
 
 
@@ -127,3 +131,44 @@ def test_state_json_is_strict() -> None:
         )
     with pytest.raises(ValueError):
         TenantState.model_validate_json('{"status": "active"}')
+
+
+def test_state_without_a_cache_namespace_is_invalid_so_old_entries_are_misses() -> None:
+    old_entry = ACTIVE.model_dump(exclude={"cache_ns"})
+
+    with pytest.raises(ValueError):
+        TenantState.model_validate(old_entry)
+
+
+@pytest.mark.parametrize("ns", [0, -1])
+def test_cache_namespace_is_at_least_one(ns: int) -> None:
+    with pytest.raises(ValueError):
+        TenantState(status="active", cache_ns=ns, policy=DEFAULT_POLICY)
+
+
+async def test_principal_carries_the_tenant_cache_namespace() -> None:
+    cache, directory = tenant_stores(ACTIVE.model_copy(update={"cache_ns": 7}))
+
+    principal = await make_authenticator(
+        tenant_cache=cache, tenant_directory=directory
+    ).authenticate(BEARER)
+
+    assert principal.cache_ns == 7
+
+
+async def test_an_old_redis_entry_without_cache_ns_is_deleted_and_reread() -> None:
+    server = fakeredis.FakeServer()
+    redis = fakeredis.FakeAsyncRedis(server=server, decode_responses=True)
+    old = ACTIVE.model_dump(mode="json", exclude={"cache_ns"})
+    await redis.set(f"tenant:{TEST_TENANT_ID}", json.dumps(old), ex=TENANT_STATE_TTL_S)
+    directory = InMemoryTenantDirectory()
+    directory.add(TEST_TENANT_ID, ACTIVE.model_copy(update={"cache_ns": 5}))
+
+    principal = await make_authenticator(
+        tenant_cache=RedisTenantCache(redis), tenant_directory=directory
+    ).authenticate(BEARER)
+
+    assert principal.cache_ns == 5
+    assert directory.finds == 1
+    rewritten = TenantState.model_validate_json(await redis.get(f"tenant:{TEST_TENANT_ID}"))
+    assert rewritten.cache_ns == 5

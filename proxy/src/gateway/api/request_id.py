@@ -6,8 +6,9 @@ A valid incoming `X-Request-Id` UUID is kept only as `client_request_id` (logs, 
 state) for correlation; anything else is ignored, so no client text reaches logs/headers.
 
 Also writes the access line, `request_completed` (method, route template, status,
-duration). It replaces uvicorn's access log, which carries the client IP and the raw query
-string; the route template keeps client-chosen path text out of the logs too.
+duration up to the last response byte). It replaces uvicorn's access log, which carries the
+client IP and the raw query string; the route template keeps client-chosen path text out of
+the logs too.
 """
 
 import time
@@ -22,7 +23,8 @@ KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPT
 OTHER_METHOD = "OTHER"  # the method is a client-chosen token
 MS_PER_S = 1000
 
-PRINCIPAL_LOG_FIELDS = ("tenant_id", "key_id")
+# Bound during a request (auth: tenant and key; orchestrator: cache outcome).
+REQUEST_LOG_FIELDS = ("tenant_id", "key_id", "cache_status")
 logger = structlog.get_logger(__name__)
 
 
@@ -67,14 +69,19 @@ class RequestIdMiddleware:
 
         status: int | None = None
         started = time.perf_counter()
+        # When the last body byte went out: work after it (background tasks, the cache write
+        # in a stream's finish hook) is not the client's wait and must not skew latency.
+        ended: float | None = None
 
         async def send_with_id(message: Message) -> None:
-            nonlocal status
+            nonlocal status, ended
             if message["type"] == "http.response.start":
                 status = message["status"]
                 kept = [(k, v) for k, v in message.get("headers", []) if k.lower() != HEADER]
                 message = {**message, "headers": [*kept, (HEADER, request_id.encode())]}
             await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                ended = time.perf_counter()
 
         with structlog.contextvars.bound_contextvars(**context):
             try:
@@ -85,7 +92,7 @@ class RequestIdMiddleware:
                     method=_method(scope),
                     path=_route_template(scope),
                     status=status,
-                    duration_ms=round((time.perf_counter() - started) * MS_PER_S, 1),
+                    duration_ms=round(((ended or time.perf_counter()) - started) * MS_PER_S, 1),
                 )
-                # Bound by auth (api/auth.py); never let them outlive this request's context.
-                structlog.contextvars.unbind_contextvars(*PRINCIPAL_LOG_FIELDS)
+                # Bound by auth and the orchestrator; never let them outlive this request's context.
+                structlog.contextvars.unbind_contextvars(*REQUEST_LOG_FIELDS)

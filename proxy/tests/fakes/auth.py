@@ -37,7 +37,7 @@ DEFAULT_POLICY = TenantPolicy(
     semantic_ttl_seconds=86400,
     output_mode="streaming",
 )
-ACTIVE = TenantState(status="active", policy=DEFAULT_POLICY)
+ACTIVE = TenantState(status="active", cache_ns=1, policy=DEFAULT_POLICY)
 
 
 @dataclass

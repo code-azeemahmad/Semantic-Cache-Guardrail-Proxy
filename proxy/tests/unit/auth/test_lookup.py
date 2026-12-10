@@ -21,7 +21,9 @@ from tests.fakes.auth import (
 )
 
 BEARER = f"Bearer {TEST_KEY}"
-EXPECTED = Principal(tenant_id=TEST_TENANT_ID, key_id=TEST_KEY_ID, policy=DEFAULT_POLICY)
+EXPECTED = Principal(
+    tenant_id=TEST_TENANT_ID, key_id=TEST_KEY_ID, cache_ns=1, policy=DEFAULT_POLICY
+)
 
 
 def stores() -> tuple[InMemoryKeyCache, InMemoryKeyDirectory]:

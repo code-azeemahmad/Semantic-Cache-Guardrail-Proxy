@@ -1,0 +1,205 @@
+"""Calling the model and settling the budget (docs/design.md steps 11 and 14).
+
+Streaming: the relay waits up to KEEPALIVE_INTERVAL_S for the first upstream chunk. Errors
+inside that window are real HTTP errors; after it the response has started (keep-alive
+comments), so later errors become a final `data: {"error": ...}` event without `[DONE]`.
+Lifecycle and disconnect handling live in `api/relay.py`. Step order lives in
+`pipeline/orchestrator.py`; fallback, breaker and TTFT/total timeouts arrive in Phase 6.
+"""
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import anyio
+import structlog
+from fastapi import Request
+from fastapi.responses import Response
+
+from gateway.api.errors import (
+    GatewayError,
+    OverloadedError,
+    UpstreamError,
+    UpstreamTimeoutError,
+    UpstreamUnavailableError,
+)
+from gateway.api.relay import (
+    CLIENT_CLOSED_REQUEST,
+    Relay,
+    RelayResponse,
+    client_gone,
+    retrieve_exception,
+    watch_disconnect,
+)
+from gateway.api.schemas import ChatCompletionRequest
+from gateway.providers.base import (
+    OVERLOADED_STATUS,
+    ChatResult,
+    ModelProvider,
+    ProviderConnectionError,
+    ProviderError,
+    ProviderHTTPError,
+    ProviderTimeoutError,
+)
+from gateway.ratelimit.gate import RateLimitGate
+from gateway.ratelimit.limiter import Decision
+from gateway.ratelimit.tokens import actual_tokens
+
+logger = structlog.get_logger(__name__)
+
+KEEPALIVE_INTERVAL_S = 15.0
+UPSTREAM_RETRY_AFTER_S = 5
+
+
+class Budget:
+    """One admitted request's reservation, settled exactly once (design step 14)."""
+
+    def __init__(self, gate: RateLimitGate, decision: Decision, prompt_estimate: int) -> None:
+        self._gate = gate
+        self._decision = decision
+        self._prompt_estimate = prompt_estimate
+        self._settled = False
+
+    async def settle(self, actual: int) -> None:
+        if self._settled:
+            return
+        self._settled = True
+        with anyio.CancelScope(shield=True):  # a disconnect must not skip the refund
+            await self._gate.settle(self._decision, actual)
+
+    async def settle_result(self, result: ChatResult) -> None:
+        try:
+            actual = actual_tokens(result.usage, self._prompt_estimate, len(result.content))
+        except ValueError:  # malformed upstream usage (e.g. negative): estimate instead
+            actual = actual_tokens(None, self._prompt_estimate, len(result.content))
+        await self.settle(actual)
+
+    async def settle_relay(self, relay: Relay) -> None:
+        """A stream whose first chunk arrived was produced, even if the client never read it."""
+        produced = relay.produced or relay.first_arrived()
+        await self.settle(
+            actual_tokens(relay.usage, self._prompt_estimate, relay.text_chars, produced=produced)
+        )
+
+    async def settle_failure(self, exc: BaseException) -> None:
+        """A failed call: a timeout means the model worked on the prompt (charge that);
+        anything else (refused connection, overload, bug, cancellation) produced nothing."""
+        timed_out = isinstance(exc, UpstreamTimeoutError)
+        await self.settle(self._prompt_estimate if timed_out else 0)
+
+    async def settle_cancelled(self) -> None:
+        """The client left during the call: the model read the prompt; charge that."""
+        await self.settle(self._prompt_estimate)
+
+
+def to_gateway_error(exc: ProviderError) -> GatewayError:
+    """Map a provider failure to the documented HTTP error (docs/api.md section 4)."""
+    if isinstance(exc, ProviderConnectionError):
+        return UpstreamUnavailableError(retry_after_s=UPSTREAM_RETRY_AFTER_S)
+    if isinstance(exc, ProviderTimeoutError):
+        return UpstreamTimeoutError()
+    if isinstance(exc, ProviderHTTPError) and exc.status_code == OVERLOADED_STATUS:
+        return OverloadedError(retry_after_s=UPSTREAM_RETRY_AFTER_S)
+    return UpstreamError()
+
+
+def completion_json(result: ChatResult, completion_id: str, model: str) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "id": completion_id,
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": result.content},
+                "finish_reason": result.finish_reason,
+            }
+        ],
+    }
+    if result.usage is not None:
+        body["usage"] = {
+            "prompt_tokens": result.usage.prompt_tokens,
+            "completion_tokens": result.usage.completion_tokens,
+            "total_tokens": result.usage.prompt_tokens + result.usage.completion_tokens,
+        }
+    return body
+
+
+def client_closed() -> Response:
+    """Nobody is listening any more: uvicorn drops this response and logs no access line."""
+    logger.info("client_disconnected", status=CLIENT_CLOSED_REQUEST)
+    return Response(status_code=CLIENT_CLOSED_REQUEST)
+
+
+async def complete(
+    request: Request, provider: ModelProvider, body: ChatCompletionRequest, model: str
+) -> ChatResult | None:
+    """Non-stream call to the provider, cancelled if the client disconnects (None then)."""
+    watcher = watch_disconnect(request.receive)
+    call = asyncio.ensure_future(provider.chat(body, model))
+    call.add_done_callback(retrieve_exception)
+    try:
+        pending: set[asyncio.Future[Any]] = {call, watcher}
+        await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+        if not call.done() and not client_gone(watcher):  # watch ended without a disconnect
+            await asyncio.wait({call})
+    finally:
+        watcher.cancel()
+        if not call.done():
+            call.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait({call})
+    if call.cancelled():
+        return None
+    try:
+        return call.result()
+    except ProviderError as exc:
+        raise to_gateway_error(exc) from exc
+
+
+async def stream_response(
+    request: Request,
+    provider: ModelProvider,
+    body: ChatCompletionRequest,
+    model: str,
+    completion_id: str,
+    request_id: str | None,
+    headers: dict[str, str],
+    budget: Budget,
+    on_complete: Callable[[Relay], Awaitable[None]] | None = None,
+) -> Response:
+    """Stream the upstream answer. After the response ends (any way), the budget settles,
+    then `on_complete` runs (e.g. the cache write, which checks `relay.completed`)."""
+
+    async def finish(relay: Relay) -> None:
+        await budget.settle_relay(relay)
+        if on_complete is not None:
+            await on_complete(relay)
+
+    handed_over = False
+    try:
+        relay = Relay(provider.stream_chat(body, model), to_gateway_error)
+        watcher = watch_disconnect(request.receive)
+        try:
+            client_gone = await relay.wait_first(KEEPALIVE_INTERVAL_S, watcher)
+        finally:
+            watcher.cancel()
+        if client_gone:
+            await relay.release()
+            await budget.settle_cancelled()
+            return client_closed()
+        error = relay.early_error()
+        if error is not None:
+            await relay.release()
+            if isinstance(error, ProviderError):
+                raise to_gateway_error(error) from error
+            raise error  # a bug, not an upstream failure: the catch-all returns 500
+        events = relay.events(body, completion_id, model, request_id, KEEPALIVE_INTERVAL_S)
+        response = RelayResponse(relay, events, headers, on_finish=finish)
+        handed_over = True  # from here the response settles when the stream ends
+        return response
+    finally:
+        if not handed_over:
+            await budget.settle(0)  # nothing reached the client (no-op if already settled)

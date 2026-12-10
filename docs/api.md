@@ -30,6 +30,8 @@ Prompt longer than `max_prompt_tokens` (default ~3,000) → 400 `prompt_too_long
 
 Cache control extension: `extra_body={"cache": "default" | "bypass" | "refresh"}` or header `X-Cache-Control: bypass`.
 
+Caching (L1 exact match, Phase 4): a request can be answered from or stored in the cache only if it is one user message plus at most one system message, sets `temperature` explicitly at or below the tenant's `max_cache_temperature` (default 0.3; **an unset temperature is never cached**, since the model then samples at its own default), uses no fields beyond those listed above (plus `user` and `n: 1`), has no PII and no guardrail flag, and the tenant has caching on; otherwise `X-Cache: INELIGIBLE`. Exact means after whitespace collapsing: case, every parameter, the system prompt and the model all matter. A cache hit returns the stored answer as JSON or as an SSE stream (≤ 20-character chunks, `finish_reason: "stop"`, usage chunk if requested), whichever the request asks for, and is charged the stored usage against the daily budget. Only complete answers (`finish_reason: "stop"`, not blank, not a refusal, no PII in the answer) are stored; interrupted or abandoned streams never are. `refresh` skips the read and replaces the entry.
+
 The response body is the standard OpenAI shape (JSON or SSE chunks ending with `data: [DONE]`). The gateway never changes it; it only re-stamps `id` and `model` consistently.
 
 - `id` is `chatcmpl-<X-Request-Id without dashes>`; `model` is the real model name (also in `X-Model-Used`), not the `default` alias.

@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import uuid
@@ -5,7 +6,9 @@ from typing import Any
 
 import httpx
 import structlog
+from fastapi.responses import JSONResponse, Response
 from fastapi.testclient import TestClient
+from starlette.background import BackgroundTask
 
 from gateway.api.errors import UpstreamError
 from gateway.api.request_id import RequestIdMiddleware
@@ -187,3 +190,22 @@ async def test_principal_log_fields_do_not_outlive_the_request() -> None:
     completed = [e for e in lines if e["event"] == "request_completed"]
     assert completed[0]["tenant_id"] == "t-1"
     assert "tenant_id" not in completed[1] and "key_id" not in completed[1]
+
+
+def test_duration_ends_at_the_last_response_byte_not_after_background_work() -> None:
+    app = create_app(
+        Settings(_env_file=None), authenticator=make_authenticator(), rate_gate=make_rate_gate()
+    )  # type: ignore[call-arg]
+    stream = io.StringIO()
+    configure_logging(Settings(_env_file=None), stream=stream)  # type: ignore[call-arg]
+
+    @app.get("/probe-background")
+    async def probe_background() -> Response:
+        return JSONResponse({"ok": "yes"}, background=BackgroundTask(asyncio.sleep, 0.3))
+
+    with TestClient(app=app) as client:
+        client.get("/probe-background")
+
+    lines = [json.loads(raw) for raw in stream.getvalue().splitlines()]
+    [line] = [entry for entry in lines if entry["event"] == "request_completed"]
+    assert line["duration_ms"] < 200  # the 300 ms background task is not the client's wait

@@ -17,11 +17,13 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
+import fakeredis
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from gateway.auth.tenant_state import TenantPolicy, TenantState
+from gateway.cache.exact import ExactCache
 from gateway.config import Settings
 from gateway.guardrails.runner import GuardRunner
 from gateway.logs import configure_logging
@@ -112,17 +114,21 @@ def send(
     raw: bytes | None = None,
     headers: dict[str, str] | None = None,
     guards: GuardRunner | None = None,
+    server: fakeredis.FakeServer | None = None,
     **policy_changes: Any,
 ) -> httpx.Response:
     tenants = InMemoryTenantDirectory()
     policy: TenantPolicy = DEFAULT_POLICY.model_copy(update=policy_changes)
-    tenants.add(TEST_TENANT_ID, TenantState(status="active", policy=policy))
+    tenants.add(TEST_TENANT_ID, TenantState(status="active", cache_ns=1, policy=policy))
     app = create_app(
         settings(),
         provider=provider,
         authenticator=make_authenticator(tenant_directory=tenants),
         rate_gate=make_rate_gate(RecordingLimiter()),
         guards=guards,
+        exact_cache=None
+        if server is None
+        else ExactCache(fakeredis.FakeAsyncRedis(server=server, decode_responses=True)),
     )
     with TestClient(app, headers=headers or AUTH_HEADERS, raise_server_exceptions=False) as client:
         # the lifespan reconfigures logging: point it at the capture after startup
@@ -319,3 +325,42 @@ def test_the_scan_finds_a_leak_when_there_is_one(captured: Captured) -> None:
 
 def test_every_secret_in_the_prompt_is_one_the_scan_looks_for() -> None:
     assert set(IN_PROMPT) <= set(SECRETS)
+
+
+def redis_values(server: fakeredis.FakeServer) -> str:
+    redis = fakeredis.FakeRedis(server=server, decode_responses=True)
+    return "\n".join(f"{key}={redis.get(key)}" for key in redis.keys("*"))
+
+
+@pytest.mark.parametrize("mode", ["redact", "off"])
+@pytest.mark.parametrize("stream", [False, True])
+def test_an_answer_with_pii_is_neither_cached_nor_logged(
+    captured: Captured, mode: str, stream: bool
+) -> None:
+    server = fakeredis.FakeServer()
+    answer = f"Contact: {PROMPT}"
+    provider = answering(answer)
+    provider.script = [chunk(answer, finish="stop"), usage_chunk()]
+    request = chat("What is the capital of France?", temperature=0, stream=stream)
+
+    response = send(captured, provider, request, server=server, pii_mode=mode)
+
+    assert response.status_code == 200
+    assert response.headers["x-cache"] == "MISS"  # eligible: the answer alone decides
+    assert redis_values(server) == ""
+    assert leaks(captured.everything()) == []
+
+
+def test_a_cached_answer_logs_neither_its_digest_nor_its_text(captured: Captured) -> None:
+    server = fakeredis.FakeServer()
+    request = chat("What is the capital of France?", temperature=0)
+
+    send(captured, answering("Paris is the capital."), request, server=server)
+    hit = send(captured, answering("unused"), request, server=server)
+
+    assert hit.headers["x-cache"] == "HIT-L1"
+    (key,) = fakeredis.FakeRedis(server=server, decode_responses=True).keys("exact:*")
+    logs = captured.everything()
+    assert key.rsplit(":", 1)[1] not in logs
+    assert "Paris is the capital." not in logs
+    assert leaks(redis_values(server)) == []

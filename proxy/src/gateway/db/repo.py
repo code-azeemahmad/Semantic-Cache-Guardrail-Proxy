@@ -41,12 +41,13 @@ POLICY_FIELDS = tuple(
 
 async def find_tenant_state(
     session: AsyncSession, tenant_id: uuid.UUID
-) -> tuple[str, dict[str, Any]] | None:
-    """(status, policy values) for one tenant; None if the tenant or its policy is missing."""
+) -> tuple[str, int, dict[str, Any]] | None:
+    """(status, cache_ns, policy values) for one tenant; None if the tenant or its policy
+    is missing."""
     columns = [getattr(Policy, name) for name in POLICY_FIELDS]
     row = (
         await session.execute(
-            select(Tenant.status, *columns)
+            select(Tenant.status, Tenant.cache_ns, *columns)
             .join(Policy, Policy.tenant_id == Tenant.id)
             .where(Tenant.id == tenant_id)
         )
@@ -54,7 +55,11 @@ async def find_tenant_state(
     if row is None:
         return None
     values = row._mapping
-    return values["status"], {name: values[name] for name in POLICY_FIELDS}
+    return (
+        values["status"],
+        values["cache_ns"],
+        {name: values[name] for name in POLICY_FIELDS},
+    )
 
 
 # ---------- admin (docs/api.md section 2) ----------

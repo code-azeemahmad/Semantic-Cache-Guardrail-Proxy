@@ -47,7 +47,7 @@ def post(
 ) -> httpx.Response:
     tenants = InMemoryTenantDirectory()
     policy: TenantPolicy = DEFAULT_POLICY.model_copy(update=policy_changes)
-    tenants.add(TEST_TENANT_ID, TenantState(status="active", policy=policy))
+    tenants.add(TEST_TENANT_ID, TenantState(status="active", cache_ns=1, policy=policy))
     app = create_app(
         settings(),
         provider=provider,

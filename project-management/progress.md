@@ -7,10 +7,10 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 4: Exact-match cache L1 |
-| Next task | T4.4 Orchestrator v1 (auth → limits → guards → eligibility → L1 → upstream → write); `X-Cache`; bypass/refresh. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T4.5 `/admin/tenants/{id}/cache/flush` (must overwrite `tenant:{id}` after the commit, under the tenant-state lock). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
-| Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible, or should the gateway pin one for cacheable requests? (decide before T4.4) |
+| Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
 
 ## Phase tracker
 
@@ -20,7 +20,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
-| 4 L1 cache | In progress | 2026-12-10 | | T4.1–T4.3 done; ADR-014 |
+| 4 L1 cache | In progress | 2026-12-10 | | T4.1–T4.4 done; ADR-014 |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
@@ -50,6 +50,15 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-11 (T4.4)
+- `pipeline/orchestrator.py` (`run_chat`) now owns step order: model → rate limit → guards → eligibility → L1 lookup → upstream → output checks → L1 write → settle. `api/chat.py` is routes only; calling the model and the `Budget` moved to `api/upstream.py`, `app.state` getters to `api/app_state.py`; `pipeline/context.py` holds `RequestContext`, `CacheTarget`, `CacheStatus`. Everything after admission runs under one refund guard (`settle(0)` on any escape, no-op once settled).
+- `X-Cache` (`HIT-L1`/`MISS`/`BYPASS`/`INELIGIBLE`) on every chat response; `cache_status` on `request_completed`. `X-Cache-Control: bypass` header. Hits settle the stored usage and replay as JSON or SSE.
+- `cache_ns` now reaches the request path: `find_tenant_state` selects it, `TenantState.cache_ns` (required, ≥ 1: older `tenant:` entries fail validation and are re-read), `Principal.cache_ns`. Admin overwrites rebuild from the directory, so they carry it.
+- Write-time checks: `guardrails/output.py` `check_answer` (stop / not blank / not a refusal opening), `GuardRunner.answer_may_have_pii` (detection only, tenant's queue share; failure, shed, timeout or > 16k chars count as PII), usage required. The write runs after delivery (non-stream background task; stream finish hook after settlement, only if `completed` and not `client_gone`). `Relay` keeps the answer, `finish_reason`, `completed` (set when resumed after `[DONE]`) and `client_gone` (only before completion: servers report a disconnect after the last byte too, which had vetoed every stream write). `request_completed.duration_ms` now ends at the last response byte, so post-response work (the write, its PII scan) does not skew latency.
+- Tests: 1087 unit passed (+48: endpoint cache suite incl. OpenAI SDK parsing replayed JSON and SSE, whitespace hit, max_tokens/temperature/system/case misses, bypass body/header, refresh, ineligible shapes, PII redact/flag, blank/refusal/length/output-PII/no-usage not written, mid-stream error and disconnect never cached, 100 random prompts with no cross-tenant hit, ns change misses, Redis down = miss, refund on a bug before the model, digest/answer absent from logs and PII absent from Redis values); integration 114 passed (real Redis 7 + Postgres 16). ruff, mypy --strict clean. Coverage: pipeline/output/upstream 100%, relay 99%, orchestrator ~98%.
+- Reviews: tenant isolation PASS (applied: 100-random-prompt test, old `tenant:` entry through real fakeredis, key-prefix asserts on spoofing). PII audit PASS (applied: log/Redis scan over the cache paths, stream output-PII and `pii_mode=flag` cases). Reliability PASS (applied: refund guard after admission; duration to last byte; send-path disconnect respects completion; FM-2/8/11 rows). Accepted and documented: on ASGI 2.3 a silently lost client whose answer was already buffered can still be cached (complete and valid); L1 is still tried while the limiter is degraded (≤ 0.5 s per read). Pre-existing, for Phase 6 TTFT work: a stream that times out before the first chunk settles 0 while non-stream charges the prompt estimate. Output scans share the tenant's PII queue slots, so heavy output scanning can shed input scans for strict tenants.
+- Not measured yet: HIT-L1 p95 (T4.6 exit, needs Redis + real app).
 
 ### 2026-12-10 (T4.3)
 - `cache/exact.py`: `ExactCache(redis).get(tenant_id, ns, digest)` / `.put(..., CachedAnswer, ttl_s)`; keys only via `keys.exact_key`; plain SET EX (refresh overwrites), TTL ≥ 1 s. `CachedAnswer {answer (non-empty), model, usage {prompt_tokens, completion_tokens ≥ 0}, created_at}`, frozen, extra fields rejected, never the prompt. Invalid or non-UTF-8 values → deleted, miss. Redis errors → `CacheUnavailableError` (fixed message). `cache/replay.py` (pure): `split_text` (≤ 20 chars), `replay_events` (role on the first delta, stop chunk, usage chunk only if requested, `[DONE]`), `completion_json` (equal to the relay's body for the same answer, pinned by a test). Both parse with the OpenAI SDK's `ChatCompletionChunk` / `ChatCompletion`. Not wired in yet (T4.4).

@@ -49,6 +49,7 @@ class Principal:
 
     tenant_id: uuid.UUID
     key_id: uuid.UUID
+    cache_ns: int  # the tenant's L1 namespace (docs/design.md section 4)
     policy: TenantPolicy = field(repr=False)  # banned_patterns text stays out of reprs
 
 
@@ -116,4 +117,9 @@ class Authenticator:
         if state.status != "active":
             logger.info("tenant_suspended_rejected", tenant_id=str(record.tenant_id))
             raise TenantSuspendedError()
-        return Principal(tenant_id=record.tenant_id, key_id=record.key_id, policy=state.policy)
+        return Principal(
+            tenant_id=record.tenant_id,
+            key_id=record.key_id,
+            cache_ns=state.cache_ns,
+            policy=state.policy,
+        )

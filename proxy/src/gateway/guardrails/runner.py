@@ -165,6 +165,23 @@ class GuardRunner:
         outgoing = messages if redacted is None else _redact(messages, redacted)
         return GuardOutcome(combined, outgoing, injection.score)
 
+    async def answer_may_have_pii(self, answer: str, *, tenant: str) -> bool:
+        """Cache-write output check (ADR-005, design step 12): True when the answer contains
+        PII or the scan cannot decide (failed, shed, timed out, longer than the scan limit).
+        Detection only (`flag`): it never raises for a strict tenant and redacts nothing; the
+        answer has already been delivered. Uses the tenant's share of the queue like `run`."""
+        if len(answer) > MAX_SCAN_CHARS:
+            return True
+        pending = self._submit([answer], "flag", tenant)
+        if pending is None:
+            return True
+        try:
+            scan = await self._finish(pending, "flag", 1)
+        finally:
+            self._release(tenant)
+            _discard(pending.result)
+        return scan is None or scan.found[0]
+
     def _submit(self, texts: list[str], mode: PiiMode, tenant: str) -> PendingScan | None:
         """None when the queue is full and the mode is lenient (answered with a timeout flag)."""
         if self._pii.busy_for() > self._queue_wait_s:
