@@ -43,7 +43,7 @@ The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subag
 - No client IPs or query strings in logs: uvicorn's access log is off (`--no-access-log`, and the logger is disabled anyway); WebSockets are off (`--ws none`, the gateway has no WebSocket routes, and uvicorn would log the handshake's address and query); uvicorn messages are kept only for fixed lifecycle templates; `request_completed` records method, route template (never the raw path), status, duration and request ID.
 - Guardrail block messages name the category, never the matched text.
 - English-only detection. Locally relevant formats (e.g. Pakistani phone numbers, CNIC) need custom recognizers **and tests** before support is claimed (open decision OD-5).
-- Test (AT-4): Redis, Qdrant, Postgres and captured logs contain no raw PII values.
+- Test (AT-4): Redis, Qdrant, Postgres and captured logs contain no raw PII values. The log half runs now (`tests/unit/test_pii_never_logged.py`, T3.7): every request path with PII (all `pii_mode`s, stream and not, blocks, guard timeouts, provider failures and a bug whose message holds PII, answers echoing PII, invalid bodies, PII in headers) through the whole app at DEBUG, scanning the JSON log stream, every record a handler sees, and raw stdout/stderr for each value as written, lowercased and as bare digits; error responses must not echo the values either. The store half comes with the caches (Phases 4–5).
 
 ## 5. Secrets
 

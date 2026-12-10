@@ -52,7 +52,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T3.4 Length and banned-pattern guards; 403 names category only
 - [x] T3.5 Runner: `asyncio.gather`, 300 ms timeout (timeout = flag + non-cacheable); apply redaction
 - [x] T3.6 60-prompt table test (DA-7); PII recall ≥ 90% emails/phones/cards
-- [ ] T3.7 PII-never-logged test (captured log scan)
+- [x] T3.7 PII-never-logged test (captured log scan)
 - [ ] T3.8 **(exit)** Guardrail p95 < 80 ms measured; record in progress.md
 
 ## Phase 4: Exact-match cache L1 (1 d)

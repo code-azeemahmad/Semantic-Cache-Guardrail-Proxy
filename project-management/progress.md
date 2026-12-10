@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 3: Input guardrails |
-| Next task | T3.7 PII-never-logged test (captured log scan). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T3.8 (exit) guardrail p95 < 80 ms measured; record in progress.md. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -19,7 +19,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.4 done |
-| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.6 done |
+| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.7 done |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
@@ -50,6 +50,16 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T3.7)
+- `tests/unit/test_pii_never_logged.py` (34 cases): the whole app at `LOG_LEVEL=DEBUG` with the real detector, over every path that can carry PII:
+  - all four `pii_mode`s, streamed and not, and all 30 T3.6 rows in one prompt (the model gets placeholders only);
+  - PII in `stop`/`response_format`; injection, banned-pattern and too-long blocks; guard timeouts;
+  - provider connection/HTTP failures, a mid-stream error, and a bug (`RuntimeError`) whose message holds PII;
+  - answers echoing PII (stream and not); invalid bodies (PII as temperature, role, model, truncated JSON, non-JSON); PII in `Authorization`, `X-Request-Id`, `User-Agent`.
+- Scans the JSON log stream, every log record a handler sees (caplog, standing in for Sentry), and raw stdout/stderr (native writes past Python logging) for each value as written, lowercased and as bare digits; 4xx/5xx bodies must not echo values. Result: 0 leaks, no code change needed.
+- The scan is shown to work: a control test catches a value logged with `LOG_PROMPTS` on, and a mutation run with `LOG_PROMPTS=true` for the app failed 11 of 34 cases (Presidio's loggers and unfiltered records).
+- Tests: 846 unit. No source change, so no reviewer run (CLAUDE.md asks for one on changes to `guardrails/`, logging etc.).
 
 ### 2026-12-10 (T3.6)
 - `tests/unit/guardrails/test_guard_table.py`: 60 rows (30 PII: 9 emails, 9 phones, 9 cards, IBAN, SSN, IP; 30 clean, including questions about countries and famous people; 15 rows also carry injection, 5 PII + 10 clean) run once through the real runner and detector. Asserts per-kind recall ≥ 90% for emails/phones/cards, every PII row redacted, no clean row changed, every injection row flagged and no other row flagged. All values fictional (example.* domains, 555-01xx and documentation numbers, card-network test numbers, RFC 5737 IP).
