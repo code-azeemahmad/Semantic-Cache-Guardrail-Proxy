@@ -7,7 +7,7 @@ docs/dev-environment.md section 7; defaults are the tunables in docs/design.md s
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -47,8 +47,13 @@ class Settings(BaseSettings):
     guard_timeout_ms: int = Field(default=300, gt=0)
 
     # Logging
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     log_prompts: bool = False
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def upper_log_level(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def force_prompt_logging_off_in_prod(self) -> Self:

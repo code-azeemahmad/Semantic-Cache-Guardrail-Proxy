@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.5 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
+| Next task | T1.6 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
 | Last release | none |
 | Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -44,6 +44,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.5)
+- `api/request_id.py`: outermost pure-ASGI middleware; one UUID per request (a valid incoming `X-Request-Id` is kept, anything else replaced, so no header/log injection); stored in `request.state`, bound to structlog contextvars for the request, added to every response (500s from `CatchAllMiddleware` included) and to error bodies.
+- `gateway/logs.py`: `configure_logging(settings)` → JSON with level, UTC ISO timestamp, merged context; level filter from `LOG_LEVEL` (now validated, case-insensitive); processor drops `prompt`/`messages`/`content`/`answer`/`completion` unless `LOG_PROMPTS` (forced off in prod).
+- Tests first: 17 new. 118 unit tests pass; ruff, mypy clean. Live uvicorn check: IDs on every response, invalid incoming ID replaced.
+- Follow-up: uvicorn's own access/error lines are plain stdlib logging, not JSON (route through structlog's `ProcessorFormatter` when deployment logging is set up).
 
 ### 2026-12-10 (T1.4)
 - `providers/models.py` (pure): `resolve_model` → `ModelRoute(requested, primary, fallback)`; `default` → primary + fallback; primary by real name → pinned, no fallback; fallback/embed/verifier/unknown → 400 `model_not_allowed` with a fixed message (never echoes the name). Allow-list is only `PRIMARY_MODEL` (no new config var; extend when needed).

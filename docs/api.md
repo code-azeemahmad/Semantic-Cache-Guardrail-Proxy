@@ -36,7 +36,7 @@ The response body is the standard OpenAI shape (JSON or SSE chunks ending with `
 
 | Header | Values |
 | --- | --- |
-| `X-Request-Id` | UUID |
+| `X-Request-Id` | UUID, on every response (errors too). A valid incoming UUID is kept; anything else is replaced. Same value as `request_id` in error bodies and logs |
 | `X-Cache` | `HIT-L1`, `HIT-L2`, `MISS`, `BYPASS`, `INELIGIBLE` |
 | `X-Cache-Similarity` | Cosine score (L2 hits only) |
 | `X-Model-Used` | Real model that answered (cached answer's model on hits) |

@@ -97,7 +97,7 @@ Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, timeouts (
 
 - **Metrics** (`metrics/prom.py`): `requests_total{tenant,status,cache}`, `cache_hits_total{layer}`, `request_latency_seconds{cache}`, `ttft_seconds{model}`, `upstream_tokens_per_second{model}`, `queue_wait_seconds`, `queue_depth`, `guardrail_events_total{type,action}`, `breaker_state{model}`, `fallback_total`, `rate_limited_total{reason}`, `l2_similarity`. Never label with request IDs, keys or prompts.
 - Throughput = completion tokens / time after first token (Ollama's OpenAI endpoint has no `eval_duration`).
-- **Logs:** structlog JSON with `request_id` and `tenant_id`; no prompt/answer text unless `LOG_PROMPTS=true` in dev.
+- **Logs:** structlog JSON (`gateway/logs.py`) with `request_id` (bound per request by `api/request_id.py`) and `tenant_id` (Phase 2); no prompt/answer text unless `LOG_PROMPTS=true` in dev, enforced by a processor that drops `prompt`, `messages`, `content`, `answer`, `completion` keys. uvicorn's own access/error lines are stdlib logging, not JSON (follow-up).
 - **Request log:** one Postgres row per request via the async batch writer (queue 10,000; drains 100 rows or every 2 s; flushes on shutdown; drops oldest when full).
 - **Health:** `/healthz` always 200; `/readyz` reports each dependency `ok`/`degraded`, 200 unless Postgres and Redis are both down.
 

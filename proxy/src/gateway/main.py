@@ -12,7 +12,9 @@ from fastapi import FastAPI, Request
 
 from gateway.api.chat import router as v1_router
 from gateway.api.errors import install_error_handlers
+from gateway.api.request_id import RequestIdMiddleware
 from gateway.config import Settings, get_settings
+from gateway.logs import configure_logging
 
 CONNECT_TIMEOUT_S = 2.0  # docs/design.md section 7: connect 2 s, read 120 s, pool 20
 MAX_UPSTREAM_CONNECTIONS = 20
@@ -37,6 +39,7 @@ def get_http_client(request: Request) -> httpx.AsyncClient:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved = settings if settings is not None else get_settings()
+    configure_logging(resolved)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -49,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Semantic Cache & Guardrail Proxy", lifespan=lifespan)
     app.state.settings = resolved
     install_error_handlers(app)
+    app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)
 
     @app.get("/healthz")
