@@ -45,6 +45,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 ## Log
 
+### 2026-12-10 (T1.0, in progress: switching back to Windows Ollama + GPU)
+- Owner chose Windows Ollama with the GPU (ADR-002 as written), so no superseding ADR is needed. The CPU-driven changes (fallback qwen2.5:0.5b, `MAX_INFLIGHT`=1, prompt limit 3000, dev-environment WSL wording) are to be revisited once GPU numbers exist.
+- Done by Claude: `%UserProfile%\.wslconfig` written with `networkingMode=mirrored` (takes effect after `wsl --shutdown`).
+- Owner steps not yet effective on this machine (checked twice): `sudo systemctl disable --now ollama` (WSL Ollama still active/enabled), Windows `setx` + Ollama restart, `wsl --shutdown` (VM up since 07:14, networking still `nat`). Windows Ollama has only `qwen2.5:3b`.
+- Next once effective: verify mirrored networking and Windows server on `localhost:11434`; pull qwen2.5:3b, qwen2.5:0.5b, llama3.2:3b, nomic-embed-text; `ollama ps` 100% GPU; re-measure TTFT and embed latency.
+
 ### 2026-12-10 (T1.0, in progress: small-fallback set measured)
 - Override live at 09:12:33 (`CONTEXT_LENGTH=4096`, `NUM_PARALLEL=1`). Cold loads: qwen2.5:3b 83 s, qwen2.5:0.5b 11 s, embed 4 s. All three resident (`Forever`), no new OOM, `NRestarts=0`.
 - But memory is exhausted (3,400 / 3,674 MB used, 274 MB available) with the Docker stores **not** running, and latency collapses from paging: qwen2.5:3b warm TTFT 65 s then 1.2 s at ~3 tok/s; qwen2.5:0.5b warm TTFT 26.7 s (> 20 s TTFT timeout); embeddings 1.8–8.4 s (L2 budget 250 ms; 0.05 s earlier with one model loaded).
