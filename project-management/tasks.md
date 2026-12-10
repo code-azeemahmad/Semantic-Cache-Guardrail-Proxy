@@ -13,7 +13,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T0.5 `.env.example`, `config.py` (pydantic-settings), Makefile targets, `.pre-commit-config.yaml` (ruff, mypy, gitleaks)
 - [x] T0.6 CI workflow: lint + unit tests
 - [x] T0.7 Review requirements.md, design.md, ADR-001, ADR-002 against reality
-- [ ] T0.8 **(exit)** Fresh clone: `make up && make test`; CI green
+- [~] T0.8 **(exit)** Fresh clone: `make up && make test`; CI green
 
 ## Phase 1: Passthrough proxy with streaming (1.5 d)
 

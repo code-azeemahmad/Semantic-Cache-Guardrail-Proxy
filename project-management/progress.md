@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 0: Foundation (in progress) |
-| Next task | T0.8 (exit); T0.4 on hold (Ollama host ADR) |
+| Next task | T0.4 (needs ADR), then close T0.8 |
 | Last release | none |
 | Blockers | T0.4: ADR superseding ADR-002 (Ollama in WSL, CPU only); `make` and real `.env` not visible from the Claude Code shell |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -41,6 +41,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T0.8, in progress)
+- Fresh clone of GitHub `main` (`5deb396`) into a scratch dir, throwaway `.env` with dummy Postgres values, `COMPOSE_PROJECT_NAME=scg-fresh` to keep it off the real volumes.
+- `make up` recipe: redis 7.4.12, qdrant v1.20.3, postgres 16.16 all `healthy`. `make test` recipe: 17 passed. Lint and `mypy --strict` also clean in the clone. `make down` recipe removed the containers.
+- The three throwaway `scg-fresh_*` volumes were deleted with the owner's OK.
+- Recipes were run directly because `make` is not on the Claude Code shell's PATH; the owner should run `make up && make test` once to exercise the Makefile itself.
+- CI green on `5deb396` (see T0.6).
+- **Phase 0 not closed:** T0.4 is still open (Ollama-in-WSL ADR superseding ADR-002, VRAM/CPU check). Close Phase 0 after T0.4, or when the owner defers T0.4 explicitly.
 
 ### 2026-12-10 (T0.7)
 - Reviewed requirements.md, design.md, ADR-001, ADR-002 against Phase 0 reality, then ran `docs-sync-checker`.
