@@ -12,7 +12,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [ ] T0.4 Set Ollama env vars; `ollama list`; `host.docker.internal` check from a container; `ollama ps` (record VRAM result in progress.md)
 - [x] T0.5 `.env.example`, `config.py` (pydantic-settings), Makefile targets, `.pre-commit-config.yaml` (ruff, mypy, gitleaks)
 - [~] T0.6 CI workflow: lint + unit tests
-- [ ] T0.7 Review requirements.md, design.md, ADR-001, ADR-002 against reality
+- [x] T0.7 Review requirements.md, design.md, ADR-001, ADR-002 against reality
 - [ ] T0.8 **(exit)** Fresh clone: `make up && make test`; CI green
 
 ## Phase 1: Passthrough proxy with streaming (1.5 d)
@@ -21,7 +21,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [ ] T1.2 Chat request schema (validation rules from api.md) and `GatewayError` + handler
 - [ ] T1.3 `ModelProvider` protocol and Ollama provider (non-stream + stream, `include_usage` always)
 - [ ] T1.4 Model alias map, allow-list, `/v1/models`
-- [ ] T1.5 Request-ID middleware, structlog JSON, `/healthz`
+- [ ] T1.5 Request-ID middleware, structlog JSON (`/healthz` already landed in T0.5)
 - [ ] T1.6 SSE relay: re-stamp id/model, keep-alive comments, no-cache headers, error event after start
 - [ ] T1.7 Disconnect handling: cancel and close upstream
 - [ ] T1.8 `tests/fakes/mock_ollama.py` with scripted chunks, delays, errors, open-stream counter

@@ -1,6 +1,6 @@
 # Runbook
 
-Operating procedures for the local and production-demo stack. Commands assume a WSL2 shell in the repo root. Compose shorthand: `DC="docker compose -f deploy/compose.yaml -f deploy/compose.prod.yaml"`.
+Operating procedures for the local and production-demo stack. Commands assume a WSL2 shell in the repo root. Compose shorthand: `DC="docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.prod.yaml"`.
 
 ## 1. Start and stop
 
@@ -32,7 +32,7 @@ Before starting: Ollama running on Windows, `ollama ps` shows 100% GPU.
 | Breaker open > 2 min | `ollama ps`, Ollama logs, `breaker_state` panel | Check VRAM spill/OOM; restart Ollama from tray; verify the model name |
 | 5xx rate > 5% for 5 min | `/readyz`, `requests_total{status}` by code, structlog by `request_id` | 503 = capacity/both breakers; 502/504 = Ollama behavior |
 | Queue at max for 2 min | `queue_depth`, `queue_wait_seconds`, tenant traffic | Lower tenant `rpm`/`burst`; check GPU; consider `OLLAMA_NUM_PARALLEL` |
-| Redis degraded mode on | `docker compose ps redis`, Redis logs, memory | Restart Redis; proxy recovers without restart |
+| Redis degraded mode on | `$DC ps redis`, Redis logs, memory | Restart Redis; proxy recovers without restart |
 
 ## 4. Common incidents
 

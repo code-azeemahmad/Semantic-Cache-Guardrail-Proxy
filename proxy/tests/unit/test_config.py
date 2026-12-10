@@ -100,3 +100,18 @@ def test_unknown_env_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_get_settings_is_cached() -> None:
     assert get_settings() is get_settings()
+
+
+def test_blank_values_from_copied_env_example_fall_back_to_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("ENV", "MAX_INFLIGHT", "QUEUE_TIMEOUT_S", "LOG_PROMPTS", "PRIMARY_MODEL"):
+        monkeypatch.setenv(name, "")
+
+    settings = make()
+
+    assert settings.env == "dev"
+    assert settings.max_inflight == 2
+    assert settings.queue_timeout_s == 10
+    assert settings.log_prompts is False
+    assert settings.primary_model == "qwen2.5:3b"

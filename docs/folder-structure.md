@@ -16,7 +16,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
     pyproject.toml, uv.lock, Dockerfile, alembic.ini
     migrations/                 # [2] Alembic versions (never edit applied ones)
     src/gateway/
-      main.py                   # [1] app factory, lifespan (shared clients)
+      main.py                   # [0] app factory + /healthz; [1] lifespan (shared clients)
       config.py                 # [0] pydantic-settings; the only home of model names
       api/                      # [1] chat.py, admin.py [2], ops.py, schemas.py, errors.py
       pipeline/                 # [4] context.py, orchestrator.py, eligibility.py
@@ -51,7 +51,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
 | Pure logic (`keys.py`, `mismatch.py`, `breaker.py`, `eligibility.py`) has no I/O and takes time as a parameter | Fast deterministic unit tests |
 | `cache/semantic.py` exposes only functions that require `tenant_id`; nothing else imports `qdrant_client` | Isolation by construction (enforced by `arch-guard.sh`) |
 | Router behind `ModelProvider` (`chat`, `stream_chat`, `health_check`) | No Ollama specifics leak |
-| Model names only in `config.py` / `.env.example` | One switch point (enforced by `arch-guard.sh`) |
+| Model names only in `config.py` / `.env.example` (and `tests/unit/test_config.py`, which checks the defaults) | One switch point (enforced by `arch-guard.sh`) |
 | Lua scripts live beside their Python wrapper (`ratelimit/token_bucket.lua`) | Loaded once at startup |
 | Tests mirror `src/gateway` layout under `unit/` | Easy to find |
 | If `make` is awkward on Windows, run from WSL2 or use plain scripts | Plan's workflow |

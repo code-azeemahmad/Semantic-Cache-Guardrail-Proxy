@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 0: Foundation (in progress) |
-| Next task | T0.6 (verify on GitHub), T0.7; T0.4 on hold (Ollama host ADR) |
+| Next task | T0.6 (verify on GitHub), then T0.8; T0.4 on hold (Ollama host ADR) |
 | Last release | none |
 | Blockers | T0.4: ADR superseding ADR-002 (Ollama in WSL, CPU only); `make` and real `.env` not visible from the Claude Code shell |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -41,6 +41,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T0.7)
+- Reviewed requirements.md, design.md, ADR-001, ADR-002 against Phase 0 reality, then ran `docs-sync-checker`.
+- **Escalated to owner (not edited):** Ollama runs inside WSL2 on CPU, not native on Windows, so ADR-002 and requirements.md assumption 1 no longer hold and need a superseding ADR (owner runs `/new-adr`). ADR-001's decision stands, but its "8 GB GPU" context does not; `TTFT_TIMEOUT_S`=20 may be too tight on CPU, to be measured in T0.4. WSL Ollama has all four configured models (plus phi4-mini, gemma2:2b, qwen3:1.7b).
+- Bug fixed (test first): blank `NAME=` lines from a copied `.env.example` crashed `Settings` or overrode defaults with `""`; now `env_ignore_empty=True`. 17 unit tests pass.
+- Doc fixes: `--env-file .env` in failure-modes.md and runbook.md compose commands; `$DC ps redis` in runbook; Qdrant pin wording in implementation-plan.md; `/healthz` marked as landed in Phase 0 (tasks T1.5, implementation-plan, folder-structure); model-name rule notes the config unit test; README status; CI Python patch note in tech-stack. `test_healthz.py` renamed `test_main.py` to follow the `test_<module>` rule.
+- **Owner's call (not changed):** `.claude/settings.json` allow-list still has `docker compose -f deploy/compose.yaml ps *` / `logs *` without `--env-file .env`, so those calls would now fail interpolation.
 
 ### 2026-12-10 (T0.6, in progress)
 - `.github/workflows/ci.yml`: one job on ubuntu-latest (push to main, pull_request), `contents: read`, concurrency cancel, 10 min timeout. Actions pinned by commit SHA with version comments: checkout v7.0.1, setup-uv v10.4.2 (uv 0.13.13, Python 3.12, cache keyed on `proxy/uv.lock`). Steps: `uv sync --project proxy --locked`, `make lint`, `make typecheck`, `make test`.

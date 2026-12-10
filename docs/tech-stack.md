@@ -56,7 +56,7 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 
 | Component | Pinned version | Date pinned |
 | --- | --- | --- |
-| Python | 3.12.16 (`requires-python >=3.12,<3.13`) | 2026-12-10 |
+| Python | 3.12.16 locally (`requires-python >=3.12,<3.13`); CI takes the latest 3.12.x from setup-uv | 2026-12-10 |
 | uv | 0.13.13 | 2026-12-10 |
 | FastAPI | 0.166.0 | 2026-12-10 |
 | uvicorn[standard] | 0.56.0 | 2026-12-10 |

@@ -32,7 +32,7 @@ Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, TTFT > 20 
 | Drill | How |
 | --- | --- |
 | Primary fails | Set `PRIMARY_MODEL` to a nonexistent name (not `ollama stop`, which reloads the model); restore after |
-| Qdrant / Redis stopped | `docker compose -f deploy/compose.yaml stop qdrant` (or `redis`) mid-test, then `start` |
+| Qdrant / Redis stopped | `docker compose --env-file .env -f deploy/compose.yaml stop qdrant` (or `redis`) mid-test, then `start` |
 | Postgres killed | `docker compose ... stop postgres` during `steady.js`; watch latency |
 | Overload | `make load-overload` (ramp to 50 VUs) |
 | Disconnect | Mock Ollama slow stream; client cancels; assert open streams 0 within 1 s |

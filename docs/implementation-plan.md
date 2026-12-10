@@ -5,7 +5,7 @@ Per-phase work breakdown with exit criteria ("done when"). Task IDs (`T<phase>.<
 ## Phase 0: Foundation (0.5 day)
 
 - `uv init proxy`; deps FastAPI, uvicorn, httpx, pydantic-settings, structlog; dev deps ruff, mypy, pytest, pytest-asyncio, respx, pytest-cov.
-- `deploy/compose.yaml`: Redis 7, pinned Qdrant 1.1x (≥ 1.11), Postgres 16; named volumes; healthchecks.
+- `deploy/compose.yaml`: Redis 7, pinned Qdrant (≥ 1.11; v1.20.3 pinned in Phase 0), Postgres 16; named volumes; healthchecks.
 - Set Ollama variables ([dev-environment.md](dev-environment.md)), `ollama list`, verify `host.docker.internal` from a container, `ollama ps`.
 - `.env.example`, `config.py`, Makefile (targets per DA-8), `.pre-commit-config.yaml` (ruff, mypy, gitleaks), CI for lint + unit tests.
 - Confirm `docs/requirements.md`, `docs/design.md`, ADR-001 and ADR-002 (drafted in this doc set) still match.
@@ -15,7 +15,7 @@ Per-phase work breakdown with exit criteria ("done when"). Task IDs (`T<phase>.<
 
 - Shared `httpx.AsyncClient` in lifespan (connect 2 s, read 120 s, pool 20).
 - Chat schema; non-stream and stream paths; always `stream_options.include_usage` upstream.
-- Model alias map and `/v1/models`; request-ID middleware; structlog; `/healthz`.
+- Model alias map and `/v1/models`; request-ID middleware; structlog (`/healthz` exists since Phase 0).
 - Client-disconnect handling: cancel and close the upstream stream.
 - `tests/fakes/mock_ollama.py` (scripted chunks, delays, errors, open-stream counter).
 - **Done when:** `openai.OpenAI(base_url="http://localhost:8000/v1", api_key="x")` streams against real Ollama and the mock, and the disconnect test sees open streams drop to 0 within 1 s.

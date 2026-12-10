@@ -2,7 +2,7 @@
 
 An OpenAI-compatible LLM gateway in front of local [Ollama](https://ollama.com). Client apps change only their `base_url` and API key; every chat request then gets tenant authentication, rate limits and token budgets, PII and prompt-injection guardrails, a two-layer cache (exact match in Redis, semantic match in Qdrant with a mismatch guard), a circuit breaker with model fallback, load shedding, and metrics.
 
-> **Status:** planning complete, implementation not started. See [`project-management/progress.md`](project-management/progress.md).
+> **Status:** Phase 0 (foundation) in progress: uv project, settings, `/healthz`, dev stores in Compose, lint/typecheck/unit CI. See [`project-management/progress.md`](project-management/progress.md).
 
 ```python
 from openai import OpenAI
