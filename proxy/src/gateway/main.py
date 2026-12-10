@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request
 
+from gateway.api.errors import install_error_handlers
 from gateway.config import Settings, get_settings
 
 CONNECT_TIMEOUT_S = 2.0  # docs/design.md section 7: connect 2 s, read 120 s, pool 20
@@ -46,6 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Semantic Cache & Guardrail Proxy", lifespan=lifespan)
     app.state.settings = resolved
+    install_error_handlers(app)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

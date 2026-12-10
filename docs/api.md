@@ -17,11 +17,14 @@ Accepted fields: `model`, `messages`, `stream`, `temperature`, `top_p`, `max_tok
 
 | Field | Rule |
 | --- | --- |
-| `messages` | Non-empty; roles `system`, `user`, `assistant` |
+| `messages` | Non-empty; roles `system`, `user`, `assistant`; `content` is text (a content-part list, e.g. images → 400) |
 | `temperature` | 0 to 2 |
+| `top_p` | 0 to 1 |
+| `stop` | A string or up to 4 strings |
+| `cache` | `default`, `bypass` or `refresh` |
 | `max_tokens` | 1 to 4096 |
 | `model` | `default` or an allow-listed Ollama name; unknown → 400 `model_not_allowed`; fallback cannot be requested directly |
-| Unsupported features (e.g. `tools`, images, `n > 1`) | 400 `invalid_request`, never silently ignored |
+| Unsupported features (`tools`, `tool_choice`, `functions`, `function_call`, `logprobs`, `top_logprobs`, `audio`, images, `n > 1`) | 400 `invalid_request`, never silently ignored |
 
 Prompt longer than `max_prompt_tokens` (default ~3,000) → 400 `prompt_too_long`. Body over 256 KB → 413.
 
@@ -79,7 +82,7 @@ One `GatewayError` hierarchy, one handler, OpenAI's shape. No stack traces to cl
 
 | Status | Codes | When |
 | --- | --- | --- |
-| 400 | `invalid_request`, `prompt_too_long`, `model_not_allowed` | Validation failures |
+| 400 | `invalid_request`, `prompt_too_long`, `model_not_allowed` | Validation failures (body validation and malformed JSON are 400, not FastAPI's default 422; the message names the field and reason, never the input value) |
 | 401 | `invalid_api_key` | Missing, unknown or revoked key |
 | 403 | `blocked_by_guardrail`, `tenant_suspended` | Policy block (names the category, never the matched text) |
 | 413 | `request_too_large` | Body over the limit (256 KB) |
@@ -87,6 +90,7 @@ One `GatewayError` hierarchy, one handler, OpenAI's shape. No stack traces to cl
 | 502 | `upstream_error` | Malformed Ollama response |
 | 503 | `overloaded`, `upstream_unavailable` | Queue full or both breakers open; with `Retry-After` |
 | 504 | `upstream_timeout` | Non-stream request exceeded total timeout |
+| 500 | `internal_error` | Unexpected exception; logged with class name and `request_id` only, no stack trace or message to the client |
 
 429 is for policy rejections (rate, budget); 503 is for temporary capacity exhaustion. Errors after a stream has started are sent as a final `data: {"error": {...}}` event, then the stream closes.
 

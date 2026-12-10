@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 import gateway.main as main
+from gateway.api.errors import UpstreamError
 from gateway.config import Settings
 from gateway.main import (
     CONNECT_TIMEOUT_S,
@@ -101,3 +102,17 @@ def test_create_app_keeps_the_given_settings() -> None:
     app = create_app(settings)
 
     assert app.state.settings is settings
+
+
+def test_create_app_installs_the_openai_error_handlers() -> None:
+    app = create_app(make_settings())
+
+    @app.get("/probe-error")
+    async def probe_error() -> None:
+        raise UpstreamError("upstream sent garbage")
+
+    with TestClient(app) as client:
+        response = client.get("/probe-error")
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "upstream_error"

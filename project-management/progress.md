@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.2 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
+| Next task | T1.3 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
 | Last release | none |
 | Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -44,6 +44,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.2)
+- `api/schemas.py`: `ChatCompletionRequest` / `ChatMessage` with the api.md rules (non-empty messages, roles, text-only content, temperature 0–2, top_p 0–1, max_tokens 1–4096, ≤ 4 stop strings, `cache` mode); harmless extra fields kept; tools/functions/logprobs/audio/images/`n > 1` rejected with "not supported".
+- `api/errors.py`: one `GatewayError` hierarchy covering every api.md status/code, `Retry-After` required (positive) for 429/503; handlers for `GatewayError`, `RequestValidationError` (→ 400 `invalid_request` instead of 422, message = field + reason, never the input) and unexpected exceptions (→ 500 `internal_error`, logged by class name only). Installed by `create_app`. `request_id` is read from `request.state` (set by T1.5).
+- Tests first: 41 new (schemas, every error mapping, Retry-After, no prompt echo, malformed JSON, no stack trace). 63 unit tests pass; ruff, mypy clean. api.md updated with the extra rules and the 500 row.
+- Deferred to their tasks: model allow-list (T1.4), prompt-token limit (needs token estimation), 256 KB body limit (middleware).
 
 ### 2026-12-10 (T1.1)
 - Started with owner's OK while T1.0 waits (T1.1–T1.8 use a mock Ollama).
