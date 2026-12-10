@@ -5,6 +5,8 @@ prompts or PII. Unexpected exceptions are caught by `CatchAllMiddleware` so that
 client nor the server log (uvicorn prints tracebacks with `str(exc)`) ever sees their text.
 """
 
+from typing import Any
+
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -87,15 +89,20 @@ def _request_id(request: Request) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def error_response(request: Request, error: GatewayError) -> JSONResponse:
-    body = {
+def error_body(error: GatewayError, request_id: str | None) -> dict[str, Any]:
+    """OpenAI error object; also used for the final SSE event after a stream started."""
+    return {
         "error": {
             "message": error.message,
             "type": error.error_type,
             "code": error.code,
-            "request_id": _request_id(request),
+            "request_id": request_id,
         }
     }
+
+
+def error_response(request: Request, error: GatewayError) -> JSONResponse:
+    body = error_body(error, _request_id(request))
     headers = {"Retry-After": str(error.retry_after_s)} if error.retry_after_s else None
     return JSONResponse(status_code=error.status_code, content=body, headers=headers)
 

@@ -16,9 +16,9 @@ What the gateway does when something breaks, and the measured results of the dri
 | FM-8 | Client disconnects mid-stream | Cancel upstream, never cache | n/a | AT-5 |
 | FM-9 | Embedding model fails | Skip L2 | Normal answer | integration |
 | FM-10 | Presidio unavailable / guard timeout | Follow policy; fail closed for strict PII modes; timeout = flag + non-cacheable | 503 or block, or normal answer uncached | integration |
-| FM-11 | Error after streaming started | Final `data: {"error": ...}` event, close | Partial stream + error event | integration |
-| FM-12 | Malformed Ollama response | Breaker failure | 502 `upstream_error` | integration |
-| FM-13 | Non-stream total timeout | Breaker failure | 504 `upstream_timeout` | integration |
+| FM-11 | Error after streaming started (upstream failure, or a gateway bug → `internal_error`) | Final `data: {"error": ...}` event, no `[DONE]`, close; logged by error class only | Partial stream + error event | integration |
+| FM-12 | Malformed Ollama response, or an Ollama error status other than 503 (4xx too) | Breaker failure for 5xx and malformed streams; 4xx not counted | 502 `upstream_error` | integration |
+| FM-13 | Upstream timeout before the response starts (non-stream, or stream within the first 15 s) | Breaker failure | 504 `upstream_timeout`; after 15 s a stream gets an error event instead | integration |
 | FM-14 | Ollama itself down | Not covered by fallback | 503; cache hits still served | e2e |
 
 Status-code rule: 429 for policy rejections (rate limit, budget); 503 for temporary capacity exhaustion.

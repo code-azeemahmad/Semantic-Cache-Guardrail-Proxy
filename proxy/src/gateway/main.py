@@ -15,6 +15,8 @@ from gateway.api.errors import install_error_handlers
 from gateway.api.request_id import RequestIdMiddleware
 from gateway.config import Settings, get_settings
 from gateway.logs import configure_logging
+from gateway.providers.base import ModelProvider
+from gateway.providers.ollama import OllamaProvider
 
 CONNECT_TIMEOUT_S = 2.0  # docs/design.md section 7: connect 2 s, read 120 s, pool 20
 MAX_UPSTREAM_CONNECTIONS = 20
@@ -37,13 +39,16 @@ def get_http_client(request: Request) -> httpx.AsyncClient:
     return client
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, provider: ModelProvider | None = None) -> FastAPI:
+    """Build the app; `provider` replaces the Ollama provider (tests, fakes)."""
     resolved = settings if settings is not None else get_settings()
     configure_logging(resolved)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.http_client = build_http_client(resolved)
+        if provider is None:
+            app.state.provider = OllamaProvider(app.state.http_client)
         try:
             yield
         finally:
@@ -51,6 +56,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Semantic Cache & Guardrail Proxy", lifespan=lifespan)
     app.state.settings = resolved
+    if provider is not None:
+        app.state.provider = provider  # injected providers need no lifespan (tests, fakes)
     install_error_handlers(app)
     app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)

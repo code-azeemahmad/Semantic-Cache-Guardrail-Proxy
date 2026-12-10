@@ -24,9 +24,10 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T1.3 `ModelProvider` protocol and Ollama provider (non-stream + stream, `include_usage` always)
 - [x] T1.4 Model alias map, allow-list, `/v1/models`
 - [x] T1.5 Request-ID middleware, structlog JSON (`/healthz` already landed in T0.5)
-- [ ] T1.6 SSE relay: re-stamp id/model, keep-alive comments, no-cache headers, error event after start
-- [ ] T1.7 Disconnect handling: cancel and close upstream
-- [ ] T1.8 `tests/fakes/mock_ollama.py` with scripted chunks, delays, errors, open-stream counter
+- [x] T1.6 SSE relay: re-stamp id/model, keep-alive comments, no-cache headers, error event after start
+- [ ] T1.5a Log hardening (PII audit of T1.5, all MEDIUM): exception values/`exc_info` reduced to class name; `event` must be a snake_case constant (no f-string/%-args text); key allowlist (or case-insensitive, nested, key/auth-aware denylist); stdlib `logging` (uvicorn, asyncio, libraries) routed through the same processors; reset structlog between tests; decide on client-supplied `X-Request-Id` (collides with `requests.request_id unique` on retries; proposal: always generate, keep client value as `client_request_id`); access log without query string/IP
+- [ ] T1.7 Disconnect handling: cancel and close upstream (from the T1.6 review: a response that never starts must still cancel the first-chunk task and close the upstream generator; run cleanup shielded from cancellation; map remaining `httpx.HTTPError`s, e.g. `DecodingError`, in the Ollama provider)
+- [ ] T1.8 `tests/fakes/mock_ollama.py` with scripted chunks, delays, errors, open-stream counter; one endpoint test running the real `OllamaProvider` over it (generator crosses tasks)
 - [ ] T1.9 **(exit)** OpenAI SDK streams vs real Ollama and mock; disconnect → 0 open streams within 1 s
 
 ## Phase 2: Tenants, keys, rate limits, budgets (2 d)

@@ -32,6 +32,9 @@ Cache control extension: `extra_body={"cache": "default" | "bypass" | "refresh"}
 
 The response body is the standard OpenAI shape (JSON or SSE chunks ending with `data: [DONE]`). The gateway never changes it; it only re-stamps `id` and `model` consistently.
 
+- `id` is `chatcmpl-<X-Request-Id without dashes>`; `model` is the real model name (also in `X-Model-Used`), not the `default` alias.
+- Streaming: the usage chunk (empty `choices`, `usage` set) is sent only with `stream_options: {"include_usage": true}`. While waiting for the first token the stream may carry `: keep-alive` SSE comments (every 15 s); upstream failures in the first 15 s are returned as normal HTTP errors.
+
 ### Response headers (every chat response)
 
 | Header | Values |
@@ -87,9 +90,9 @@ One `GatewayError` hierarchy, one handler, OpenAI's shape. No stack traces to cl
 | 403 | `blocked_by_guardrail`, `tenant_suspended` | Policy block (names the category, never the matched text) |
 | 413 | `request_too_large` | Body over the limit (256 KB) |
 | 429 | `rate_limited`, `budget_exceeded` | With `Retry-After` |
-| 502 | `upstream_error` | Malformed Ollama response |
-| 503 | `overloaded`, `upstream_unavailable` | Queue full or both breakers open; with `Retry-After` |
-| 504 | `upstream_timeout` | Non-stream request exceeded total timeout |
+| 502 | `upstream_error` | Ollama returned an error status (other than 503) or a malformed/failed stream |
+| 503 | `overloaded`, `upstream_unavailable` | Queue full, Ollama busy (its 503), Ollama unreachable, or both breakers open; with `Retry-After` |
+| 504 | `upstream_timeout` | Upstream timed out before the response started |
 | 500 | `internal_error` | Unexpected exception; logged with class name and `request_id` only, no stack trace or message to the client |
 
 429 is for policy rejections (rate, budget); 503 is for temporary capacity exhaustion. Errors after a stream has started are sent as a final `data: {"error": {...}}` event, then the stream closes.

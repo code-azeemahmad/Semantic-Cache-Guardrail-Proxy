@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.6 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
+| Next task | T1.7 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
 | Last release | none |
 | Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -44,6 +44,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.6)
+- `POST /v1/chat/completions` in `api/chat.py` (SSE helpers in `api/sse.py`): resolves the model alias first (400 before any upstream call), calls the injected `ModelProvider` (`create_app(provider=...)`, Ollama by default from the lifespan). Non-stream returns the OpenAI `chat.completion` body; streaming relays chunks re-stamped with `chatcmpl-<request id>` and the real model, `Cache-Control: no-cache`, `X-Accel-Buffering: no`, `X-Model-Used`, ending `data: [DONE]`.
+- First chunk awaited up to 15 s before the 200 starts, so early upstream failures are real HTTP errors (503 unavailable/overloaded with Retry-After 5, 504 timeout, 502 otherwise); after that `: keep-alive` comments, and a later failure is a final `data: {"error": ...}` event without `[DONE]`. Usage chunk forwarded only with `stream_options.include_usage`. Fixed error messages; upstream text never reaches clients.
+- Tests first: 27 new (34 after review) (fake provider, SSE parsing, error mapping, keep-alive, OpenAI SDK stream + non-stream through ASGI). 145 unit tests pass; ruff, mypy clean.
+- Reliability review: pass, no HIGH. Fixed now: a non-provider exception mid-stream ends with an `internal_error` event (was a silent cut); stream errors logged by class only; first-chunk exception always retrieved (asyncio would otherwise log its text); handler cancellation closes the upstream; fallback completion id. Tests assert the upstream generator is closed on every path. Deferred to T1.7/T1.8 (noted in tasks.md): never-started response cleanup, shielded cleanup, real-provider endpoint test. Now 152 unit tests.
+- PII audit of T1.5 (logging): pass for current call sites; five MEDIUM hardening items before Phase 2 adds real log calls, tracked as T1.5a.
 
 ### 2026-12-10 (T1.5)
 - `api/request_id.py`: outermost pure-ASGI middleware; one UUID per request (a valid incoming `X-Request-Id` is kept, anything else replaced, so no header/log injection); stored in `request.state`, bound to structlog contextvars for the request, added to every response (500s from `CatchAllMiddleware` included) and to error bodies.
