@@ -1,7 +1,7 @@
-"""In-memory key cache and directory for tests, plus a ready-made test key.
+"""In-memory caches and directories for tests, plus a ready-made test key and tenant.
 
-They follow the same contracts as RedisKeyCache and PostgresKeyDirectory: missing → None,
-outage → StoreUnavailableError (set `down = True`).
+They follow the same contracts as the Redis caches and Postgres directories: missing → None,
+outage → StoreUnavailableError (set `down = True`), cache writes are SET NX.
 """
 
 import uuid
@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 from gateway.auth.keys import IssuedKey, generate_key
 from gateway.auth.lookup import Authenticator, KeyRecord, StoreUnavailableError
+from gateway.auth.tenant_state import TenantPolicy, TenantState
 
 TEST_PEPPER = "test-pepper-0123456789abcdef-0123456789"
 TEST_ADMIN_TOKEN = "admin-token-0123456789abcdef-0123456789"  # noqa: S105 - test value
@@ -18,53 +19,99 @@ TEST_ISSUED: IssuedKey = generate_key(TEST_PEPPER)
 TEST_KEY = TEST_ISSUED.plaintext
 AUTH_HEADERS = {"Authorization": f"Bearer {TEST_KEY}"}
 
+# The documented defaults (docs/database.md section 1), as a fresh tenant gets them.
+DEFAULT_POLICY = TenantPolicy(
+    rpm=60,
+    burst=10,
+    daily_token_budget=200000,
+    max_prompt_tokens=3000,
+    pii_mode="redact",
+    injection_mode="flag",
+    banned_patterns=(),
+    cache_enabled=True,
+    semantic_enabled=True,
+    similarity_threshold=0.9,
+    verify_band=0.0,
+    max_cache_temperature=0.3,
+    exact_ttl_seconds=3600,
+    semantic_ttl_seconds=86400,
+    output_mode="streaming",
+)
+ACTIVE = TenantState(status="active", policy=DEFAULT_POLICY)
+
 
 @dataclass
-class InMemoryKeyCache:
-    entries: dict[str, KeyRecord] = field(default_factory=dict)
+class InMemoryCache[V]:
+    entries: dict[str, V] = field(default_factory=dict)
     ttls: dict[str, int] = field(default_factory=dict)
     down: bool = False
     gets: int = 0
 
-    async def get(self, key_hash: str) -> KeyRecord | None:
+    async def get(self, key: str) -> V | None:
         self.gets += 1
         if self.down:
             raise StoreUnavailableError
-        return self.entries.get(key_hash)
+        return self.entries.get(key)
 
-    async def put(self, key_hash: str, record: KeyRecord, ttl_s: int) -> None:
+    async def put(self, key: str, value: V, ttl_s: int) -> None:
         if self.down:
             raise StoreUnavailableError
-        if key_hash not in self.entries:  # SET NX, like RedisKeyCache
-            self.entries[key_hash] = record
-            self.ttls[key_hash] = ttl_s
+        if key not in self.entries:  # SET NX, like the Redis caches
+            self.entries[key] = value
+            self.ttls[key] = ttl_s
 
 
 @dataclass
-class InMemoryKeyDirectory:
-    rows: dict[str, KeyRecord] = field(default_factory=dict)
+class InMemoryDirectory[V]:
+    rows: dict[str, V] = field(default_factory=dict)
     down: bool = False
     finds: int = 0
 
-    async def find(self, key_hash: str) -> KeyRecord | None:
+    async def find(self, key: str) -> V | None:
         self.finds += 1
         if self.down:
             raise StoreUnavailableError
-        return self.rows.get(key_hash)
+        return self.rows.get(key)
 
+
+class InMemoryKeyCache(InMemoryCache[KeyRecord]):
+    pass
+
+
+class InMemoryKeyDirectory(InMemoryDirectory[KeyRecord]):
     def add(self, issued: IssuedKey, tenant_id: uuid.UUID, key_id: uuid.UUID) -> None:
         self.rows[issued.key_hash] = KeyRecord(tenant_id=tenant_id, key_id=key_id, revoked=False)
 
 
+class InMemoryTenantCache(InMemoryCache[TenantState]):
+    pass
+
+
+class InMemoryTenantDirectory(InMemoryDirectory[TenantState]):
+    def add(self, tenant_id: uuid.UUID, state: TenantState = ACTIVE) -> None:
+        self.rows[str(tenant_id)] = state
+
+
 def make_authenticator(
-    cache: InMemoryKeyCache | None = None, directory: InMemoryKeyDirectory | None = None
+    cache: InMemoryKeyCache | None = None,
+    directory: InMemoryKeyDirectory | None = None,
+    tenant_cache: InMemoryTenantCache | None = None,
+    tenant_directory: InMemoryTenantDirectory | None = None,
 ) -> Authenticator:
-    """An authenticator that knows TEST_KEY (for TEST_TENANT_ID) unless given other stores."""
+    """Knows TEST_KEY for TEST_TENANT_ID (active, default policy) unless given other stores.
+    Every tenant named in the key directory gets an active row unless a tenant directory is
+    given."""
     if directory is None:
         directory = InMemoryKeyDirectory()
         directory.add(TEST_ISSUED, TEST_TENANT_ID, TEST_KEY_ID)
+    if tenant_directory is None:
+        tenant_directory = InMemoryTenantDirectory()
+        for record in directory.rows.values():
+            tenant_directory.add(record.tenant_id)
     return Authenticator(
         pepper=TEST_PEPPER,
         cache=cache if cache is not None else InMemoryKeyCache(),
         directory=directory,
+        tenant_cache=tenant_cache if tenant_cache is not None else InMemoryTenantCache(),
+        tenant_directory=tenant_directory,
     )

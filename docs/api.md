@@ -56,10 +56,10 @@ Streaming responses also set `Cache-Control: no-cache` and `X-Accel-Buffering: n
 | --- | --- | --- | --- |
 | POST | `/admin/tenants` | Create tenant and its default policy in one transaction (`{name}`: lowercase `^[a-z0-9][a-z0-9_-]{0,62}$`). 201; duplicate name 409 `conflict` | 2 |
 | GET | `/admin/tenants` | List tenants (up to 1000, oldest first) with `tokens_today` from the UTC-day budget counter; `null` if Redis is down | 2 |
-| PATCH | `/admin/tenants/{id}` | Change status (`{status}`: `active` / `suspended`). **Stored only: `/v1` does not enforce suspension until policy loading (design step 3) lands** | 2 |
+| PATCH | `/admin/tenants/{id}` | Change status (`{status}`: `active` / `suspended`). Commits, then overwrites Redis `tenant:{id}` with the committed state, so `/v1` sees it on the next request (suspended → 403 `tenant_suspended`, [ADR-009](decisions/ADR-009-immediate-tenant-state.md)); after 3 quick attempts, 503 + `Retry-After` if Redis cannot be written: retry (until then the old status may apply up to 300 s) | 2 |
 | POST | `/admin/tenants/{id}/keys` | Create key (`{name}`, 1–100 chars); 201 with the full key in `key`, returned **once** (never stored, logged or shown again) | 2 |
 | DELETE | `/admin/keys/{key_id}` | Revoke key: sets `revoked_at` once (idempotent), then overwrites its Redis `apikey:` entry with a revoked record (immediate effect, wins over cache write-backs). after 3 quick attempts, 503 + `Retry-After` if Redis cannot be written: retry (until then a cached key may stay valid up to 300 s) | 2 |
-| GET / PUT | `/admin/tenants/{id}/policy` | Read or replace the whole policy; every field required. Ranges: rpm 1–100000, burst 1–10000, daily_token_budget 1–10⁹, max_prompt_tokens 1–32768, similarity_threshold 0.5–1.0, verify_band 0–0.5, max_cache_temperature 0–2, TTLs 1 s–30 days, modes as in database.md; banned_patterns ≤ 50 valid regexes of 1–200 chars | 2 |
+| GET / PUT | `/admin/tenants/{id}/policy` | Read or replace the whole policy; every field required. PUT overwrites `tenant:{id}` like PATCH (applies on the next request; same 503 rule). Ranges: rpm 1–100000, burst 1–10000, daily_token_budget 1–10⁹, max_prompt_tokens 1–32768, similarity_threshold 0.5–1.0, verify_band 0–0.5, max_cache_temperature 0–2, TTLs 1 s–30 days, modes as in database.md; banned_patterns ≤ 50 valid regexes of 1–200 chars | 2 |
 | POST | `/admin/tenants/{id}/cache/flush` | Increment `cache_ns` | 4 |
 | GET | `/admin/requests` | Query log, keyset pagination, max 200 per page | 7 |
 | GET | `/admin/stats` | Hit rate, p50/p95 latency by cache status, guardrail counts | 7 |
@@ -86,15 +86,15 @@ One `GatewayError` hierarchy, one handler, OpenAI's shape. No stack traces to cl
 | Status | Codes | When |
 | --- | --- | --- |
 | 400 | `invalid_request`, `prompt_too_long`, `model_not_allowed` | Validation failures (body validation and malformed JSON are 400, not FastAPI's default 422). The message is `<field path>: <reason>` with a fixed reason per error kind (`is required`, `must not be empty`, `is out of range`, `has the wrong type`, `has an unsupported value`, ...), e.g. `messages.0.role: has an unsupported value`; never the input value or pydantic's own text |
-| 401 | `invalid_api_key` | Missing, malformed, unknown or revoked key, or more than one `Authorization` header; one fixed message for all, checked before body validation |
+| 401 | `invalid_api_key` | Missing, malformed, unknown or revoked key, a key whose tenant or policy row is missing (fails closed), or more than one `Authorization` header; one fixed message for all, checked before body validation |
 | 409 | `conflict` | Admin: a tenant with this name already exists |
-| 403 | `blocked_by_guardrail`, `tenant_suspended` | Policy block: `request blocked by guardrail: <category>` with category `pii`, `prompt_injection` or `banned_pattern`, never the matched text |
+| 403 | `blocked_by_guardrail`, `tenant_suspended` | Tenant suspended (`tenant is suspended`), checked right after the key. Policy block: `request blocked by guardrail: <category>` with category `pii`, `prompt_injection` or `banned_pattern`, never the matched text |
 | 404 | `not_found` | Unknown route (`invalid_request_error`). Any other framework 4xx becomes 400 `invalid_request` |
 | 405 | `method_not_allowed` | Wrong method for a route, with `Allow` (`invalid_request_error`) |
 | 413 | `request_too_large` | Body over the limit (256 KB) |
 | 429 | `rate_limited`, `budget_exceeded` | With `Retry-After` |
 | 502 | `upstream_error` | Ollama returned an error status (other than 503) or a malformed/failed stream |
-| 503 | `overloaded`, `upstream_unavailable` | Queue full, Ollama busy (its 503), Ollama unreachable, both breakers open, or the key cannot be checked because the key stores are down; with `Retry-After` |
+| 503 | `overloaded`, `upstream_unavailable` | Queue full, Ollama busy (its 503), Ollama unreachable, both breakers open, or the key or tenant state cannot be checked because Redis and Postgres cannot answer for it; with `Retry-After` |
 | 504 | `upstream_timeout` | Upstream timed out before the response started |
 | 500 | `internal_error` | Unexpected exception (also any framework 5xx); logged with class name and `request_id` only, no stack trace or message to the client |
 

@@ -36,7 +36,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T2.2 Key generation (`sk-` + 32 bytes base62), HMAC-SHA256 with pepper, prefix
 - [x] T2.3 Key lookup: Redis `apikey:{hash}` 300 s, Postgres fallback; 401 paths
 - [x] T2.4 Admin auth (constant-time) and tenant/key/policy routes; revocation overwrites the Redis entry with a revoked record
-- [ ] T2.4b Tenant state per request (ADR-009): Redis `tenant:{id}` + Postgres fallback; suspended → 403; missing policy fails closed; admin PATCH/PUT overwrite
+- [x] T2.4b Tenant state per request (ADR-009): Redis `tenant:{id}` + Postgres fallback; suspended → 403; missing policy fails closed; admin PATCH/PUT overwrite
 - [ ] T2.5 `scripts/seed.py`, `scripts/create_key.py`
 - [ ] T2.6 `token_bucket.lua` (bucket + budget) with EVALSHA / NOSCRIPT reload
 - [ ] T2.7 Lua tests: first request, burst, refill, rejection, concurrency, expiration

@@ -14,6 +14,8 @@ from gateway.auth.key_cache import RedisKeyCache, cache_key
 from gateway.auth.key_directory import PostgresKeyDirectory
 from gateway.auth.keys import IssuedKey, generate_key
 from gateway.auth.lookup import Authenticator, KeyRecord, Principal
+from gateway.auth.tenant_state import TenantPolicy, TenantState
+from gateway.auth.tenant_store import PostgresTenantDirectory, RedisTenantCache
 from gateway.db.session import build_engine, build_sessionmaker
 from tests.integration.conftest import new_tenant
 
@@ -51,10 +53,13 @@ async def stored(redis: Redis, key: str) -> str:
 
 
 def authenticator(redis: Redis, engine: AsyncEngine) -> Authenticator:
+    sessions = build_sessionmaker(engine)
     return Authenticator(
         pepper=PEPPER,
         cache=RedisKeyCache(redis),
-        directory=PostgresKeyDirectory(build_sessionmaker(engine)),
+        directory=PostgresKeyDirectory(sessions),
+        tenant_cache=RedisTenantCache(redis),
+        tenant_directory=PostgresTenantDirectory(sessions),
     )
 
 
@@ -83,7 +88,8 @@ async def test_known_key_resolves_and_is_cached_for_300_s(
         f"Bearer {issued.plaintext}"
     )
 
-    assert principal == Principal(tenant_id=tenant_id, key_id=key_id)
+    assert (principal.tenant_id, principal.key_id) == (tenant_id, key_id)
+    assert isinstance(principal, Principal) and principal.policy.rpm == 60  # column default
     cached = KeyRecord.model_validate_json(await stored(redis, cache_key(issued.key_hash)))
     assert cached == KeyRecord(tenant_id=tenant_id, key_id=key_id, revoked=False)
     assert 295 <= await redis.ttl(cache_key(issued.key_hash)) <= 300
@@ -189,3 +195,48 @@ async def test_unknown_key_is_401_and_leaves_no_cache_entry(
     with pytest.raises(AuthenticationError):
         await authenticator(redis, directory_engine).authenticate(f"Bearer {unknown.plaintext}")
     assert await redis.exists(cache_key(unknown.key_hash)) == 0
+
+
+async def test_tenant_state_is_read_from_postgres_and_cached_for_300_s(
+    engine: AsyncEngine, directory_engine: AsyncEngine, redis: Redis
+) -> None:
+    issued, tenant_id, _ = await issue(engine)
+
+    principal = await authenticator(redis, directory_engine).authenticate(
+        f"Bearer {issued.plaintext}"
+    )
+
+    cached = TenantState.model_validate_json(await stored(redis, f"tenant:{tenant_id}"))
+    assert cached.status == "active" and cached.policy == principal.policy
+    assert isinstance(cached.policy, TenantPolicy) and cached.policy.pii_mode == "redact"
+    assert 295 <= await redis.ttl(f"tenant:{tenant_id}") <= 300
+
+
+async def test_missing_policy_row_fails_closed(
+    engine: AsyncEngine, directory_engine: AsyncEngine, redis: Redis
+) -> None:
+    """No code defaults stand in for a missing policy: 401, and nothing cached."""
+    issued, tenant_id, _ = await issue(engine)
+    async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM policies WHERE tenant_id = :t"), {"t": tenant_id})
+
+    with pytest.raises(AuthenticationError):
+        await authenticator(redis, directory_engine).authenticate(f"Bearer {issued.plaintext}")
+    assert await redis.exists(f"tenant:{tenant_id}") == 0
+
+
+async def test_postgres_down_serves_cached_tenant_state_only(
+    engine: AsyncEngine, directory_engine: AsyncEngine, redis: Redis
+) -> None:
+    issued, tenant_id, _ = await issue(engine)
+    await authenticator(redis, directory_engine).authenticate(f"Bearer {issued.plaintext}")
+    dead = build_engine(DEAD_POSTGRES)
+    try:
+        assert (
+            await authenticator(redis, dead).authenticate(f"Bearer {issued.plaintext}")
+        ).tenant_id == tenant_id
+        await redis.delete(f"tenant:{tenant_id}")
+        with pytest.raises(OverloadedError):  # key cached, tenant state not: 503
+            await authenticator(redis, dead).authenticate(f"Bearer {issued.plaintext}")
+    finally:
+        await dead.dispose()

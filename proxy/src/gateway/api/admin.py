@@ -8,6 +8,7 @@ Plaintext keys appear only in the key-creation response; logs carry IDs only.
 import asyncio
 import hmac
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 import structlog
@@ -34,18 +35,21 @@ from gateway.api.errors import (
     NotFoundError,
     OverloadedError,
 )
+from gateway.auth.errors import StoreUnavailableError
 from gateway.auth.key_cache import RedisKeyCache
 from gateway.auth.keys import generate_key
-from gateway.auth.lookup import KEY_CACHE_TTL_S, KeyRecord, StoreUnavailableError
+from gateway.auth.lookup import KEY_CACHE_TTL_S, KeyRecord
+from gateway.auth.tenant_state import TENANT_STATE_TTL_S, tenant_key
+from gateway.auth.tenant_store import PostgresTenantDirectory, RedisTenantCache
 from gateway.config import Settings
 from gateway.db import repo
 from gateway.ratelimit.keys import budget_key, utc_day
 
 BEARER_SCHEME = "Bearer "
 MAX_TENANTS_LISTED = 1000
-REVOKE_RETRY_AFTER_S = 5
-REVOKE_CACHE_ATTEMPTS = 3
-REVOKE_CACHE_BACKOFF_S = 0.2
+CACHE_WRITE_RETRY_AFTER_S = 5
+CACHE_WRITE_ATTEMPTS = 3
+CACHE_WRITE_BACKOFF_S = 0.2
 
 logger = structlog.get_logger(__name__)
 
@@ -135,10 +139,12 @@ async def _tokens_today(redis: Redis, tenant_ids: list[uuid.UUID]) -> dict[uuid.
 async def update_tenant_status(
     request: Request, tenant_id: uuid.UUID, body: TenantStatusUpdate
 ) -> TenantOut:
-    async with _sessions(request)() as session:
-        tenant = await repo.set_tenant_status(session, tenant_id, body.status)
-    if tenant is None:
-        raise NotFoundError()
+    async with _tenant_state_lock(request):
+        async with _sessions(request)() as session:
+            tenant = await repo.set_tenant_status(session, tenant_id, body.status)
+        if tenant is None:
+            raise NotFoundError()
+        await _refresh_tenant_cache(request, tenant_id)
     logger.info("admin_tenant_status_changed", tenant_id=str(tenant_id), outcome=body.status)
     return TenantOut.model_validate(tenant)
 
@@ -190,22 +196,74 @@ async def revoke_key(request: Request, key_id: uuid.UUID) -> KeyOut:
 
 
 async def _store_revoked(cache: RedisKeyCache, key_hash: str, record: KeyRecord) -> None:
-    """A few quick attempts; then 503, because a cached active entry may live up to 300 s."""
-    for attempt in range(1, REVOKE_CACHE_ATTEMPTS + 1):
+    await _write_cache_or_503(
+        lambda: cache.store_revoked(key_hash, record, KEY_CACHE_TTL_S),
+        event="admin_revoke_cache_unavailable",
+        log_fields={"key_id": str(record.key_id)},
+        message="key revoked in the database but the key cache was not updated; retry: "
+        "the key may stay valid for up to 300 seconds until this call succeeds",
+    )
+
+
+def _tenant_state_lock(request: Request) -> asyncio.Lock:
+    """One lock for every tenant-state write (commit, re-read, cache overwrite), so a delayed
+    refresh can never put an older committed state over a newer one, e.g. resurrect `active`
+    after a suspension. One process (ADR-001) and rare admin writes make one lock enough.
+    Created on first use (no await in between), bound to the app's event loop."""
+    lock = getattr(request.app.state, "tenant_state_lock", None)
+    if not isinstance(lock, asyncio.Lock):
+        lock = asyncio.Lock()
+        request.app.state.tenant_state_lock = lock
+    return lock
+
+
+async def _refresh_tenant_cache(request: Request, tenant_id: uuid.UUID) -> None:
+    """After the Postgres commit, overwrite `tenant:{id}` with the committed state, so the
+    change applies on the next request (ADR-009). Re-read rather than built from the request
+    body, so status and policy in the cache always come from one committed row pair."""
+    cache = RedisTenantCache(_redis(request))
+    directory = PostgresTenantDirectory(_sessions(request))
+    key = tenant_key(tenant_id)
+
+    async def write() -> None:
         try:
-            await cache.store_revoked(key_hash, record, KEY_CACHE_TTL_S)
+            state = await directory.find(key)
+        except StoreUnavailableError:  # Postgres, not Redis: say so in the logs
+            logger.warning("admin_tenant_directory_unavailable", tenant_id=str(tenant_id))
+            raise
+        if state is None:  # policy row gone: drop the entry, the request path fails closed
+            await cache.delete(key)
+        else:
+            await cache.overwrite(key, state, TENANT_STATE_TTL_S)
+
+    await _write_cache_or_503(
+        write,
+        event="admin_tenant_cache_unavailable",
+        log_fields={"tenant_id": str(tenant_id)},
+        message="tenant saved in the database but the tenant cache could not be refreshed; "
+        "retry: "
+        "the old status and policy may apply for up to 300 seconds until this call succeeds",
+    )
+
+
+async def _write_cache_or_503(
+    write: Callable[[], Awaitable[None]],
+    *,
+    event: str,
+    log_fields: dict[str, str],
+    message: str,
+) -> None:
+    """A few quick attempts; then 503, because the stale cache entry may live up to 300 s.
+    The admin calls that use this are idempotent, so the client retries."""
+    for attempt in range(1, CACHE_WRITE_ATTEMPTS + 1):
+        try:
+            await write()
             return
         except StoreUnavailableError:
-            logger.warning(
-                "admin_revoke_cache_unavailable", key_id=str(record.key_id), attempt=attempt
-            )
-            if attempt < REVOKE_CACHE_ATTEMPTS:
-                await asyncio.sleep(REVOKE_CACHE_BACKOFF_S * attempt)
-    raise OverloadedError(
-        "key revoked in the database but the key cache was not updated; retry: "
-        "the key may stay valid for up to 300 seconds until this call succeeds",
-        retry_after_s=REVOKE_RETRY_AFTER_S,
-    )
+            logger.warning(event, attempt=attempt, **log_fields)
+            if attempt < CACHE_WRITE_ATTEMPTS:
+                await asyncio.sleep(CACHE_WRITE_BACKOFF_S * attempt)
+    raise OverloadedError(message, retry_after_s=CACHE_WRITE_RETRY_AFTER_S)
 
 
 @router.get("/tenants/{tenant_id}/policy")
@@ -219,9 +277,11 @@ async def get_policy(request: Request, tenant_id: uuid.UUID) -> PolicyOut:
 
 @router.put("/tenants/{tenant_id}/policy")
 async def replace_policy(request: Request, tenant_id: uuid.UUID, body: PolicyIn) -> PolicyOut:
-    async with _sessions(request)() as session:
-        policy = await repo.replace_policy(session, tenant_id, body.model_dump())
-    if policy is None:
-        raise NotFoundError()
+    async with _tenant_state_lock(request):
+        async with _sessions(request)() as session:
+            policy = await repo.replace_policy(session, tenant_id, body.model_dump())
+        if policy is None:
+            raise NotFoundError()
+        await _refresh_tenant_cache(request, tenant_id)
     logger.info("admin_policy_replaced", tenant_id=str(tenant_id))
     return PolicyOut.model_validate(policy)

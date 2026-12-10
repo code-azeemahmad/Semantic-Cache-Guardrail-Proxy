@@ -34,6 +34,29 @@ async def find_api_key_by_hash(session: AsyncSession, key_hash: str) -> ApiKeyRo
     return ApiKeyRow(key_id=row.id, tenant_id=row.tenant_id, revoked_at=row.revoked_at)
 
 
+POLICY_FIELDS = tuple(
+    c.name for c in Policy.__table__.columns if c.name not in {"tenant_id", "updated_at"}
+)
+
+
+async def find_tenant_state(
+    session: AsyncSession, tenant_id: uuid.UUID
+) -> tuple[str, dict[str, Any]] | None:
+    """(status, policy values) for one tenant; None if the tenant or its policy is missing."""
+    columns = [getattr(Policy, name) for name in POLICY_FIELDS]
+    row = (
+        await session.execute(
+            select(Tenant.status, *columns)
+            .join(Policy, Policy.tenant_id == Tenant.id)
+            .where(Tenant.id == tenant_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    values = row._mapping
+    return values["status"], {name: values[name] for name in POLICY_FIELDS}
+
+
 # ---------- admin (docs/api.md section 2) ----------
 
 

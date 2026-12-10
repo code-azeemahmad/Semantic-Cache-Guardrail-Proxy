@@ -3,7 +3,8 @@
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gateway.auth.lookup import KeyRecord, StoreUnavailableError
+from gateway.auth.errors import StoreUnavailableError
+from gateway.auth.lookup import KeyRecord
 from gateway.db.repo import find_api_key_by_hash
 
 

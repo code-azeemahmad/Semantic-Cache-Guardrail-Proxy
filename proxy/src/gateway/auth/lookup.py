@@ -1,35 +1,36 @@
-"""Resolve a bearer token to the tenant and key it belongs to (docs/design.md step 2).
+"""Resolve a bearer token to an allowed caller: key, then tenant (design steps 2-3).
 
 Order: strict `Authorization: Bearer <key>` parse and format check (no store touched for
-malformed tokens) → HMAC → key cache (Redis `apikey:{hash}`, 300 s) → key directory
-(Postgres) on a miss, writing the result back to the cache. The tenant comes only from the
-stored record, never from the request.
+malformed tokens) → HMAC → key (Redis `apikey:{hash}`, Postgres fallback) → revoked? →
+tenant state (Redis `tenant:{id}`, Postgres fallback; ADR-009) → suspended? The tenant
+comes only from the stored key record, never from the request.
 
 Outages (docs/failure-modes.md FM-2, FM-3): cache down → directory only; directory down →
-cached keys only. A key that cannot be checked at all is 503 with Retry-After, not 401: a
-valid key must not look invalid to the client because a store is down. Unknown keys are not
-cached (negative caching would let random tokens fill Redis); revocations are.
+cached entries only. Anything that cannot be checked is 503 with Retry-After, not 401: a
+valid key must not look invalid because a store is down. Unknown keys are not cached
+(negative caching would let random tokens fill Redis); revocations are. A tenant or policy
+row that does not exist fails closed (401), never falls back to code defaults.
 """
 
 import uuid
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
 
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from gateway.api.errors import AuthenticationError, OverloadedError
+from gateway.api.errors import AuthenticationError, OverloadedError, TenantSuspendedError
+from gateway.auth.errors import StoreUnavailableError
 from gateway.auth.keys import hash_key, is_well_formed
+from gateway.auth.read_through import Cache, Directory, read_through
+from gateway.auth.tenant_state import TENANT_STATE_TTL_S, TenantPolicy, TenantState, tenant_key
+
+__all__ = ["StoreUnavailableError"]  # re-exported: older imports use gateway.auth.lookup
 
 KEY_CACHE_TTL_S = 300
 AUTH_UNAVAILABLE_RETRY_AFTER_S = 5
 BEARER_SCHEME = "Bearer "
 
 logger = structlog.get_logger(__name__)
-
-
-class StoreUnavailableError(Exception):
-    """A key store could not answer (connection, timeout, protocol error)."""
 
 
 class KeyRecord(BaseModel):
@@ -44,22 +45,11 @@ class KeyRecord(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class Principal:
-    """The authenticated caller. The only source of tenant_id for the rest of the request."""
+    """The authenticated caller. The only source of tenant_id and policy for the request."""
 
     tenant_id: uuid.UUID
     key_id: uuid.UUID
-
-
-class KeyCache(Protocol):
-    async def get(self, key_hash: str) -> KeyRecord | None: ...
-
-    async def put(self, key_hash: str, record: KeyRecord, ttl_s: int) -> None:
-        """Store only if no entry exists (never overwrite: revocations must win races)."""
-        ...
-
-
-class KeyDirectory(Protocol):
-    async def find(self, key_hash: str) -> KeyRecord | None: ...
+    policy: TenantPolicy = field(repr=False)  # banned_patterns text stays out of reprs
 
 
 def _token(authorization: str | None) -> str | None:
@@ -81,42 +71,49 @@ def _unavailable() -> OverloadedError:
 
 
 class Authenticator:
-    def __init__(self, *, pepper: str, cache: KeyCache, directory: KeyDirectory) -> None:
+    def __init__(
+        self,
+        *,
+        pepper: str,
+        cache: Cache[KeyRecord],
+        directory: Directory[KeyRecord],
+        tenant_cache: Cache[TenantState],
+        tenant_directory: Directory[TenantState],
+    ) -> None:
         self._pepper = pepper
         self._cache = cache
         self._directory = directory
+        self._tenant_cache = tenant_cache
+        self._tenant_directory = tenant_directory
 
     async def authenticate(self, authorization: str | None) -> Principal:
         token = _token(authorization)
         if token is None:
             raise _reject("missing" if not authorization else "malformed")
-        record = await self._lookup(hash_key(token, self._pepper))
-        if record is None:
-            raise _reject("unknown")
-        if record.revoked:
-            raise _reject("revoked")
-        return Principal(tenant_id=record.tenant_id, key_id=record.key_id)
-
-    async def _lookup(self, key_hash: str) -> KeyRecord | None:
-        cache_up = True
         try:
-            record = await self._cache.get(key_hash)
+            record = await read_through(
+                hash_key(token, self._pepper),
+                self._cache,
+                self._directory,
+                ttl_s=KEY_CACHE_TTL_S,
+                store="key",
+            )
+            if record is None:
+                raise _reject("unknown")
+            if record.revoked:
+                raise _reject("revoked")
+            state = await read_through(
+                tenant_key(record.tenant_id),
+                self._tenant_cache,
+                self._tenant_directory,
+                ttl_s=TENANT_STATE_TTL_S,
+                store="tenant",
+            )
         except StoreUnavailableError:
-            logger.warning("key_cache_unavailable")
-            cache_up, record = False, None
-        if record is not None:
-            return record
-        try:
-            record = await self._directory.find(key_hash)
-        except StoreUnavailableError:
-            logger.warning("key_directory_unavailable")
             raise _unavailable() from None
-        if record is not None and cache_up:
-            await self._remember(key_hash, record)
-        return record
-
-    async def _remember(self, key_hash: str, record: KeyRecord) -> None:
-        try:
-            await self._cache.put(key_hash, record, KEY_CACHE_TTL_S)
-        except StoreUnavailableError:
-            logger.warning("key_cache_unavailable")
+        if state is None:
+            raise _reject("no_tenant")
+        if state.status != "active":
+            logger.info("tenant_suspended_rejected", tenant_id=str(record.tenant_id))
+            raise TenantSuspendedError()
+        return Principal(tenant_id=record.tenant_id, key_id=record.key_id, policy=state.policy)

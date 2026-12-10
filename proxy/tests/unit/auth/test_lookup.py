@@ -9,6 +9,7 @@ from gateway.api.errors import AuthenticationError, OverloadedError
 from gateway.auth.keys import generate_key
 from gateway.auth.lookup import KEY_CACHE_TTL_S, KeyRecord, Principal
 from tests.fakes.auth import (
+    DEFAULT_POLICY,
     TEST_ISSUED,
     TEST_KEY,
     TEST_KEY_ID,
@@ -20,7 +21,7 @@ from tests.fakes.auth import (
 )
 
 BEARER = f"Bearer {TEST_KEY}"
-EXPECTED = Principal(tenant_id=TEST_TENANT_ID, key_id=TEST_KEY_ID)
+EXPECTED = Principal(tenant_id=TEST_TENANT_ID, key_id=TEST_KEY_ID, policy=DEFAULT_POLICY)
 
 
 def stores() -> tuple[InMemoryKeyCache, InMemoryKeyDirectory]:

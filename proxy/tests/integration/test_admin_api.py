@@ -1,6 +1,7 @@
 """Admin API through the real app lifespan on Postgres 16 + Redis 7 (testcontainers):
 tenants, keys (shown once, revocation immediate), policies, usage, failure paths."""
 
+import asyncio
 import io
 import json
 import uuid
@@ -15,6 +16,8 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from gateway.api import admin
+from gateway.auth.tenant_state import TenantState
 from gateway.config import Settings
 from gateway.logs import configure_logging
 from gateway.main import create_app
@@ -219,7 +222,7 @@ async def test_invalid_tenant_name_is_400(http: httpx.AsyncClient) -> None:
 
 
 async def test_secrets_names_and_patterns_never_logged(
-    http: httpx.AsyncClient, engine: AsyncEngine
+    app: FastAPI, http: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
     stream = io.StringIO()
     configure_logging(Settings(_env_file=None), stream=stream)  # type: ignore[call-arg]
@@ -227,6 +230,12 @@ async def test_secrets_names_and_patterns_never_logged(
     created = await make_key(http, tenant["id"])
     policy = {**POLICY, "banned_patterns": ["zebra-codeword-42"]}
     await http.put(f"/admin/tenants/{tenant['id']}/policy", json=policy, headers=ADMIN)
+    client_auth = {"Authorization": f"Bearer {created['key']}"}
+    await app.state.redis.delete(f"tenant:{tenant['id']}")  # force the Postgres read path
+    for _ in range(2):  # Postgres read + write-back, then the cached state
+        assert (await http.get("/v1/models", headers=client_auth)).status_code == 200
+    await http.patch(f"/admin/tenants/{tenant['id']}", json={"status": "suspended"}, headers=ADMIN)
+    assert (await http.get("/v1/models", headers=client_auth)).status_code == 403
     bad = await http.put(
         f"/admin/tenants/{tenant['id']}/policy",
         json={**POLICY, "banned_patterns": ["(walrus-codeword"], "walrus_field": 1},
@@ -264,3 +273,99 @@ async def test_admin_operations_stay_inside_their_tenant(
     assert (await http.get("/v1/models", headers=auth_b)).status_code == 200
     policy_b_after = (await http.get(f"/admin/tenants/{b['id']}/policy", headers=ADMIN)).json()
     assert policy_b_after == policy_b_before
+
+
+async def test_suspension_and_reactivation_apply_on_the_next_request(
+    http: httpx.AsyncClient,
+) -> None:
+    """ADR-009: a cached tenant state must not keep a suspended tenant working."""
+    a, b = await make_tenant(http, "a"), await make_tenant(http, "b")
+    auth_a = {"Authorization": f"Bearer {(await make_key(http, a['id']))['key']}"}
+    auth_b = {"Authorization": f"Bearer {(await make_key(http, b['id']))['key']}"}
+    assert (await http.get("/v1/models", headers=auth_a)).status_code == 200  # now cached
+
+    await http.patch(f"/admin/tenants/{a['id']}", json={"status": "suspended"}, headers=ADMIN)
+
+    suspended = await http.get("/v1/models", headers=auth_a)
+    assert suspended.status_code == 403
+    assert suspended.json()["error"]["code"] == "tenant_suspended"
+    assert (await http.get("/v1/models", headers=auth_b)).status_code == 200  # B untouched
+    await http.patch(f"/admin/tenants/{a['id']}", json={"status": "active"}, headers=ADMIN)
+    assert (await http.get("/v1/models", headers=auth_a)).status_code == 200
+
+
+async def test_policy_replacement_is_in_the_tenant_cache_at_once(
+    app: FastAPI, http: httpx.AsyncClient
+) -> None:
+    a, b = await make_tenant(http, "a"), await make_tenant(http, "b")
+    for tenant in (a, b):
+        auth = {"Authorization": f"Bearer {(await make_key(http, tenant['id']))['key']}"}
+        assert (await http.get("/v1/models", headers=auth)).status_code == 200  # cached
+
+    await http.put(f"/admin/tenants/{a['id']}/policy", json=POLICY, headers=ADMIN)
+
+    cached_a = json.loads(await app.state.redis.get(f"tenant:{a['id']}"))
+    cached_b = json.loads(await app.state.redis.get(f"tenant:{b['id']}"))
+    assert cached_a["policy"] == POLICY and cached_a["status"] == "active"
+    assert cached_b["policy"]["rpm"] == 60  # B keeps its own policy
+    assert 295 <= await app.state.redis.ttl(f"tenant:{a['id']}") <= 300
+
+
+async def test_suspend_with_redis_down_is_503_and_retry_succeeds(
+    app: FastAPI, http: httpx.AsyncClient
+) -> None:
+    tenant = await make_tenant(http)
+    auth = {"Authorization": f"Bearer {(await make_key(http, tenant['id']))['key']}"}
+    assert (await http.get("/v1/models", headers=auth)).status_code == 200  # cached active
+    real = app.state.redis
+    app.state.redis = Redis.from_url("redis://127.0.0.1:1/0", socket_connect_timeout=0.5)
+    try:
+        failed = await http.patch(
+            f"/admin/tenants/{tenant['id']}", json={"status": "suspended"}, headers=ADMIN
+        )
+    finally:
+        await app.state.redis.aclose()
+        app.state.redis = real
+
+    assert failed.status_code == 503 and int(failed.headers["retry-after"]) > 0
+    assert "300 seconds" in failed.json()["error"]["message"]
+    retried = await http.patch(
+        f"/admin/tenants/{tenant['id']}", json={"status": "suspended"}, headers=ADMIN
+    )
+    assert retried.status_code == 200
+    assert (await http.get("/v1/models", headers=auth)).status_code == 403
+
+
+async def test_a_delayed_refresh_cannot_undo_a_later_suspension(
+    app: FastAPI, http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Race: the PUT re-reads `active`, stalls, the PATCH suspends; the PUT's cache write must
+    not land after the PATCH's. Tenant-state writes are serialized, so the suspension wins."""
+    tenant = await make_tenant(http)
+    auth = {"Authorization": f"Bearer {(await make_key(http, tenant['id']))['key']}"}
+    url = f"/admin/tenants/{tenant['id']}"
+    stalled = False
+
+    class SlowFirstRead(admin.PostgresTenantDirectory):
+        async def find(self, key: str) -> TenantState | None:
+            nonlocal stalled
+            state = await super().find(key)
+            if not stalled:
+                stalled = True
+                await asyncio.sleep(0.3)  # the PATCH runs now, unless it waits for the lock
+            return state
+
+    monkeypatch.setattr(admin, "PostgresTenantDirectory", SlowFirstRead)
+
+    async def suspend_later() -> httpx.Response:
+        await asyncio.sleep(0.1)
+        return await http.patch(url, json={"status": "suspended"}, headers=ADMIN)
+
+    put, patch = await asyncio.gather(
+        http.put(f"{url}/policy", json=POLICY, headers=ADMIN), suspend_later()
+    )
+
+    assert (put.status_code, patch.status_code) == (200, 200)
+    cached = json.loads(await app.state.redis.get(f"tenant:{tenant['id']}"))
+    assert (cached["status"], cached["policy"]) == ("suspended", POLICY)
+    assert (await http.get("/v1/models", headers=auth)).status_code == 403

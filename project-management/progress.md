@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.4b tenant state per request (ADR-009). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T2.5 `scripts/seed.py`, `scripts/create_key.py`. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -47,6 +47,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T2.4b)
+- `auth/tenant_state.py` (`TenantPolicy`, `TenantState`, 300 s TTL), `auth/tenant_store.py` (`RedisTenantCache` on `tenant:{id}`, `PostgresTenantDirectory` → `repo.find_tenant_state`, one join of tenant status and policy row). `Authenticator` now resolves key → tenant state on every request through one shared `auth/read_through.py` (cache, Postgres fallback, SET NX write-back, outage logging); `Principal` carries the tenant's `policy`. Revoked or unknown keys never touch the tenant stores. Suspended → 403 `tenant_suspended`; missing tenant or policy → 401 (fails closed, nothing cached); state uncheckable → 503.
+- Admin PATCH status and PUT policy re-read the committed state and overwrite `tenant:{id}` (3 attempts, then 503 + `Retry-After`, idempotent retry), so changes apply on the next request. The retry loop is shared with key revocation. `auth/redis_json.py` holds the Redis JSON cache both caches use; `auth/errors.py` holds `StoreUnavailableError`.
+- Tests: 10 new unit (`tests/unit/auth/test_tenant_state.py`: field sets match the table and `PolicyIn`, caching, suspension, cache wins, fail closed, outages, strict JSON) → 457 unit; integration 55 (+7: tenant state cached 300 s, missing policy → 401, Postgres down serves cached state only, suspend/reactivate applies on the next request with B unaffected, PUT policy in cache at once and B untouched, Redis down during suspend → 503 then retry, delayed refresh cannot undo a suspension).
+- Reviews: tenant-isolation PASS, PII auditor PASS. Applied: tenant-state writes (commit, re-read, overwrite) are serialized by one in-process lock, so a delayed refresh cannot put `active` back over a later suspension (ADR-001 single worker; deterministic race test fails without the lock); a Postgres failure during the admin re-read logs `admin_tenant_directory_unavailable`; `Principal.policy` left out of reprs (banned-pattern text); log-scan test now covers the `/v1` tenant read path and PATCH.
+- Follow-ups (Low): put `tenant_id` inside the cached `TenantState` and reject a mismatch (defence in depth); a policy row that vanishes is handled by deleting `tenant:{id}`, which a stale NX write-back could refill for 300 s (no route deletes policies today; use a tombstone if one ever does); log an invalid Postgres policy row as `tenant_state_invalid` rather than a directory outage. The lock must become a Postgres advisory lock if the gateway ever runs more than one worker.
 
 ### 2026-12-10 (T2.4)
 - `api/admin.py` + `api/admin_schemas.py`: `require_admin` (`hmac.compare_digest`, always compared, unset token closes admin), tenants (create with policy in one transaction, list with `tokens_today` via one MGET of `budget:{tenant}:{yyyymmdd}`, status patch), keys (plaintext only in the 201 body), revocation (Postgres `revoked_at` once, then `RedisKeyCache.store_revoked` overwrite; 503 if Redis fails, idempotent retry), policy GET/PUT with ranges and compiled, bounded `banned_patterns`. `ConflictError` 409; validation reasons for pattern/too-long; admin field names in error paths. `ADMIN_TOKEN` ≥ 32 chars. `ratelimit/keys.py` holds `budget_key`/`utc_day` for T2.6.

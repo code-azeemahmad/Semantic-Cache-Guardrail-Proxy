@@ -20,6 +20,7 @@ from gateway.api.request_id import RequestIdMiddleware
 from gateway.auth.key_cache import RedisKeyCache
 from gateway.auth.key_directory import PostgresKeyDirectory
 from gateway.auth.lookup import Authenticator
+from gateway.auth.tenant_store import PostgresTenantDirectory, RedisTenantCache
 from gateway.config import Settings, get_settings
 from gateway.db.session import build_engine, build_sessionmaker
 from gateway.logs import configure_logging
@@ -100,6 +101,8 @@ def create_app(
                     pepper=pepper,
                     cache=RedisKeyCache(redis),
                     directory=PostgresKeyDirectory(app.state.sessions),
+                    tenant_cache=RedisTenantCache(redis),
+                    tenant_directory=PostgresTenantDirectory(app.state.sessions),
                 )
             app.state.http_client = build_http_client(resolved)
             stack.push_async_callback(app.state.http_client.aclose)
