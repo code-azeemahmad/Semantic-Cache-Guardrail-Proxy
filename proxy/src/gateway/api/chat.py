@@ -265,14 +265,16 @@ async def create_chat_completion(request: Request, body: ChatCompletionRequest) 
         principal.tenant_id, principal.policy, now_ms=_now_ms(), reserve=reserve_for(body)
     )  # 429 here: the model is never called
     budget = Budget(gate, decision, estimate_prompt_tokens(body))
-    try:  # design step 5: policy only from the authenticated tenant, never the body
-        outcome = await _guards(request).run(body, principal.policy)
+    try:  # design step 5: policy and tenant only from the authenticated key, never the body
+        outcome = await _guards(request).run(
+            body, principal.policy, tenant=str(principal.tenant_id)
+        )
         raise_if_blocked(outcome)
     except BaseException:
         await budget.settle(0)  # refused (or gone) before the model saw anything
         raise
-    # Eligibility (Phase 4) and the mismatch guard (Phase 5) read flags and entities. It holds
-    # raw text (entities; messages unless redacted): never log, serialize or persist it.
+    # Eligibility (Phase 4) reads the flags. It holds raw text (messages unless redacted):
+    # never log, serialize or persist it.
     request.state.guard_outcome = outcome
     outgoing = body.model_copy(update={"messages": list(outcome.messages)})  # redacted
     request_id = getattr(request.state, "request_id", None)

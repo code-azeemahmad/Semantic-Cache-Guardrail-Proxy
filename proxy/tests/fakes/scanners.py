@@ -39,7 +39,7 @@ class FakeScanner:
         self.cancelled = self.cancelled or future.cancelled()
 
     async def run(self, contents: Sequence[str], mode: str) -> PiiScan:
-        return PiiScan(ALLOW, tuple(() for _ in contents), tuple(False for _ in contents))
+        return PiiScan(ALLOW, tuple(False for _ in contents))
 
 
 class SlowScanner(FakeScanner):

@@ -8,6 +8,7 @@ from presidio_analyzer import RecognizerResult
 
 from gateway.guardrails.base import ALLOW, GuardAction, GuardCategory
 from gateway.guardrails.pii import (
+    LOWERCASE_LEMMA,
     PHONE_SCORE_THRESHOLD,
     PII_ENTITIES,
     SCORE_THRESHOLD,
@@ -137,30 +138,52 @@ def test_flag_and_block_modes_name_pii_without_redacting(
     assert scan.result.redacted_messages is None
 
 
-def test_off_mode_allows_but_still_returns_entities(detector: PiiDetector) -> None:
-    scan = detector.scan_sync(("I live in Berlin, mail jane.doe@example.com",), "off")
+def test_off_mode_allows_without_scanning(detector: PiiDetector) -> None:
+    scan = detector.scan_sync(("mail jane.doe@example.com",), "off")
 
     assert scan.result == ALLOW
-    assert ("LOCATION", "Berlin") in [(e.label, e.text) for e in scan.entities[0]]
+    assert scan.found == (False,)
 
 
-def test_entities_are_returned_per_message_for_the_mismatch_guard(
-    detector: PiiDetector,
+def test_the_scan_runs_no_neural_spacy_components(detector: PiiDetector) -> None:
+    # ADR-012: every PII entity is pattern/checksum based; NER, parser and tagger cost ~90% of
+    # the scan (an 11k-character prompt: ~255 ms -> ~17 ms) and are not needed for it. The one
+    # active pipe only copies each token's lowercase text into its lemma, for context words.
+    nlp = detector.analyzer.nlp_engine.nlp["en"]  # type: ignore[attr-defined]
+
+    assert nlp.pipe_names == [LOWERCASE_LEMMA]
+
+
+@pytest.mark.parametrize(
+    ("text", "entity", "with_context"),
+    [
+        ("my phone number is 2125550187", "PHONE_NUMBER", 0.75),
+        ("server ip 192.0.2.10 is down", "IP_ADDRESS", 0.95),
+    ],
+)
+def test_context_words_still_raise_scores(
+    detector: PiiDetector, text: str, entity: str, with_context: float
 ) -> None:
-    scan = detector.scan_sync(("Be brief.", "Is the refund window 30 days in Germany?"), "redact")
+    # Presidio matches context words against lemmas; without a lemma they never match.
+    scores = [
+        r.score
+        for r in detector.analyzer.analyze(text=text, language="en")
+        if r.entity_type == entity
+    ]
 
-    assert scan.entities[0] == ()
-    found = [(e.label, e.text) for e in scan.entities[1]]
-    assert ("DATE_TIME", "30 days") in found
-    assert ("LOCATION", "Germany") in found
-    text = "Is the refund window 30 days in Germany?"
-    assert all(text[e.start : e.end] == e.text for e in scan.entities[1])
+    assert max(scores) >= with_context
+
+
+def test_found_marks_which_texts_held_pii(detector: PiiDetector) -> None:
+    scan = detector.scan_sync(("Be brief.", "mail jane.doe@example.com"), "redact")
+
+    assert scan.found == (False, True)
 
 
 def test_repr_never_shows_text(detector: PiiDetector) -> None:
     scan = detector.scan_sync(("I live in Berlin, mail jane.doe@example.com",), "redact")
 
-    shown = repr(scan) + repr(scan.entities[0][0])
+    shown = repr(scan)
     assert "Berlin" not in shown
     assert "jane" not in shown
     assert "REDACT" in shown
@@ -170,7 +193,7 @@ def test_no_messages_is_allowed(detector: PiiDetector) -> None:
     scan = detector.scan_sync((), "redact")
 
     assert scan.result == ALLOW
-    assert scan.entities == ()
+    assert scan.found == ()
 
 
 async def test_scan_runs_off_the_event_loop_thread(

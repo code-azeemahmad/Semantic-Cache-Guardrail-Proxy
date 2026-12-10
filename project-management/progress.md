@@ -6,8 +6,8 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 3: Input guardrails |
-| Next task | T3.8 (exit) guardrail p95 < 80 ms measured; record in progress.md. Owner: ADR superseding ADR-002 (still open) |
+| Current phase | Phase 4: Exact-match cache L1 |
+| Next task | T4.1 `cache/keys.py`: NFKC, trim, collapse whitespace, keep case; canonical JSON params. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -18,8 +18,8 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | --- | --- | --- | --- | --- |
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
-| 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.4 done |
-| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.7 done |
+| 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
+| 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
@@ -43,13 +43,23 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-10 | Presidio + `en_core_web_md` (CPU): load / first call / warm call (short prompt) / process RSS | 5.6 s / 1.4 s / ~8 ms / 378 MB | guard p95 < 80 ms | |
 | 2026-12-10 | Guard runner, real detector, one prompt with an email (in-process, idle): serial p50 / p95; 8 / 10 concurrent | 5.7 / 7.5 ms; 8 at once: max 42–86 ms, none shed; 10 at once: 2 shed as `overloaded` (`PII_QUEUE_MAX`=8), max 55–75 ms | guard p95 < 80 ms | |
 | 2026-12-10 | 60-prompt table (DA-7), real runner + `en_core_web_md`: PII recall emails / phones / cards / all; clean prompts redacted; injection flagged / false flags | 9/9 / 9/9 / 9/9 / 30/30; 0/30; 15/15 / 0/45 (before ADR-011: phones 5/9, clean redacted 8/30; before `ignore_system`: injection 14/15) | recall ≥ 90% | |
-| | Guardrail p95 (under load, T3.8) | | < 80 ms | |
+| 2026-12-10 | Guardrail p95, `eval/guard_bench.py` (real runner + `en_core_web_md`, i7-1355U / WSL, 10 rounds): serial over the 60-prompt table; 1k / 4k / 11k-char prompt p50; 8 at once p95; quiet tenant beside one flooding the queue | full pipeline: 29.9 ms; 35 / 94 / 255 ms; 144 ms; 49/50 shed. **No neural pipes + per-tenant share (ADR-012/013): 3.9 ms; 3.3 / 8.4 / 19.3 ms; 23.1 ms; 0/50 shed (48/50 with the share off), p95 ~410 ms behind the flood; one tenant's burst of 10: 0 shed, p95 29 ms** | < 80 ms | |
 | | HIT-L1 p95 | | < 15 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
 | | Miss overhead p95 | | < 60 ms | |
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T3.8, Phase 3 exit)
+- `eval/guard_bench.py`: times `GuardRunner.run` with the real detector and default settings on the T3.6 table (serial ×10), single prompts of 1k/4k/11k characters, bursts of 4/8/16 (each its own tenant), and a noisy neighbour (tenant A keeps 8 maximum-size requests in flight; tenant B sends 50 short ones). Run: `cd proxy && PYTHONPATH=. .venv/bin/python ../eval/guard_bench.py`.
+- First run, full spaCy pipeline: serial p95 29.9 ms (target met), but about 22 ms per 1,000 characters (11k: ~255 ms), the largest admitted requests (~600 ms) always failed closed with 503 `guardrail_unavailable` (11 in the run), 8 at once p95 144 ms, and B was shed on 49 of 50 requests. A probe showed the neural components were ~90% of the cost and that tokenizer-only keeps recall 30/30 with 0/30 clean prompts redacted.
+- **ADR-012 (owner's choice):** the PII scan runs no neural spaCy components (a `lowercase_lemma` pipe keeps Presidio's context words working; the PII audit found context boosts silently off without it). `PiiScan`/`GuardOutcome` lose the entities; the Phase 5 mismatch guard runs NER itself, only for L2 candidates. `pii_mode=off` skips the scan, so it takes no slot and is never shed or flagged.
+- **ADR-013 (owner's choices):** one tenant may hold at most half the PII queue (keyed by the authenticated tenant; `chat.py` passes `principal.tenant_id`), and the `PII_QUEUE_MAX` default rises 8 → 24, so the share (12) is at least the default burst (10). AT-8 no longer needs its own queue setting.
+- Bug found and fixed: the detector's "busy since" mark was cleared by a callback on the submitting event loop. If that loop closed first (a test's app, while a discarded scan was still running), the shared detector looked stuck forever, and later tests got 503 `guardrail_unavailable`. It is now set and cleared on the worker thread. Production runs one loop, so it was not affected.
+- Reviews: tenant isolation PASS (applied: `PII_QUEUE_MAX ≥ 2` validated; fairness wording limited to one noisy tenant; release tests over every outcome). Reliability PASS with fixes → the first benchmark never hit the share (8 noisy requests < share 12), so its 0/50 credited the wrong mechanism; the benchmark now floods with 2 × the queue and contrasts the share off (48/50), adds one-tenant bursts, and counts only 503s; closed-loop stuck-mark test; hard bound documented as 7.5 s; a stuck-worker threshold independent of the queue size proposed, not done. PII audit PASS → context words were silently off (`lowercase_lemma` added and pinned). Docs sync → changelog/progress/dev-environment/tech-stack/implementation-plan/api.md fixed; **the 256 KB body cap (413) is documented but not implemented** (pre-existing, raised with the owner).
+- Results after the changes are in Measurements. `test_guard_table.py` now also fails if guard p95 over the table goes above 80 ms.
+- Tests: 853 unit, 114 integration; mypy clean.
 
 ### 2026-12-10 (T3.7)
 - `tests/unit/test_pii_never_logged.py` (34 cases): the whole app at `LOG_LEVEL=DEBUG` with the real detector, over every path that can carry PII:

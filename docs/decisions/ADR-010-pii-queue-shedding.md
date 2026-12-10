@@ -1,8 +1,10 @@
 # ADR-010: Bound the PII scan queue and shed overflow as overload
 
-- **Status:** Accepted (owner's choice, 2026-12-10)
+- **Status:** Accepted (owner's choice, 2026-12-10); amended by [ADR-013](ADR-013-per-tenant-pii-queue-share.md) (per-tenant share, default 24)
 - **Date:** 2026-12-10
 - **Phase:** 3
+
+> Amended by ADR-013: the default below (8) is now 24 with a per-tenant half share, the hard bound is 7.5 s (not 2.7 s), and AT-8 no longer sets its own queue size.
 
 ## Context
 

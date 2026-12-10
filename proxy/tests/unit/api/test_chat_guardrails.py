@@ -23,6 +23,7 @@ from tests.fakes.auth import (
     InMemoryTenantDirectory,
     make_authenticator,
 )
+from tests.fakes.guards import make_guards
 from tests.fakes.ratelimit import RecordingLimiter, make_rate_gate
 from tests.fakes.scanners import SlowScanner
 from tests.unit.api.fake_provider import FakeProvider
@@ -226,3 +227,21 @@ def test_pii_in_stop_or_response_format_never_reaches_the_model(
     assert provider.calls == []
     assert "jane" not in response.text and "jane" not in str(response.headers)
     assert "jane" not in stream.getvalue()
+
+
+class TenantRecordingRunner(GuardRunner):
+    def __init__(self) -> None:
+        super().__init__(make_guards()._pii, timeout_s=0.3)  # type: ignore[attr-defined]
+        self.tenants: list[str] = []
+
+    async def run(self, request: Any, policy: Any, *, tenant: str) -> Any:
+        self.tenants.append(tenant)
+        return await super().run(request, policy, tenant=tenant)
+
+
+def test_the_queue_share_is_keyed_by_the_authenticated_tenant() -> None:
+    guards = TenantRecordingRunner()
+
+    post(answering(), "hello", guards=guards, extra={"tenant_id": "spoofed"})
+
+    assert guards.tenants == [str(TEST_TENANT_ID)]

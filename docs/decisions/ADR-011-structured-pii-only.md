@@ -1,8 +1,10 @@
 # ADR-011: Treat only structured PII as PII
 
-- **Status:** Accepted (owner's choice, 2026-12-10)
+- **Status:** Accepted (owner's choice, 2026-12-10); entities now come from the mismatch guard, not the PII scan ([ADR-012](ADR-012-tokenizer-only-pii-scan.md))
 - **Date:** 2026-12-10
 - **Phase:** 3
+
+> Amended by ADR-012: the PII scan no longer returns spaCy entities (`PiiScan.entities` is gone); the mismatch guard runs its own NER on L2 candidates and must still compare PERSON and LOCATION.
 
 ## Context
 

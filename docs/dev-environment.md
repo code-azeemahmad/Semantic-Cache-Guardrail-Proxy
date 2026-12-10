@@ -57,7 +57,7 @@ Docker Desktop's WSL2 VM is capped by `%UserProfile%\.wslconfig` (none here: def
 
 ## 7. Environment variables
 
-All names in `.env.example` (values only in `.env`): `ENV`, `OLLAMA_BASE_URL`, `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBED_MODEL`, `VERIFIER_MODEL`, `REDIS_URL`, `QDRANT_URL`, `DATABASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (read by Compose; the Postgres image will not start without them), `ADMIN_TOKEN`, `API_KEY_PEPPER`, `MAX_INFLIGHT`, `MAX_QUEUE`, `QUEUE_TIMEOUT_S`, `TTFT_TIMEOUT_S`, `TOTAL_TIMEOUT_S`, `L2_TIMEOUT_MS`, `GUARD_TIMEOUT_MS`, `PII_QUEUE_MAX`, `LOG_LEVEL`, `LOG_PROMPTS`, `GRAFANA_ADMIN_PASSWORD`, `TUNNEL_TOKEN`. Qdrant API key is needed for production hardening ([security.md](security.md)); add its name when Phase 10 starts.
+All names in `.env.example` (values only in `.env`): `ENV`, `OLLAMA_BASE_URL`, `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBED_MODEL`, `VERIFIER_MODEL`, `REDIS_URL`, `QDRANT_URL`, `DATABASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (read by Compose; the Postgres image will not start without them), `ADMIN_TOKEN`, `API_KEY_PEPPER`, `MAX_INFLIGHT`, `MAX_QUEUE`, `QUEUE_TIMEOUT_S`, `TTFT_TIMEOUT_S`, `TOTAL_TIMEOUT_S`, `L2_TIMEOUT_MS`, `GUARD_TIMEOUT_MS`, `PII_QUEUE_MAX`, `SPACY_MODEL`, `LOG_LEVEL`, `LOG_PROMPTS`, `GRAFANA_ADMIN_PASSWORD`, `TUNNEL_TOKEN`. Qdrant API key is needed for production hardening ([security.md](security.md)); add its name when Phase 10 starts.
 
 ## 8. Make targets
 

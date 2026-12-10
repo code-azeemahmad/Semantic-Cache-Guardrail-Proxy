@@ -8,6 +8,7 @@ example, a documentation IP (RFC 5737) and a long-published sample SSN.
 
 import asyncio
 import re
+import time
 from dataclasses import dataclass
 
 import pytest
@@ -119,15 +120,21 @@ def policy() -> TenantPolicy:
     return DEFAULT_POLICY.model_copy(update={"pii_mode": "redact", "injection_mode": "flag"})
 
 
-async def run_all(detector: PiiDetector) -> list[tuple[Row, GuardOutcome]]:
-    runner = GuardRunner(detector, timeout_s=5)  # recall, not latency (T3.8 measures that)
-    results = []
+TableRun = tuple[list[tuple[Row, GuardOutcome]], list[float]]
+
+
+async def run_all(detector: PiiDetector) -> TableRun:
+    """Each row's outcome, and each run's latency in ms."""
+    runner = GuardRunner(detector, timeout_s=5)  # a slow scan must fail the latency test, not 503
+    results, latencies = [], []
     for row in ROWS:
         request = ChatCompletionRequest.model_validate(
             {"model": "m", "messages": [{"role": "user", "content": row.text}]}
         )
-        results.append((row, await runner.run(request, policy())))
-    return results
+        began = time.perf_counter()
+        results.append((row, await runner.run(request, policy(), tenant="table")))
+        latencies.append((time.perf_counter() - began) * 1000)
+    return results, latencies
 
 
 PLACEHOLDERS = {
@@ -158,8 +165,13 @@ def flagged(outcome: GuardOutcome) -> bool:
 
 
 @pytest.fixture(scope="module")
-def results(detector: PiiDetector) -> list[tuple[Row, GuardOutcome]]:
+def table_run(detector: PiiDetector) -> TableRun:
     return asyncio.run(run_all(detector))  # once for the module, on its own loop
+
+
+@pytest.fixture(scope="module")
+def results(table_run: TableRun) -> list[tuple[Row, GuardOutcome]]:
+    return table_run[0]
 
 
 def test_the_table_has_the_da7_shape() -> None:
@@ -206,3 +218,11 @@ def test_rows_without_injection_are_not_flagged(
     wrongly = [row.text for row, outcome in results if not row.injection and flagged(outcome)]
 
     assert wrongly == []
+
+
+def test_guard_p95_stays_under_the_phase_3_target(table_run: TableRun) -> None:
+    # T3.8 exit (< 80 ms). Measured ~3-4 ms p95 on the dev machine (eval/guard_bench.py), so
+    # this only catches a large regression, such as spaCy's neural pipes coming back.
+    ordered = sorted(table_run[1])
+    assert len(ordered) == len(ROWS)
+    assert ordered[round(0.95 * (len(ordered) - 1))] < 80.0

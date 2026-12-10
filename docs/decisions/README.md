@@ -17,6 +17,8 @@ Architecture Decision Records (half a page each) and the open decisions that nee
 | [ADR-009](ADR-009-immediate-tenant-state.md) | Tenant status and policy take effect on the next request | Accepted |
 | [ADR-010](ADR-010-pii-queue-shedding.md) | Bound the PII scan queue and shed overflow as overload | Accepted |
 | [ADR-011](ADR-011-structured-pii-only.md) | Treat only structured PII as PII | Accepted |
+| [ADR-012](ADR-012-tokenizer-only-pii-scan.md) | Scan for PII without spaCy's neural components; NER moves to the mismatch guard | Accepted |
+| [ADR-013](ADR-013-per-tenant-pii-queue-share.md) | Give each tenant at most half the PII scan queue | Accepted |
 
 Other choices fixed by the plan and documented in place rather than as ADRs: model assignments ([tech-stack.md](../tech-stack.md)), cache key includes sampling parameters ([design.md §4](../design.md#4-cache-keys)), Cloudflare Tunnel for edge/TLS ([deployment.md](../deployment.md)), Grafana before a custom UI ([roadmap.md](../roadmap.md)). Promote any of them to an ADR if it is ever challenged.
 

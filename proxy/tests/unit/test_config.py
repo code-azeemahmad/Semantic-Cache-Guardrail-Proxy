@@ -27,6 +27,14 @@ def test_defaults_match_design_tunables() -> None:
     assert settings.guard_timeout_ms == 300
     assert settings.log_prompts is False
     assert settings.spacy_model == "en_core_web_md"
+    assert settings.pii_queue_max == 24
+
+
+@pytest.mark.parametrize("value", [0, 1])
+def test_pii_queue_needs_room_for_two_tenants(value: int) -> None:
+    # A share is half the queue (ADR-013): with 1 slot, one tenant would hold all of it.
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, pii_queue_max=value)  # type: ignore[call-arg]
 
 
 def test_model_names_default_to_tech_stack_assignments() -> None:

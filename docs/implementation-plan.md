@@ -32,8 +32,8 @@ Per-phase work breakdown with exit criteria ("done when"). Task IDs (`T<phase>.<
 ## Phase 3: Input guardrails (1.5 days)
 
 - `GuardResult`; ordered actions allow < flag < redact < block.
-- Presidio analyzer at startup (`en_core_web_md`), structured entity list ([ADR-011](decisions/ADR-011-structured-pii-only.md)), threshold 0.5 (phones 0.4) per [design.md §2](design.md#2-guardrails), in a thread; returns spaCy entities.
-- ~25 weighted injection regex rules; length and banned-pattern guards; runner with `asyncio.gather` and 0.3 s timeout; redaction applied to outgoing messages.
+- Presidio analyzer at startup (`en_core_web_md`), structured entity list ([ADR-011](decisions/ADR-011-structured-pii-only.md)), threshold 0.5 (phones 0.4) per [design.md §2](design.md#2-guardrails), in a thread. As built: no neural spaCy components, returns per-text found flags only; NER moves to the mismatch guard ([ADR-012](decisions/ADR-012-tokenizer-only-pii-scan.md)).
+- ~25 weighted injection regex rules; length and banned-pattern guards; runner with 0.3 s timeout (as built: one detector thread, bounded queue with a per-tenant half share, ADR-010/ADR-013); redaction applied to outgoing messages.
 - **Done when:** the 60-prompt table test passes, PII recall ≥ 90% for emails, phones, cards, guardrail p95 < 80 ms, and a test proves no raw PII in captured logs.
 
 ## Phase 4: Exact-match cache L1 (1 day)

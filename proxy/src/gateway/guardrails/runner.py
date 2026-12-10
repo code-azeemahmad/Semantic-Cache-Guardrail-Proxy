@@ -28,11 +28,10 @@ from gateway.api.errors import (
 )
 from gateway.api.schemas import ChatCompletionRequest, ChatMessage
 from gateway.auth.tenant_state import TenantPolicy
-from gateway.guardrails.base import GuardAction, GuardCategory, GuardResult, combine
+from gateway.guardrails.base import ALLOW, GuardAction, GuardCategory, GuardResult, combine
 from gateway.guardrails.injection import check as check_injection
 from gateway.guardrails.limits import BLOCK_LENGTH, BannedPatternError, check_banned, check_length
 from gateway.guardrails.pii import (
-    NamedEntity,
     PendingScan,
     PiiScan,
 )
@@ -42,9 +41,10 @@ log = structlog.get_logger(__name__)
 
 GUARD_RETRY_AFTER_S: Final = 5
 BLOCK_PII: Final = GuardResult(GuardAction.BLOCK, {GuardCategory.PII: GuardAction.BLOCK}, None)
-# Scans allowed in flight (one running, the rest waiting for the one worker, ~25 ms each);
-# more are shed as overload (ADR-010). Settings: PII_QUEUE_MAX.
-DEFAULT_MAX_QUEUED: Final = 8
+# Scans allowed in flight (one running, the rest waiting for the one worker, ~3 ms each);
+# more are shed as overload (ADR-010, ADR-013). One tenant may hold half: 12 >= the default
+# rate-limit burst of 10, so an allowed burst sent at once fits. Settings: PII_QUEUE_MAX.
+DEFAULT_MAX_QUEUED: Final = 24
 TIMEOUT_FLAG: Final = GuardResult(GuardAction.FLAG, {GuardCategory.TIMEOUT: GuardAction.FLAG}, None)
 _STRICT_PII_MODES: Final = frozenset({"redact", "block"})
 _LABELS: Final = {
@@ -75,13 +75,11 @@ class PiiScanner(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class GuardOutcome:
-    """Combined verdict, the messages to send upstream (redacted when the action is redact),
-    each message's spaCy entities (None when the PII scan did not finish) and the injection
-    score. Messages and entities hold user text: left out of the repr."""
+    """Combined verdict, the messages to send upstream (redacted when the action is redact)
+    and the injection score. Messages hold user text: left out of the repr."""
 
     result: GuardResult
     messages: tuple[ChatMessage, ...] = field(repr=False)
-    entities: tuple[tuple[NamedEntity, ...], ...] | None = field(repr=False)
     injection_score: float
 
     @property
@@ -119,26 +117,34 @@ class GuardRunner:
         self._timeout_s = timeout_s
         self._max_queued = max_queued
         self._queued = 0  # requests with a scan submitted and not yet answered; loop thread only
+        # Fairness (ADR-013): one tenant may hold at most half the slots, so a single noisy
+        # tenant always leaves room; two at their share together can still fill the queue.
+        self._tenant_share = max(1, max_queued // 2)
+        self._by_tenant: dict[str, int] = {}  # tenant -> its share of `_queued`; no zero entries
         # Longest wait for the worker: every scan ahead used its whole budget. A hung worker
         # cannot hold requests longer than this.
         self._queue_wait_s = max_queued * timeout_s
 
-    async def run(self, request: ChatCompletionRequest, policy: TenantPolicy) -> GuardOutcome:
+    async def run(
+        self, request: ChatCompletionRequest, policy: TenantPolicy, *, tenant: str
+    ) -> GuardOutcome:
+        """`tenant` is the authenticated tenant's id (never from the body): it keys the share."""
         messages = tuple(request.messages)
         extras = _extra_texts(request)
         length = check_length(request, policy.max_prompt_tokens)
         if sum(len(text) for text in extras) > MAX_SCAN_CHARS:
             length = BLOCK_LENGTH  # stop + response_format are not counted as prompt tokens
         if length.action is GuardAction.BLOCK:
-            return GuardOutcome(length, messages, None, 0.0)
+            return GuardOutcome(length, messages, 0.0)
         texts = [m.content for m in messages] + extras
-        pending = self._submit(texts, policy.pii_mode)
+        scanning = policy.pii_mode != "off"  # off: nothing to decide, so no scan and no slot
+        pending = self._submit(texts, policy.pii_mode, tenant) if scanning else None
         try:
             injection = check_injection(messages, policy.injection_mode)
             banned = _banned(messages, policy.banned_patterns)
             fast = combine([injection.result, banned])
             if fast.action is GuardAction.BLOCK:
-                return GuardOutcome(fast, messages, None, injection.score)
+                return GuardOutcome(fast, messages, injection.score)
             scan = (
                 None
                 if pending is None
@@ -146,16 +152,20 @@ class GuardRunner:
             )
         finally:
             if pending is not None:
-                self._queued -= 1
+                self._release(tenant)
                 _discard(pending.result)  # no-op when it finished
-        pii = TIMEOUT_FLAG if scan is None else _pii_result(scan, len(messages), policy.pii_mode)
+        if not scanning:
+            pii = ALLOW
+        elif scan is None:
+            pii = TIMEOUT_FLAG
+        else:
+            pii = _pii_result(scan, len(messages), policy.pii_mode)
         combined = combine([fast, pii])
         redacted = combined.redacted_messages
         outgoing = messages if redacted is None else _redact(messages, redacted)
-        entities = None if scan is None else scan.entities[: len(messages)]
-        return GuardOutcome(combined, outgoing, entities, injection.score)
+        return GuardOutcome(combined, outgoing, injection.score)
 
-    def _submit(self, texts: list[str], mode: PiiMode) -> PendingScan | None:
+    def _submit(self, texts: list[str], mode: PiiMode, tenant: str) -> PendingScan | None:
         """None when the queue is full and the mode is lenient (answered with a timeout flag)."""
         if self._pii.busy_for() > self._queue_wait_s:
             # One scan has held the worker longer than anyone may wait: broken, not busy.
@@ -165,13 +175,25 @@ class GuardRunner:
         if self._queued >= self._max_queued:
             _shed(mode, "PiiQueueFull")
             return None
+        if self._by_tenant.get(tenant, 0) >= self._tenant_share:
+            _shed(mode, "PiiTenantShareFull")
+            return None
         try:
             pending = self._pii.submit(texts, mode)
         except Exception as exc:  # detector closed or broken: same rule as a failed scan
             _unavailable(mode, type(exc).__name__)
             return None
         self._queued += 1  # released in `run`'s finally, which every submitted scan reaches
+        self._by_tenant[tenant] = self._by_tenant.get(tenant, 0) + 1
         return pending
+
+    def _release(self, tenant: str) -> None:
+        self._queued -= 1
+        left = self._by_tenant[tenant] - 1
+        if left:
+            self._by_tenant[tenant] = left
+        else:
+            del self._by_tenant[tenant]  # bounded by in-flight tenants, never by all tenants
 
     async def _finish(self, pending: PendingScan, mode: PiiMode, expected: int) -> PiiScan | None:
         """The scan, or None (flag `timeout`) when it failed in a lenient mode. Queue wait and
@@ -203,7 +225,7 @@ class GuardRunner:
         except Exception as exc:  # PiiDetectorError, or any scanner bug: same fail-closed rule
             failure = type(exc).__name__
         else:
-            if len(scan.found) == expected and len(scan.entities) == expected:
+            if len(scan.found) == expected:
                 return scan
             failure = "PiiScanShapeError"  # never guess which text a verdict belongs to
         _unavailable(mode, failure)

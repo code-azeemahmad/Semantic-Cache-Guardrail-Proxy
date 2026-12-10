@@ -58,7 +58,8 @@ class Settings(BaseSettings):
     total_timeout_s: float = Field(default=120, gt=0)
     l2_timeout_ms: int = Field(default=250, gt=0)
     guard_timeout_ms: int = Field(default=300, gt=0)
-    pii_queue_max: int = Field(default=8, ge=1)  # PII scans in flight; more get 503 overloaded
+    # PII scans in flight; more get 503 overloaded. >= 2: one tenant may hold half (ADR-013).
+    pii_queue_max: int = Field(default=24, ge=2)
 
     # Logging
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"

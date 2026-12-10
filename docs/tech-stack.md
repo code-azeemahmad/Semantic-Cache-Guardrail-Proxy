@@ -28,7 +28,7 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | redis-py (`redis.asyncio`) | Lua scripts, L1 cache, key cache | MVP |
 | qdrant-client (`AsyncQdrantClient`) | L2 cache (`query_points`) | MVP |
 | SQLAlchemy 2.0 async, asyncpg, Alembic | Postgres access and migrations | MVP |
-| presidio-analyzer, presidio-anonymizer 2.2.366, spaCy 3.8 `en_core_web_md` (`SPACY_MODEL`) | PII detection/redaction, NER for mismatch guard | MVP |
+| presidio-analyzer, presidio-anonymizer 2.2.366, spaCy 3.8 `en_core_web_md` (`SPACY_MODEL`) | PII detection/redaction (no neural components, ADR-012); NER for the mismatch guard (Phase 5) | MVP |
 | google-re2 | Tenant banned patterns in linear time (no ReDoS on the single worker) | MVP |
 | prometheus-client, structlog | Metrics and JSON logs | MVP (metrics wired in Phase 7) |
 | Redis 7, Qdrant ≥ 1.11, PostgreSQL 16 | Stores (Docker, pinned tags) | MVP |
@@ -40,7 +40,7 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | Cloudflare Tunnel (cloudflared), Cloudflare Access | Public HTTPS, auth in front of Grafana/UI | Deploy |
 | Next.js (App Router, TypeScript), Tailwind, TanStack Query | Admin UI | V1.1 |
 
-The spaCy model is a pinned wheel URL dependency in `proxy/pyproject.toml` (installed by `uv sync`, so baked into the image), never downloaded at startup. `en_core_web_md` (~40 MB) is the default: measured on the dev machine (CPU), load 5.6 s, first call 1.4 s (absorbed by a warm-up), then ~8 ms per short prompt, ~380 MB process RSS with Presidio. `en_core_web_lg` (~560 MB, ~800 MB+ resident) does not fit beside Ollama on the dev machine. Since ADR-011 every redacted entity is pattern/checksum based, so the model affects only the spaCy entities the mismatch guard uses; judge lg against md there (Phase 5).
+The spaCy model is a pinned wheel URL dependency in `proxy/pyproject.toml` (installed by `uv sync`, so baked into the image), never downloaded at startup. `en_core_web_md` (~40 MB) is the default: measured on the dev machine (CPU), load 5.6 s, first call 1.4 s (absorbed by a warm-up), then ~8 ms per short prompt with the full pipeline, ~380 MB process RSS with Presidio; the PII scan now runs no neural components (ADR-012): p95 3.9 ms over the 60-prompt table, ~19 ms for 11k characters. `en_core_web_lg` (~560 MB, ~800 MB+ resident) does not fit beside Ollama on the dev machine. Since ADR-011/ADR-012 the model's neural components serve only the mismatch guard's NER; judge lg against md there (Phase 5).
 
 ## 3. Deliberately not used
 
@@ -73,6 +73,9 @@ The spaCy model is a pinned wheel URL dependency in `proxy/pyproject.toml` (inst
 | redis (redis-py, `redis.asyncio`) | 8.2.0 (RESP3 on the wire by default) | 2026-12-10 |
 | fakeredis (dev) | 2.41.0 | 2026-12-10 |
 | testcontainers[postgres,redis] (dev) | 4.15.0 (use `testcontainers.community.*`) | 2026-12-10 |
+| presidio-analyzer / presidio-anonymizer | 2.2.366 / 2.2.366 | 2026-12-10 |
+| spaCy / en_core_web_md (wheel URL) | 3.8.21 / 3.8.0 | 2026-12-10 |
+| google-re2 | 1.1.20261208 | 2026-12-10 |
 | Proxy image base | `python:3.12.16-slim`, `ghcr.io/astral-sh/uv:0.13.13` | 2026-12-10 |
 | Redis image | `redis:7.4.12` | 2026-12-10 |
 | Qdrant image | `qdrant/qdrant:v1.20.3` | 2026-12-10 |
