@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 0: Foundation (in progress) |
-| Next task | T0.6 (T0.4 on hold: Ollama host ADR) |
+| Next task | T0.6 (verify on GitHub), T0.7; T0.4 on hold (Ollama host ADR) |
 | Last release | none |
 | Blockers | T0.4: ADR superseding ADR-002 (Ollama in WSL, CPU only); `make` and real `.env` not visible from the Claude Code shell |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -41,6 +41,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T0.6, in progress)
+- `.github/workflows/ci.yml`: one job on ubuntu-latest (push to main, pull_request), `contents: read`, concurrency cancel, 10 min timeout. Actions pinned by commit SHA with version comments: checkout v7.0.1, setup-uv v10.4.2 (uv 0.13.13, Python 3.12, cache keyed on `proxy/uv.lock`). Steps: `uv sync --project proxy --locked`, `make lint`, `make typecheck`, `make test`.
+- actionlint (docker image) reports no problems.
+- **Not yet verified on GitHub:** needs a push. Integration tests, pip-audit and gitleaks in CI wait for Phase 10 (testing.md section 7).
+- OD-4: free Actions minutes assume the repo is public (DA-4); the job is small either way.
 
 ### 2026-12-10 (T0.5)
 - Tests first (RED: import errors), then `config.py` (pydantic-settings; only home of model names; secrets are `SecretStr | None` until their phase makes them required; `ENV=prod` forces `LOG_PROMPTS` off) and `main.py` (`/healthz` only). 16 unit tests pass, 100% coverage on `src/gateway`.

@@ -11,7 +11,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T0.3 `deploy/compose.yaml`: Redis 7, Qdrant ≥ 1.11 pinned, Postgres 16, named volumes, healthchecks
 - [ ] T0.4 Set Ollama env vars; `ollama list`; `host.docker.internal` check from a container; `ollama ps` (record VRAM result in progress.md)
 - [x] T0.5 `.env.example`, `config.py` (pydantic-settings), Makefile targets, `.pre-commit-config.yaml` (ruff, mypy, gitleaks)
-- [ ] T0.6 CI workflow: lint + unit tests
+- [~] T0.6 CI workflow: lint + unit tests
 - [ ] T0.7 Review requirements.md, design.md, ADR-001, ADR-002 against reality
 - [ ] T0.8 **(exit)** Fresh clone: `make up && make test`; CI green
 
