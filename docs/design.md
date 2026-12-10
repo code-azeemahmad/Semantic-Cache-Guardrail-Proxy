@@ -80,7 +80,7 @@ Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, timeouts (
 
 ## 7. Streaming
 
-- Upstream: `httpx.AsyncClient.stream()`; shared client (connect 2 s, read 120 s, pool 20). Downstream: `StreamingResponse(media_type="text/event-stream")` with `Cache-Control: no-cache`, `X-Accel-Buffering: no`. Re-stamp `id` and `model` for a consistent ID.
+- Upstream: `httpx.AsyncClient.stream()`; shared client created in the app lifespan (connect 2 s, read = `TOTAL_TIMEOUT_S` (120 s), pool 20; `gateway.main.build_http_client`). Downstream: `StreamingResponse(media_type="text/event-stream")` with `Cache-Control: no-cache`, `X-Accel-Buffering: no`. Re-stamp `id` and `model` for a consistent ID.
 - `: keep-alive` SSE comment every 15 s while waiting for the first token.
 - Cache-hit replay (`cache/replay.py`): stored text in ~20-char chunks, final chunk with `finish_reason: "stop"`, usage chunk if requested, `data: [DONE]`. No artificial delay. Non-stream hits return the standard JSON body.
 - Disconnect: upstream read in a task; check `request.is_disconnected()` between chunks and on `CancelledError`; close the httpx stream so Ollama stops. Never cache.

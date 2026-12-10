@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.0 (Ollama host ADR, from T0.4), then T1.1 |
+| Next task | T1.2 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
 | Last release | none |
 | Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -44,6 +44,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.1)
+- Started with owner's OK while T1.0 waits (T1.1–T1.8 use a mock Ollama).
+- `create_app(settings=None)` stores settings on `app.state`; lifespan builds one shared `httpx.AsyncClient` (`build_http_client`: base URL `OLLAMA_BASE_URL`, connect 2 s, read/write/pool = `TOTAL_TIMEOUT_S` 120 s, max 20 connections) and closes it on shutdown; `get_http_client(request)` returns it or raises if the lifespan did not run. httpx 0.29 API checked (Context7 + installed signature).
+- Tests first (8 in `test_main.py`): timeouts, base URL, pool limit, one shared client across requests, closed after shutdown, clear error outside lifespan, settings kept. 22 unit tests, 100% coverage on `src/gateway`; ruff and mypy clean. design.md §7 notes read = `TOTAL_TIMEOUT_S`.
 
 ### 2026-12-10 (T1.0, in progress: switching back to Windows Ollama + GPU)
 - Owner chose Windows Ollama with the GPU (ADR-002 as written), so no superseding ADR is needed. The CPU-driven changes (fallback qwen2.5:0.5b, `MAX_INFLIGHT`=1, prompt limit 3000, dev-environment WSL wording) are to be revisited once GPU numbers exist.

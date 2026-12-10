@@ -1,10 +1,51 @@
-"""FastAPI app factory. Phase 0 exposes only /healthz; routes arrive from Phase 1."""
+"""FastAPI app factory and lifespan.
 
-from fastapi import FastAPI
+The lifespan owns the process-wide clients (docs/coding-standards.md section 4): one shared
+httpx.AsyncClient for Ollama now; Redis and Qdrant clients join it in later phases.
+"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import FastAPI, Request
+
+from gateway.config import Settings, get_settings
+
+CONNECT_TIMEOUT_S = 2.0  # docs/design.md section 7: connect 2 s, read 120 s, pool 20
+MAX_UPSTREAM_CONNECTIONS = 20
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="Semantic Cache & Guardrail Proxy")
+def build_http_client(settings: Settings) -> httpx.AsyncClient:
+    """Create the shared upstream client; the read timeout follows TOTAL_TIMEOUT_S."""
+    return httpx.AsyncClient(
+        base_url=settings.ollama_base_url,
+        timeout=httpx.Timeout(settings.total_timeout_s, connect=CONNECT_TIMEOUT_S),
+        limits=httpx.Limits(max_connections=MAX_UPSTREAM_CONNECTIONS),
+    )
+
+
+def get_http_client(request: Request) -> httpx.AsyncClient:
+    """Return the shared client; fails loudly if the lifespan did not run."""
+    client = getattr(request.app.state, "http_client", None)
+    if not isinstance(client, httpx.AsyncClient):
+        raise RuntimeError("shared http client missing: the app lifespan has not started")
+    return client
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    resolved = settings if settings is not None else get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.http_client = build_http_client(resolved)
+        try:
+            yield
+        finally:
+            await app.state.http_client.aclose()
+
+    app = FastAPI(title="Semantic Cache & Guardrail Proxy", lifespan=lifespan)
+    app.state.settings = resolved
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
