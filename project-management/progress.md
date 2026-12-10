@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.5 `scripts/seed.py`, `scripts/create_key.py`. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T2.4b tenant state per request (ADR-009). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -53,7 +53,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 - Closes T2.1/T2.3 review follow-ups: tenant + policy atomic, lowercase tenant names, banned patterns capped and validated, revocation wins races (overwrite vs SET NX write-back), revoke with Redis down fails loudly.
 - Tests: 54 new unit (schemas, admin token, every admin route needs it, constant-time compare spy, token never logged) → 447 unit; integration 48 (+13 admin through the real lifespan: key shown once, revocation immediate for a cached key, idempotent, Redis down during revoke → 503 then retry, 404s, policy round trip, fixed 400 texts, usage listing, no plaintext/token in logs).
 - Reviews: PII auditor PASS; tenant-isolation PASS for this scope with one High: suspension is stored but not enforced on `/v1` (pre-existing gap, policy loading unassigned; `api.md` now says so). Applied: pathological regexes (`a{4294967296}`) are a 400 not a 500, `Cache-Control: no-store` on all admin responses, 409 only for the `uq_tenants_name` constraint, 3 in-process attempts before a revoke returns 503 (message says the key may stay valid up to 300 s), two-tenant admin test (revoke/policy stay in their tenant), wider log scan (tenant name, banned patterns, key hash, rejected input never logged or echoed).
-- Follow-ups: **T3.4** run banned patterns with linear-time matching (`google-re2`, or `regex` with a timeout) before wiring them in: `(a+)+$` compiles fine and would block the single worker for every tenant. **Policy loading** (design step 3): owner decision pending on enforcement latency (30 s in-process cache vs. immediate via a Redis tenant-state entry overwritten by PATCH/PUT).
+- Follow-ups: **T3.4** run banned patterns with linear-time matching (`google-re2`, or `regex` with a timeout) before wiring them in: `(a+)+$` compiles fine and would block the single worker for every tenant. **Policy loading** (design step 3): owner chose immediate enforcement → [ADR-009](../docs/decisions/ADR-009-immediate-tenant-state.md), new task T2.4b before T2.5.
 - Suspension is stored but not yet enforced: that needs policy loading (design step 3), still unassigned (see T2.3 notes).
 
 ### 2026-12-10 (T2.3)
