@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 0: Foundation (in progress) |
-| Next task | T0.6 (verify on GitHub), then T0.8; T0.4 on hold (Ollama host ADR) |
+| Next task | T0.8 (exit); T0.4 on hold (Ollama host ADR) |
 | Last release | none |
 | Blockers | T0.4: ADR superseding ADR-002 (Ollama in WSL, CPU only); `make` and real `.env` not visible from the Claude Code shell |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -49,10 +49,10 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 - Doc fixes: `--env-file .env` in failure-modes.md and runbook.md compose commands; `$DC ps redis` in runbook; Qdrant pin wording in implementation-plan.md; `/healthz` marked as landed in Phase 0 (tasks T1.5, implementation-plan, folder-structure); model-name rule notes the config unit test; README status; CI Python patch note in tech-stack. `test_healthz.py` renamed `test_main.py` to follow the `test_<module>` rule.
 - **Owner's call (not changed):** `.claude/settings.json` allow-list still has `docker compose -f deploy/compose.yaml ps *` / `logs *` without `--env-file .env`, so those calls would now fail interpolation.
 
-### 2026-12-10 (T0.6, in progress)
+### 2026-12-10 (T0.6)
 - `.github/workflows/ci.yml`: one job on ubuntu-latest (push to main, pull_request), `contents: read`, concurrency cancel, 10 min timeout. Actions pinned by commit SHA with version comments: checkout v7.0.1, setup-uv v10.4.2 (uv 0.13.13, Python 3.12, cache keyed on `proxy/uv.lock`). Steps: `uv sync --project proxy --locked`, `make lint`, `make typecheck`, `make test`.
 - actionlint (docker image) reports no problems.
-- **Not yet verified on GitHub:** needs a push. Integration tests, pip-audit and gitleaks in CI wait for Phase 10 (testing.md section 7).
+- Verified on GitHub: `main` pushed (owner's terminal); CI run on `5deb396` completed with success (https://github.com/code-azeemahmad/Semantic-Cache-Guardrail-Proxy/actions/runs/48461395355). Pushes from the Claude Code shell get 403 (its git credential lacks write access). Integration tests, pip-audit and gitleaks in CI wait for Phase 10 (testing.md section 7).
 - OD-4: free Actions minutes assume the repo is public (DA-4); the job is small either way.
 
 ### 2026-12-10 (T0.5)
