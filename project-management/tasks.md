@@ -57,7 +57,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 
 ## Phase 4: Exact-match cache L1 (1 d)
 
-- [ ] T4.1 `cache/keys.py`: NFKC, trim, collapse whitespace, keep case; canonical JSON params; unit tests
+- [x] T4.1 `cache/keys.py`: NFC (ADR-014, was NFKC), trim, collapse whitespace, keep case; every message with its role; canonical JSON params; unit tests
 - [ ] T4.2 `pipeline/eligibility.py` pure `(eligible, reason)`; unit tests per rule
 - [ ] T4.3 `cache/exact.py` with TTL and namespace; `cache/replay.py` (SSE + JSON)
 - [ ] T4.4 Orchestrator v1 (auth → limits → guards → eligibility → L1 → upstream → write); `X-Cache`; bypass/refresh

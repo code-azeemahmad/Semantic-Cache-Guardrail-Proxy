@@ -7,10 +7,10 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 4: Exact-match cache L1 |
-| Next task | T4.1 `cache/keys.py`: NFKC, trim, collapse whitespace, keep case; canonical JSON params. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T4.2 `pipeline/eligibility.py` pure `(eligible, reason)`; unit tests per rule. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
-| Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
+| Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010) |
 
 ## Phase tracker
 
@@ -20,7 +20,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
-| 4 L1 cache | Not started | | | |
+| 4 L1 cache | In progress | 2026-12-10 | | T4.1 done; ADR-014 |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
@@ -50,6 +50,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T4.1)
+- `cache/keys.py` (pure): `normalize_text`, `cache_key(request, model) -> CacheKey(digest, system_hash, params_hash)`, `exact_key(tenant, ns, digest)` (validates ns ≥ 1 and a 64-hex digest), `point_id` (UUIDv5 under a pinned namespace). Not wired in yet (T4.4).
+- **ADR-014 (owner's choice):** NFC instead of the specified NFKC, because NFKC maps "3²" to "32" (also "x₂"/"x2", "½"/"1⁄2") and would serve one question the other's answer. The digest covers every message with its role, in order, not only the user message.
+- 44 unit tests, `keys.py` coverage 100%: whitespace variants share a key; case, each of the six parameters, model, system prompt, roles, order and message boundaries change it; stream/cache mode do not; a single stop string equals a one-element list; lone surrogates hash without error; the canonical layout and the point namespace are pinned.
+- Reviews: tenant isolation PASS → applied: `exact_key`/`point_id` check the tenant is a `uuid.UUID` and `ns` a real int at runtime (a string "x:9" or `True` would change the layout); `point_id(tenant, ns, digest)` builds the L1 key itself, so a bare digest can never collide across tenants. PII audit PASS → security.md notes keys are unsalted prompt hashes; the hashes-only test checks every field is 64 hex. For T4.2–T4.4: eligibility rejects answer-changing extra fields; keys only from `Principal.tenant_id` + its `cache_ns`; never log or label digests or `exact:` keys (`SAFE_VALUE` would let 64-hex through: extend `test_pii_never_logged.py` with a known digest); write only after eligibility and the output-PII check.
 
 ### 2026-12-10 (T3.8, Phase 3 exit)
 - `eval/guard_bench.py`: times `GuardRunner.run` with the real detector and default settings on the T3.6 table (serial ×10), single prompts of 1k/4k/11k characters, bursts of 4/8/16 (each its own tenant), and a noisy neighbour (tenant A keeps 8 maximum-size requests in flight; tenant B sends 50 short ones). Run: `cd proxy && PYTHONPATH=. .venv/bin/python ../eval/guard_bench.py`.

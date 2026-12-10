@@ -41,14 +41,13 @@ Cache modes: `default`, `bypass` (no read, no write), `refresh` (no read, write)
 
 ## 4. Cache keys
 
-L1 key hash = SHA-256 over canonical JSON of:
+L1 key hash = SHA-256 over canonical JSON (sorted keys, no spaces, ASCII escapes) of ([ADR-014](decisions/ADR-014-cache-key-nfc-all-messages.md), `cache/keys.py`):
 
 - `model` (resolved real model, not the alias)
-- `system_hash` (SHA-256 of normalized system message, or empty)
-- normalized user message: Unicode NFKC, trimmed, whitespace collapsed, **case kept**
-- `params`: `temperature`, `top_p`, `max_tokens`, `response_format`, `seed`, `stop`
+- every message as `[role, normalized content]`, in order (so the system prompt is included); normalized = Unicode **NFC**, trimmed, whitespace collapsed, **case kept**. Not NFKC: it maps "3²" to "32"
+- `params`: `temperature`, `top_p`, `max_tokens`, `response_format`, `seed`, `stop` (a single stop string = a one-element list). Not `stream`, `stream_options` or the cache mode: one entry replays as JSON or SSE
 
-Never hash only the last user message. Key format: `exact:{tenant}:{ns}:{sha256}` where `ns` is the tenant's `cache_ns` (increment to flush). L2 point ID = UUIDv5 of the L1 key, so repeat writes overwrite.
+`system_hash` (SHA-256 of the normalized system messages, or empty) and `params_hash` are computed alongside for the L2 filters. Never hash only the last user message. Key format: `exact:{tenant}:{ns}:{sha256}` where `ns` is the tenant's `cache_ns` (increment to flush). L2 point ID = UUIDv5 of the L1 key, so repeat writes overwrite.
 
 ## 5. Semantic cache decision
 
