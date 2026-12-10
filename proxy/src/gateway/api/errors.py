@@ -5,83 +5,128 @@ prompts or PII. Unexpected exceptions are caught by `CatchAllMiddleware` so that
 client nor the server log (uvicorn prints tracebacks with `str(exc)`) ever sees their text.
 """
 
+from collections.abc import Mapping
+from enum import StrEnum
 from typing import Any
 
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from gateway.api.schemas import FIELD_NAMES, MAX_STOP_SEQUENCES, VALIDATOR_MESSAGES
+
+HTTP_SERVER_ERROR = 500
 
 logger = structlog.get_logger(__name__)
 
 
 class GatewayError(Exception):
+    """Base of every client-facing error. Each class has a fixed default message; a custom
+    message must be gateway-written text, never client input or upstream text."""
+
     status_code = 500
     error_type = "api_error"
     code = "internal_error"
+    default_message = "internal error"
     requires_retry_after = False
 
-    def __init__(self, message: str, *, retry_after_s: int | None = None) -> None:
-        super().__init__(message)
+    def __init__(self, message: str | None = None, *, retry_after_s: int | None = None) -> None:
+        resolved = message if message is not None else self.default_message
+        super().__init__(resolved)
         if self.requires_retry_after and (retry_after_s is None or retry_after_s <= 0):
             raise ValueError(f"{type(self).__name__} needs a positive retry_after_s")
-        self.message = message
+        self.message = resolved
         self.retry_after_s = retry_after_s
 
 
 class InvalidRequestError(GatewayError):
     status_code, error_type, code = 400, "invalid_request_error", "invalid_request"
+    default_message = "invalid request"
 
 
 class PromptTooLongError(InvalidRequestError):
-    code = "prompt_too_long"
+    code, default_message = "prompt_too_long", "prompt is too long"
 
 
 class ModelNotAllowedError(InvalidRequestError):
     code = "model_not_allowed"
+    default_message = "model is not allowed; use 'default' or one listed by /v1/models"
+
+
+class NotFoundError(GatewayError):
+    status_code, error_type, code = 404, "invalid_request_error", "not_found"
+    default_message = "not found"
+
+
+class MethodNotAllowedError(GatewayError):
+    status_code, error_type, code = 405, "invalid_request_error", "method_not_allowed"
+    default_message = "method not allowed"
 
 
 class AuthenticationError(GatewayError):
     status_code, error_type, code = 401, "authentication_error", "invalid_api_key"
+    default_message = "invalid or missing API key"
+
+
+class GuardrailCategory(StrEnum):
+    """What a guardrail block names; the matched text itself is never shown."""
+
+    PII = "pii"
+    PROMPT_INJECTION = "prompt_injection"
+    BANNED_PATTERN = "banned_pattern"
 
 
 class GuardrailBlockedError(GatewayError):
     status_code, error_type, code = 403, "permission_error", "blocked_by_guardrail"
 
+    def __init__(self, category: GuardrailCategory) -> None:
+        if not isinstance(category, GuardrailCategory):
+            raise TypeError("GuardrailBlockedError takes a GuardrailCategory, not text")
+        super().__init__(f"request blocked by guardrail: {category.value}")
+        self.category = category
 
-class TenantSuspendedError(GuardrailBlockedError):
-    code = "tenant_suspended"
+
+class TenantSuspendedError(GatewayError):
+    status_code, error_type, code = 403, "permission_error", "tenant_suspended"
+    default_message = "tenant is suspended"
 
 
 class RequestTooLargeError(GatewayError):
     status_code, error_type, code = 413, "invalid_request_error", "request_too_large"
+    default_message = "request body is too large"
 
 
 class RateLimitedError(GatewayError):
     status_code, error_type, code = 429, "rate_limit_error", "rate_limited"
+    default_message = "rate limit exceeded"
     requires_retry_after = True
 
 
 class BudgetExceededError(RateLimitedError):
-    code = "budget_exceeded"
+    code, default_message = "budget_exceeded", "token budget exceeded"
 
 
 class UpstreamError(GatewayError):
     status_code, code = 502, "upstream_error"
+    default_message = "model server returned an invalid response"
 
 
 class OverloadedError(GatewayError):
     status_code, code = 503, "overloaded"
+    default_message = "server is busy"
     requires_retry_after = True
 
 
 class UpstreamUnavailableError(OverloadedError):
-    code = "upstream_unavailable"
+    code, default_message = "upstream_unavailable", "model server unavailable"
 
 
 class UpstreamTimeoutError(GatewayError):
     status_code, code = 504, "upstream_timeout"
+    default_message = "model server timed out"
 
 
 def _request_id(request: Request) -> str | None:
@@ -107,12 +152,80 @@ def error_response(request: Request, error: GatewayError) -> JSONResponse:
     return JSONResponse(status_code=error.status_code, content=body, headers=headers)
 
 
-def _validation_message(exc: RequestValidationError) -> str:
-    """Location and reason of the first problem; never the offending input value."""
-    first = exc.errors()[0] if exc.errors() else {}
-    location = ".".join(str(part) for part in first.get("loc", ()) if part != "body")
-    reason = str(first.get("msg", "invalid request"))
-    return f"{location}: {reason}" if location else reason
+# Reason per pydantic error type; pydantic's own `msg` is never shown (it can quote input).
+TYPE_REASONS = {
+    "missing": "is required",
+    "string_too_short": "must not be empty",
+    "too_short": "must not be empty",
+    "too_long": "has too many items",
+    "greater_than": "is out of range",
+    "greater_than_equal": "is out of range",
+    "less_than": "is out of range",
+    "less_than_equal": "is out of range",
+    "literal_error": "has an unsupported value",
+    **dict.fromkeys(
+        [
+            "bool_parsing",
+            "bool_type",
+            "dict_type",
+            "float_parsing",
+            "float_type",
+            "int_from_float",
+            "int_parsing",
+            "int_type",
+            "list_type",
+            "model_type",
+            "model_attributes_type",
+            "string_type",
+        ],
+        "has the wrong type",
+    ),
+}
+NOT_AN_OBJECT = "request body must be a JSON object"
+INVALID_JSON = "request body is not valid JSON"
+STOP_MESSAGE = f"must be a string or a list of at most {MAX_STOP_SEQUENCES} strings"
+UNKNOWN_REASON = "is invalid"
+
+
+def validation_message(exc: RequestValidationError) -> str:
+    """Field path and a fixed reason for the first problem; never input or pydantic text."""
+    errors = exc.errors()
+    if not errors:
+        return InvalidRequestError.default_message
+    first = errors[0]
+    kind = str(first.get("type", ""))
+    path = [part for part in first.get("loc", ()) if part != "body"]
+    if kind == "json_invalid":
+        return INVALID_JSON
+    if not path and kind in ("model_attributes_type", "model_type", "dict_type"):
+        return NOT_AN_OBJECT
+    location = _location(path)
+    if location == "stop":
+        return f"stop: {STOP_MESSAGE}"
+    reason = TYPE_REASONS.get(kind) or _validator_reason(first) or UNKNOWN_REASON
+    if not location:
+        return reason if reason in VALIDATOR_MESSAGES else InvalidRequestError.default_message
+    return f"{location}: {reason}"
+
+
+def _location(path: list[Any]) -> str:
+    """Schema field names and list indexes only, up to the first other part."""
+    kept: list[str] = []
+    for part in path:
+        if isinstance(part, int) or part in FIELD_NAMES:
+            kept.append(str(part))
+        else:
+            break
+    return ".".join(kept)
+
+
+def _validator_reason(error: Mapping[str, Any]) -> str | None:
+    """One of our own validator messages, if this is one (never arbitrary ValueError text)."""
+    if error.get("type") != "value_error":
+        return None
+    raised = (error.get("ctx") or {}).get("error")
+    text = str(raised) if raised is not None else ""
+    return text if text in VALIDATOR_MESSAGES else None
 
 
 async def _handle_gateway_error(request: Request, exc: Exception) -> JSONResponse:
@@ -125,7 +238,35 @@ async def _handle_validation_error(request: Request, exc: Exception) -> JSONResp
     if not isinstance(exc, RequestValidationError):  # registered for it only
         raise exc
     # Never log `exc` or `str(exc)`: RequestValidationError renders the offending input values.
-    return error_response(request, InvalidRequestError(_validation_message(exc)))
+    return error_response(request, InvalidRequestError(validation_message(exc)))
+
+
+FRAMEWORK_ERRORS: dict[int, type[GatewayError]] = {
+    401: AuthenticationError,
+    404: NotFoundError,
+    405: MethodNotAllowedError,
+    413: RequestTooLargeError,
+}
+FORWARDED_HEADERS = frozenset({"allow", "www-authenticate", "retry-after"})
+
+
+async def _handle_http_exception(request: Request, exc: Exception) -> JSONResponse:
+    """Starlette/FastAPI HTTPExceptions as documented gateway errors (api.md section 4).
+
+    The status alone picks the error class (other 4xx: 400 `invalid_request`, 5xx: 500
+    `internal_error`); `exc.detail` is never shown, and only protocol headers such as
+    `Allow` on a 405 are kept.
+    """
+    if not isinstance(exc, StarletteHTTPException):  # registered for it only
+        raise exc
+    error_class = FRAMEWORK_ERRORS.get(exc.status_code)
+    if error_class is None:
+        error_class = InvalidRequestError if exc.status_code < HTTP_SERVER_ERROR else GatewayError
+    response = error_response(request, error_class())
+    for name, value in (exc.headers or {}).items():
+        if name.lower() in FORWARDED_HEADERS:
+            response.headers[name] = value
+    return response
 
 
 class CatchAllMiddleware:
@@ -164,7 +305,7 @@ class CatchAllMiddleware:
                 response_started=started,
             )
             if not started:
-                response = error_response(request, GatewayError("internal error"))
+                response = error_response(request, GatewayError())
                 await response(scope, receive, send)
             elif not finished:  # headers are out: the status cannot change, so end the body
                 await send({"type": "http.response.body", "body": b"", "more_body": False})
@@ -173,4 +314,5 @@ class CatchAllMiddleware:
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(GatewayError, _handle_gateway_error)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
+    app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
     app.add_middleware(CatchAllMiddleware)

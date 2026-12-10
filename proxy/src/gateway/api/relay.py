@@ -107,7 +107,7 @@ class Relay:
         except Exception as exc:  # a bug mid-stream: still end with an error event, not a cut
             logger.error("stream_internal_error", error_class=type(exc).__name__)
             self.finished = True
-            yield sse.format_event(error_body(GatewayError("internal error"), request_id))
+            yield sse.format_event(error_body(GatewayError(), request_id))
         finally:
             await self.release()
 

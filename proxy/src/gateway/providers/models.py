@@ -30,4 +30,4 @@ def resolve_model(requested: str, settings: Settings) -> ModelRoute:
         return ModelRoute(requested, settings.primary_model, settings.fallback_model)
     if requested == settings.primary_model:
         return ModelRoute(requested, settings.primary_model, None)
-    raise ModelNotAllowedError("model is not allowed; use 'default' or one listed by /v1/models")
+    raise ModelNotAllowedError()

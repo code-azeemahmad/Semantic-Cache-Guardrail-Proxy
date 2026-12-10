@@ -84,14 +84,12 @@ def _provider(request: Request) -> ModelProvider:
 def to_gateway_error(exc: ProviderError) -> GatewayError:
     """Map a provider failure to the documented HTTP error (docs/api.md section 4)."""
     if isinstance(exc, ProviderConnectionError):
-        return UpstreamUnavailableError(
-            "model server unavailable", retry_after_s=UPSTREAM_RETRY_AFTER_S
-        )
+        return UpstreamUnavailableError(retry_after_s=UPSTREAM_RETRY_AFTER_S)
     if isinstance(exc, ProviderTimeoutError):
-        return UpstreamTimeoutError("model server timed out")
+        return UpstreamTimeoutError()
     if isinstance(exc, ProviderHTTPError) and exc.status_code == OVERLOADED_STATUS:
-        return OverloadedError("model server is busy", retry_after_s=UPSTREAM_RETRY_AFTER_S)
-    return UpstreamError("model server returned an invalid response")
+        return OverloadedError(retry_after_s=UPSTREAM_RETRY_AFTER_S)
+    return UpstreamError()
 
 
 def _completion_json(result: ChatResult, completion_id: str, model: str) -> dict[str, Any]:

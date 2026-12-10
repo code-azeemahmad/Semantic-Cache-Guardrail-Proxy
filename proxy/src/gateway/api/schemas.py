@@ -16,6 +16,19 @@ UNSUPPORTED_FIELDS = frozenset(
 
 CacheMode = Literal["default", "bypass", "refresh"]
 
+NON_TEXT_CONTENT = "non-text message content (e.g. images) is not supported"
+N_UNSUPPORTED = "n > 1 is not supported"
+
+
+def unsupported_field(name: str) -> str:
+    return f"field '{name}' is not supported"
+
+
+# Validator messages the error handler may show (api/errors.py shows no other pydantic text).
+VALIDATOR_MESSAGES = frozenset(
+    {NON_TEXT_CONTENT, N_UNSUPPORTED, *(unsupported_field(n) for n in UNSUPPORTED_FIELDS)}
+)
+
 
 class ChatMessage(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -27,7 +40,7 @@ class ChatMessage(BaseModel):
     @classmethod
     def text_only(cls, value: Any) -> Any:
         if isinstance(value, list):
-            raise ValueError("non-text message content (e.g. images) is not supported")
+            raise ValueError(NON_TEXT_CONTENT)
         return value
 
 
@@ -50,7 +63,11 @@ class ChatCompletionRequest(BaseModel):
     def reject_unsupported_features(self) -> Self:
         extra = self.model_extra or {}
         for name in sorted(UNSUPPORTED_FIELDS & extra.keys()):
-            raise ValueError(f"field '{name}' is not supported")
+            raise ValueError(unsupported_field(name))
         if extra.get("n", 1) != 1:
-            raise ValueError("n > 1 is not supported")
+            raise ValueError(N_UNSUPPORTED)
         return self
+
+
+# Field names that may appear in a validation error's location (never client-chosen keys).
+FIELD_NAMES = frozenset(ChatCompletionRequest.model_fields) | frozenset(ChatMessage.model_fields)

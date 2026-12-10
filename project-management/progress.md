@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.2a; then T1.9 exit, blocked on T1.0 (Windows Ollama steps pending) |
+| Next task | T1.9 exit, blocked on T1.0 (Windows Ollama steps pending) |
 | Last release | none |
 | Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -44,6 +44,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.2a)
+- `api/errors.py` (from the PII audit of T1.2): every `GatewayError` class has a fixed `default_message` (call sites now use them); `GuardrailBlockedError` accepts only a `GuardrailCategory` (`pii`, `prompt_injection`, `banned_pattern`) and refuses text; `TenantSuspendedError` is its own 403 class.
+- Validation messages: `<field path>: <reason>`, the reason from a table keyed by pydantic's error type (unknown → `is invalid`), never pydantic's `msg`; our own validator messages are named constants in `schemas.py` and only those are shown; the path keeps schema field names and indexes and stops at anything else; fixed messages for `stop`, malformed JSON and non-object bodies.
+- Starlette `HTTPException`s (unknown route 404, wrong method 405 with `Allow`, any other) are OpenAI-shaped with a message chosen by status only, never `detail`.
+- PII audit: pass. Applied its follow-ups: framework HTTP errors map only onto documented classes (401 `invalid_api_key`, 413 `request_too_large`, other 4xx → 400 `invalid_request`, 5xx → 500 `internal_error`; no per-instance status, so a non-standard status like 499 no longer crashes into a 500), only `Allow`/`WWW-Authenticate`/`Retry-After` headers are forwarded, the last custom message is gone, odd-body probe cases added as tests.
+- Tests first: 50 new (fixed defaults, guardrail enum, 18 validation cases incl. PII in values, odd bodies, location filtering, unknown types, 404/405 and other framework statuses). 266 unit tests pass, `errors.py` 98% (unreached: the handlers' defensive type guards); ruff, mypy clean.
 
 ### 2026-12-10 (T1.5a)
 - `gateway/logs.py` (from the PII audit of T1.5): with `LOG_PROMPTS` off, a `sanitize` processor keeps only allowlisted keys with scalar values (`SAFE_FIELDS`; dropped key names listed in `dropped_fields`), reduces exceptions (`exc_info`, or an exception under any key) to `error_class`, and replaces non-constant events (f-strings, %-args) with `invalid_event`. Standard-library logging (uvicorn, asyncio, httpx, future libraries) goes through the same chain via `ProcessorFormatter`; only uvicorn's lifecycle loggers keep their message, everything else is `stdlib_log` + logger name; uvicorn's own handlers are replaced; root level follows `LOG_LEVEL`. Tracebacks are never rendered, even in dev.
