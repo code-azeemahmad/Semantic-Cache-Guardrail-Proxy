@@ -82,6 +82,9 @@ SAFE_STDLIB_MESSAGES = frozenset(
     }
 )
 DROPPED_STDLIB_LOGGERS = frozenset({"uvicorn.access"})
+# Libraries that put user text into log messages (Presidio logs context words and failed IBAN
+# candidates): disabled unless LOG_PROMPTS, so no record exists for any handler to see.
+TEXT_BEARING_LOGGERS = frozenset({"presidio-analyzer", "presidio-anonymizer", "decision_process"})
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 SCALARS = (str, int, float, bool, type(None))
 _HANDLER_MARK = "_gateway_log_handler"
@@ -194,6 +197,8 @@ def configure_logging(settings: Settings, stream: TextIO | None = None) -> None:
         cache_logger_on_first_use=False,
     )
     _route_stdlib_logging(level, filters, common, stream)
+    for name in TEXT_BEARING_LOGGERS:
+        logging.getLogger(name).disabled = not settings.log_prompts
 
 
 def _route_stdlib_logging(

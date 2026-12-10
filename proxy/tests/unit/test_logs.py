@@ -218,6 +218,29 @@ def test_uvicorn_access_lines_are_never_written() -> None:
     assert stream.getvalue() == ""
 
 
+@pytest.mark.parametrize("name", ["presidio-analyzer", "presidio-anonymizer", "decision_process"])
+def test_text_bearing_library_loggers_create_no_records(
+    name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    stream = configured(log_level="DEBUG")
+
+    with caplog.at_level(logging.DEBUG):
+        logging.getLogger(name).error("Failed to validate text %s", PII)
+
+    assert stream.getvalue() == ""
+    assert caplog.records == []
+
+
+def test_text_bearing_library_loggers_are_kept_with_log_prompts() -> None:
+    stream = configured(log_prompts=True)
+
+    logging.getLogger("presidio-analyzer").warning("dev %s", PII)
+
+    assert PII in stream.getvalue()
+    configured()  # back to the filtered default for later tests
+    assert logging.getLogger("presidio-analyzer").disabled
+
+
 def test_stdlib_level_follows_log_level() -> None:
     stream = configured(log_level="ERROR")
 

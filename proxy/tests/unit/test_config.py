@@ -26,6 +26,7 @@ def test_defaults_match_design_tunables() -> None:
     assert settings.l2_timeout_ms == 250
     assert settings.guard_timeout_ms == 300
     assert settings.log_prompts is False
+    assert settings.spacy_model == "en_core_web_md"
 
 
 def test_model_names_default_to_tech_stack_assignments() -> None:

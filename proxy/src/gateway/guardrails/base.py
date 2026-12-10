@@ -2,7 +2,8 @@
 
 Every guard returns a `GuardResult`; the runner merges them with `combine`, where the
 strongest action wins (`allow < flag < redact < block`). Results hold categories and
-actions only, never the matched text; `redacted_text` is the prompt with placeholders.
+actions only, never the matched text; `redacted_messages` holds every message's content
+(in request order) with placeholders, ready to send upstream instead of the originals.
 """
 
 from collections.abc import Iterable, Mapping
@@ -38,7 +39,7 @@ class GuardResult:
 
     action: GuardAction
     categories: Mapping[GuardCategory, GuardAction]
-    redacted_text: str | None = field(repr=False)  # may hold PII Presidio missed
+    redacted_messages: tuple[str, ...] | None = field(repr=False)  # may hold PII Presidio missed
 
     def __post_init__(self) -> None:
         categories = MappingProxyType(dict(self.categories))
@@ -53,8 +54,8 @@ class GuardResult:
                 raise ValueError("a category's action must be flag, redact or block")
             if max(categories.values()) is not self.action:
                 raise ValueError("action must equal the strongest category action")
-        if (self.redacted_text is not None) != (self.action is GuardAction.REDACT):
-            raise ValueError("redacted_text is set exactly when the action is redact")
+        if (self.redacted_messages is not None) != (self.action is GuardAction.REDACT):
+            raise ValueError("redacted_messages is set exactly when the action is redact")
 
 
 ALLOW: Final = GuardResult(GuardAction.ALLOW, {}, None)
@@ -63,16 +64,16 @@ ALLOW: Final = GuardResult(GuardAction.ALLOW, {}, None)
 def combine(results: Iterable[GuardResult]) -> GuardResult:
     """Merge guard results: strongest action wins, per category too. Inputs are not changed."""
     categories: dict[GuardCategory, GuardAction] = {}
-    texts: list[str] = []
+    redactions: list[tuple[str, ...]] = []
     for result in results:
         for category, action in result.categories.items():
             categories[category] = max(action, categories.get(category, GuardAction.ALLOW))
-        if result.redacted_text is not None:
-            texts.append(result.redacted_text)
-    if len(texts) > 1:
+        if result.redacted_messages is not None:
+            redactions.append(result.redacted_messages)
+    if len(redactions) > 1:
         raise ValueError("at most one guard may redact")
     action = max(categories.values(), default=GuardAction.ALLOW)
     if action is GuardAction.ALLOW:
         return ALLOW
-    text = texts[0] if action is GuardAction.REDACT else None
-    return GuardResult(action, categories, text)
+    redacted = redactions[0] if action is GuardAction.REDACT else None
+    return GuardResult(action, categories, redacted)

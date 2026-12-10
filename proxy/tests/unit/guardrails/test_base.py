@@ -11,7 +11,7 @@ A, F, R, B = GuardAction.ALLOW, GuardAction.FLAG, GuardAction.REDACT, GuardActio
 PII, INJ, BAN = GuardCategory.PII, GuardCategory.PROMPT_INJECTION, GuardCategory.BANNED_PATTERN
 
 FLAGGED = GuardResult(F, {INJ: F}, None)
-REDACTED = GuardResult(R, {PII: R}, "my mail is <EMAIL_ADDRESS>")
+REDACTED = GuardResult(R, {PII: R}, ("be brief", "my mail is <EMAIL_ADDRESS>"))
 BLOCKED = GuardResult(B, {BAN: B}, None)
 
 
@@ -23,7 +23,7 @@ def test_actions_are_ordered_allow_flag_redact_block() -> None:
 def test_allow_constant_has_no_categories_or_text() -> None:
     assert ALLOW.action is A
     assert dict(ALLOW.categories) == {}
-    assert ALLOW.redacted_text is None
+    assert ALLOW.redacted_messages is None
 
 
 @pytest.mark.parametrize(
@@ -35,12 +35,12 @@ def test_allow_constant_has_no_categories_or_text() -> None:
         pytest.param(F, {INJ: B}, None, id="action-below-top-category"),
         pytest.param(B, {INJ: F}, None, id="action-above-top-category"),
         pytest.param(R, {PII: R}, None, id="redact-without-text"),
-        pytest.param(F, {INJ: F}, "x", id="text-on-flag"),
-        pytest.param(B, {PII: B}, "x", id="text-on-block"),
+        pytest.param(F, {INJ: F}, ("x",), id="text-on-flag"),
+        pytest.param(B, {PII: B}, ("x",), id="text-on-block"),
     ],
 )
 def test_invalid_results_are_rejected(
-    action: GuardAction, categories: dict[GuardCategory, GuardAction], text: str | None
+    action: GuardAction, categories: dict[GuardCategory, GuardAction], text: tuple[str, ...] | None
 ) -> None:
     with pytest.raises(ValueError):
         GuardResult(action, categories, text)
@@ -57,10 +57,10 @@ def test_categories_are_read_only_and_copied() -> None:
         result.categories[PII] = F  # type: ignore[index]
 
 
-def test_repr_omits_redacted_text() -> None:
+def test_repr_omits_redacted_messages() -> None:
     text = repr(REDACTED)
 
-    assert "EMAIL_ADDRESS" not in text and "my mail" not in text
+    assert "EMAIL_ADDRESS" not in text and "my mail" not in text and "brief" not in text
     assert "REDACT" in text and "pii" in text
 
 
@@ -78,15 +78,15 @@ def test_flag_and_redact_redacts_and_keeps_text() -> None:
 
     assert combined.action is R
     assert dict(combined.categories) == {INJ: F, PII: R}
-    assert combined.redacted_text == REDACTED.redacted_text
+    assert combined.redacted_messages == REDACTED.redacted_messages
 
 
-def test_block_wins_and_drops_redacted_text() -> None:
+def test_block_wins_and_drops_redacted_messages() -> None:
     combined = combine([REDACTED, BLOCKED, FLAGGED])
 
     assert combined.action is B
     assert dict(combined.categories) == {PII: R, BAN: B, INJ: F}
-    assert combined.redacted_text is None
+    assert combined.redacted_messages is None
 
 
 def test_same_category_twice_keeps_strongest_action() -> None:
@@ -97,7 +97,7 @@ def test_same_category_twice_keeps_strongest_action() -> None:
 
 
 def test_two_redacted_texts_are_rejected() -> None:
-    other = GuardResult(R, {PII: R}, "other <PERSON>")
+    other = GuardResult(R, {PII: R}, ("other <PERSON>",))
 
     with pytest.raises(ValueError):
         combine([REDACTED, other])
@@ -110,11 +110,11 @@ def test_combine_ignores_order(order: tuple[GuardResult, ...]) -> None:
 
 def test_combine_leaves_inputs_unchanged() -> None:
     inputs = [FLAGGED, REDACTED]
-    before = [(r.action, dict(r.categories), r.redacted_text) for r in inputs]
+    before = [(r.action, dict(r.categories), r.redacted_messages) for r in inputs]
 
     combine(inputs)
 
-    assert [(r.action, dict(r.categories), r.redacted_text) for r in inputs] == before
+    assert [(r.action, dict(r.categories), r.redacted_messages) for r in inputs] == before
 
 
 def test_combine_accepts_a_generator() -> None:

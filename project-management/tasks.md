@@ -47,7 +47,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 ## Phase 3: Input guardrails (1.5 d)
 
 - [x] T3.1 `GuardResult` and action ordering (`guardrails/base.py`)
-- [ ] T3.2 Presidio analyzer at startup, entity list, 0.5 threshold, placeholders, thread pool; return spaCy entities
+- [x] T3.2 Presidio analyzer at startup, entity list, 0.5 threshold, placeholders, thread pool; return spaCy entities
 - [ ] T3.3 ~25 weighted injection rules; flag > 1.0, block > 2.0 per policy
 - [ ] T3.4 Length and banned-pattern guards; 403 names category only
 - [ ] T3.5 Runner: `asyncio.gather`, 300 ms timeout (timeout = flag + non-cacheable); apply redaction

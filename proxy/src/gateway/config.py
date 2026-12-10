@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     fallback_model: str = "qwen2.5:0.5b"
     embed_model: str = "nomic-embed-text"
     verifier_model: str = "qwen2.5:0.5b"
+    # spaCy model for Presidio and the mismatch guard; installed as a dependency, never
+    # downloaded at startup. md, not lg: lg needs ~800 MB more than the dev machine has.
+    spacy_model: str = "en_core_web_md"
 
     # Stores
     redis_url: SecretStr = SecretStr("redis://localhost:6379/0")  # may hold a password

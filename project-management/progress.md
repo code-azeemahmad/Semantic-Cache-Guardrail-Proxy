@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 3: Input guardrails |
-| Next task | T3.2 Presidio analyzer at startup (`guardrails/pii.py`). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T3.3 weighted injection rules (`guardrails/injection.py`). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -19,7 +19,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.4 done |
-| 3 Guardrails | In progress | 2026-12-10 | | T3.1 done |
+| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.2 done |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
@@ -40,6 +40,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-10 | Model sweep, one model loaded at a time (WSL CPU): cold / warm TTFT, tok/s | qwen2.5:0.5b 7.6 s / 0.05 s, 45; qwen3:1.7b 38 / 0.17, 14; gemma2:2b 29 / 0.26, 11; llama3.2:3b 57 / 0.13, 9.5; qwen2.5:3b 87 / 0.72, 5.3; phi4-mini 186 / 0.20, 8.6 | 20 s | f70323f |
 | 2026-12-10 | Working set loaded together (primary + qwen2.5:0.5b + nomic) | llama3.2:3b: swap full, 1.4–2.2 tok/s, TTFT 5–16 s (rejected). **gemma2:2b**: load 135 s, settles to TTFT 1.4 s, 7.4 tok/s; embed 1.1 s; fallback 0.6 s; ~460 MiB available | 20 s | f70323f |
 | 2026-12-10 | T1.9 e2e vs real Ollama (gemma2:2b): stream / non-stream / hang-up then next first token | pass ×2; 17–21 s / 2.9–5.3 s / 1.5–3.5 s for the whole hang-up test | exit | |
+| 2026-12-10 | Presidio + `en_core_web_md` (CPU): load / first call / warm call (short prompt) / process RSS | 5.6 s / 1.4 s / ~8 ms / 378 MB | guard p95 < 80 ms | |
 | | Guardrail p95 | | < 80 ms | |
 | | HIT-L1 p95 | | < 15 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
@@ -47,6 +48,15 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T3.2)
+- `guardrails/pii.py`: `build_pii_detector(SPACY_MODEL)` loads the installed spaCy model (never downloads; missing → `PiiDetectorError`), builds Presidio and warms it up. `PiiDetector.scan(contents, mode)` runs on its own single-thread pool; one spaCy pass per message gives findings (8 entities, score ≥ 0.5) and the spaCy entities for the mismatch guard (`PiiScan.entities`, also when `pii_mode=off`). Modes: off → allow; flag; redact (`<ENTITY_TYPE>` placeholders, every message returned in order); block. Errors carry the exception class name only, no chained cause.
+- **Owner decision: `en_core_web_md` instead of `en_core_web_lg`** (`SPACY_MODEL`, default md): lg needs ~800 MB+ resident and the dev machine had ~574 MiB available with Ollama loaded. Added as a pinned wheel URL dependency with presidio-analyzer/anonymizer 2.2.366 (spaCy 3.8.21).
+- `GuardResult.redacted_text` → `redacted_messages: tuple[str, ...]` (T3.1 type): redaction applies to every outgoing message, which one string could not hold.
+- **Finding for T3.6: phone recall at 0.5 is at risk.** Presidio scores a bare phone number 0.4; only context words ("number", "phone") lift it to 0.75. `call me on +1 650-253-0000` → not detected; `my number is 415-867-5309` → detected. A test pins this gap. Options for T3.6: per-entity threshold for PHONE_NUMBER, or extra context words; decide on the 60-prompt measurements. Also: 555-01xx numbers are reserved as fictional and never match.
+- PII audit: PASS with conditions → applied: Presidio loggers disabled unless `LOG_PROMPTS` (they logged context words at DEBUG and failed IBAN candidates at ERROR; also silences the per-request `CARDINAL is not mapped` warning); NFKC before scanning (a Kelvin-sign IBAN was missed, now redacted); `PiiDetectorError` keeps no `__context__`; `log_decision_process=False` explicit; fictional phone number in fixtures. For T3.5: a scan queued when `close()` runs ends with `CancelledError`, not `PiiDetectorError`; handle both.
+- Not wired into the app yet: the lifespan builds the detector in T3.5 with the runner (loading it now would add ~6 s and ~300 MB to every app start in integration tests with no caller).
+- Tests: 29 new unit on the real model (session fixture: one load per run): placeholder per entity, clean text, modes, message order, per-message entities with offsets, repr without text, thread off the event loop, error text hidden, missing model, closed detector, lookalike normalization, Presidio loggers silent (+ kept with `LOG_PROMPTS`) → 621 unit; guardrails coverage 96–100%, `logs.py` 100%. Unit suite now ~20–34 s (was ~15 s) because spaCy loads once.
 
 ### 2026-12-10 (T3.1)
 - `guardrails/base.py` (pure): `GuardAction` (`IntEnum`, `allow < flag < redact < block`), `GuardCategory` (`pii`, `prompt_injection`, `banned_pattern`, `length`, `timeout`), frozen `GuardResult(action, categories, redacted_text)` with `categories` a read-only category → action map (design.md listed plain categories; the `X-Guardrail` header and `guardrail_flags` need the action per category), invariants checked on construction, shared `ALLOW`, and `combine()` (strongest wins overall and per category, one redactor at most, block drops the redacted text).

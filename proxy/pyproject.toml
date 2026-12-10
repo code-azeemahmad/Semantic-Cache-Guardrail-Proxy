@@ -7,8 +7,11 @@ dependencies = [
     "alembic==1.20.1",
     "anyio==4.16.0",
     "asyncpg==0.32.0",
+    "en-core-web-md",
     "fastapi==0.166.0",
     "httpx==0.29.0",
+    "presidio-analyzer==2.2.366",
+    "presidio-anonymizer==2.2.366",
     "pydantic-settings==2.16.4",
     "redis==8.2.0",
     "sqlalchemy[asyncio]==2.1.10",
@@ -44,6 +47,9 @@ markers = [
     "e2e: needs a real Ollama on the host",
     "integration: needs Docker (testcontainers)",
 ]
+
+[tool.uv.sources]
+en-core-web-md = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl" }
 
 [dependency-groups]
 dev = [
