@@ -44,6 +44,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 ## Log
 
+### 2026-12-10 (T1.0, in progress: model set decided)
+- Owner chose the small-fallback set: primary `qwen2.5:3b`, fallback `qwen2.5:0.5b` (also the optional verifier), `nomic-embed-text`; `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_CONTEXT_LENGTH=4096`, `KEEP_ALIVE=-1`.
+- Code: `FALLBACK_MODEL` default now `qwen2.5:0.5b` (test first). 17 unit tests, ruff, mypy clean.
+- Docs: tech-stack (fallback row, memory paragraph), requirements N9 / api / database / design prompt limit 6000 → 3000, design + testing + implementation-plan + README fallback model, dev-environment §1–§6 rewritten for WSL systemd and CPU, roadmap risks, runbook OOM steps, docs-sync-checker cross-doc number.
+- Still open for T1.0: owner applies the new systemd override (service still shows 8192 / 2), then I verify `ollama ps` with all three models and no OOM; owner writes the Ollama-host ADR (`/new-adr`) superseding ADR-002, then the ADR index and requirements assumption 1 point at it.
+- Question for owner: `MAX_INFLIGHT`=2 while Ollama serves 1 at a time means one request waits inside Ollama; keep 2 or set 1 (ADR-001 / design §10 change).
+
 ### 2026-12-10 (T1.0, in progress: memory limit found)
 - Owner applied the systemd override (08:43): `OLLAMA_CONTEXT_LENGTH=8192`, `NUM_PARALLEL=2`, `MAX_LOADED_MODELS=3`, `KEEP_ALIVE=-1`, `MAX_QUEUE=64`.
 - Loading qwen2.5:3b (215 s cold) then llama3.2:3b → **kernel OOM-killer killed llama-server** (ollama.service memory peak 2.9 GB); Ollama crashed (SIGSEGV after the failed load) and systemd restarted it at 08:47:52.

@@ -7,13 +7,13 @@ Pin exact versions when Phase 0 starts, from the official docs listed at the end
 | Role | Model | Notes |
 | --- | --- | --- |
 | Primary chat | `qwen2.5:3b` | Fast, good instruction following, 32k context. A starting assignment, not a claim it is best |
-| Fallback chat | `llama3.2:3b` | Different family so a model-specific problem does not hit both |
+| Fallback chat | `qwen2.5:0.5b` | Small enough to stay resident next to the primary on CPU (llama3.2:3b caused an OOM; see the Ollama-host ADR (T1.0)). Same family as the primary, so it covers load/runtime failures better than model-specific ones |
 | Embeddings | `nomic-embed-text` | 768 dims; `search_query: ` prefix for stored and incoming prompts |
 | Verifier (optional) | `qwen2.5:0.5b` | Off by default; only if the eval supports it |
 | V1 injection classifier (optional, Future) | `phi4-mini` | Flagged requests only, never in the main path in v1 |
 | Spare benchmark | `gemma2:2b` | 8k context, no advantage |
 
-VRAM (8 GB): ~1.9 + 2.0 + 0.3 + 0.4 ≈ 5 GB plus context memory. Check `ollama ps` shows 100% GPU for each model; if one spills to CPU, lower `OLLAMA_NUM_PARALLEL` to 1 or `OLLAMA_MAX_LOADED_MODELS` to 2. Measure; do not assume.
+Memory (CPU, WSL2 VM 3.6 GB shared with Redis/Qdrant/Postgres): qwen2.5:3b ~2.2 GB + qwen2.5:0.5b ~0.4 GB + nomic-embed-text ~0.4 GB at `OLLAMA_CONTEXT_LENGTH=4096`, `OLLAMA_NUM_PARALLEL=1`. Two 3B chat models resident were OOM-killed (progress.md, 2026-12-10). Check `ollama ps` and `journalctl -u ollama` for OOM after model changes; measure, do not assume.
 
 Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBED_MODEL`, `VERIFIER_MODEL`.
 

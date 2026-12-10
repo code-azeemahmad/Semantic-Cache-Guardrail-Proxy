@@ -37,7 +37,7 @@ Starting targets, measured on the real hardware and then adjusted.
 | N6 | PII | Raw PII never written to Redis, Qdrant, Postgres or logs | AT-4 |
 | N7 | Overload | Sheds with 429 or 503 + `Retry-After` within 1 s | AT-6 |
 | N8 | Degradation | Uncached service when Qdrant is down; fallback when primary fails | AT-1, AT-2, AT-10 |
-| N9 | Prompt size | Reject prompts above ~6,000 tokens with 400 (`OLLAMA_CONTEXT_LENGTH=8192`) | Unit + API test |
+| N9 | Prompt size | Reject prompts above ~3,000 tokens with 400 (`OLLAMA_CONTEXT_LENGTH=4096`, CPU memory limit) | Unit + API test |
 | N10 | Guardrail latency | p95 guardrail time < 80 ms; overall guard timeout 300 ms | Phase 3 exit |
 | N11 | Type safety | `mypy --strict` on `src/gateway` | CI |
 | N12 | Coverage | 80% on `cache/`, `ratelimit/`, `providers/`, `guardrails/` | CI |

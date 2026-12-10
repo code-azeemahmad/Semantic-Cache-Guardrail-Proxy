@@ -36,7 +36,7 @@ One row per tenant (PK/FK `tenant_id`). Modes that weaken protection (`off`) mus
 | rpm | 60 | Bucket refill rate |
 | burst | 10 | Bucket capacity |
 | daily_token_budget | 200000 | |
-| max_prompt_tokens | 6000 | |
+| max_prompt_tokens | 3000 | Fits `OLLAMA_CONTEXT_LENGTH=4096` with room for the answer |
 | pii_mode | `redact` | off, flag, redact, block |
 | injection_mode | `flag` | off, flag, block |
 | banned_patterns | `{}` text[] | |

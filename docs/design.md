@@ -28,7 +28,7 @@ Owned exclusively by `pipeline/orchestrator.py`. A `RequestContext` (`pipeline/c
 - `GuardResult(action, categories, redacted_text)`; actions ordered `allow < flag < redact < block`, the strongest wins.
 - **PII:** Presidio analyzer built once at startup with `en_core_web_lg` (fallback option `en_core_web_md`, measure recall). Entities: EMAIL_ADDRESS, PHONE_NUMBER, CREDIT_CARD, IBAN_CODE, IP_ADDRESS, PERSON, LOCATION, US_SSN. Score threshold 0.5. Placeholders like `<EMAIL_ADDRESS>`. Returns spaCy entities for reuse by the mismatch guard. `pii_mode`: off / flag / redact (default) / block. Presidio unavailable → follow policy; fail closed (503 or block) for strict PII modes.
 - **Injection:** about 25 weighted regex rules; score > 1.0 flag, > 2.0 block when `injection_mode=block` (default `flag`). Risk signals, not a security boundary.
-- **Length:** reject > `max_prompt_tokens` (default 6000) with 400 `prompt_too_long`.
+- **Length:** reject > `max_prompt_tokens` (default 3000) with 400 `prompt_too_long`.
 - **Banned patterns:** per-tenant `banned_patterns` → 403 `blocked_by_guardrail` naming the category, never the matched text.
 - Redaction is applied to outgoing messages before the model sees them.
 
@@ -67,7 +67,7 @@ Embedding changes (model, dimension, preprocessing) require a new collection (`s
 
 ## 6. Routing and circuit breaker
 
-- Model aliases: `default` → `PRIMARY_MODEL` (qwen2.5:3b) with `FALLBACK_MODEL` (llama3.2:3b). Real Ollama names allowed only from an allow-list; unknown → 400 `model_not_allowed`. Clients cannot pick the fallback directly.
+- Model aliases: `default` → `PRIMARY_MODEL` (qwen2.5:3b) with `FALLBACK_MODEL` (qwen2.5:0.5b). Real Ollama names allowed only from an allow-list; unknown → 400 `model_not_allowed`. Clients cannot pick the fallback directly.
 - One breaker per upstream model, in-process, behind a state interface; clock injected.
 
 | State | Behavior | Transition |

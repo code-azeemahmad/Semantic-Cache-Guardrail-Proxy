@@ -56,7 +56,7 @@ Per-phase work breakdown with exit criteria ("done when"). Task IDs (`T<phase>.<
 - `asyncio.Semaphore(MAX_INFLIGHT=2)`, bounded queue `MAX_QUEUE=16`, `QUEUE_TIMEOUT_S=10`; TTFT and total timeouts.
 - Output checks (PII, empty, refusal); `output_mode` (DA-3).
 - Embedding, Qdrant, Redis failure paths per [failure-modes.md](failure-modes.md); `/readyz`.
-- **Done when:** every breaker transition is unit-tested; mock primary 500 → fallback → back after cooldown; 30 concurrent with limits 2/16 → 18 served, 12 quickly rejected; real Ollama with a nonexistent primary routes to llama3.2:3b. **Tag v0.1.0.**
+- **Done when:** every breaker transition is unit-tested; mock primary 500 → fallback → back after cooldown; 30 concurrent with limits 2/16 → 18 served, 12 quickly rejected; real Ollama with a nonexistent primary routes to qwen2.5:0.5b. **Tag v0.1.0.**
 
 ## Phase 7: Observability (1.5 days)
 

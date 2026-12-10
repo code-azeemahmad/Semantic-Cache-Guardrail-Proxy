@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     # Upstream models (docs/tech-stack.md section 1)
     ollama_base_url: str = "http://localhost:11434"
     primary_model: str = "qwen2.5:3b"
-    fallback_model: str = "llama3.2:3b"
+    fallback_model: str = "qwen2.5:0.5b"
     embed_model: str = "nomic-embed-text"
     verifier_model: str = "qwen2.5:0.5b"
 

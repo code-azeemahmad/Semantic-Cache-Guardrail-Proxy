@@ -29,16 +29,16 @@ Before starting: Ollama running on Windows, `ollama ps` shows 100% GPU.
 
 | Alert | First checks | Action |
 | --- | --- | --- |
-| Breaker open > 2 min | `ollama ps`, Ollama logs, `breaker_state` panel | Check VRAM spill/OOM; restart Ollama from tray; verify the model name |
+| Breaker open > 2 min | `ollama ps`, Ollama logs, `breaker_state` panel | Check `journalctl -u ollama` for OOM; `sudo systemctl restart ollama`; verify the model name |
 | 5xx rate > 5% for 5 min | `/readyz`, `requests_total{status}` by code, structlog by `request_id` | 503 = capacity/both breakers; 502/504 = Ollama behavior |
-| Queue at max for 2 min | `queue_depth`, `queue_wait_seconds`, tenant traffic | Lower tenant `rpm`/`burst`; check GPU; consider `OLLAMA_NUM_PARALLEL` |
+| Queue at max for 2 min | `queue_depth`, `queue_wait_seconds`, tenant traffic | Lower tenant `rpm`/`burst`; check CPU load; `OLLAMA_NUM_PARALLEL` is 1 by design (RAM) |
 | Redis degraded mode on | `$DC ps redis`, Redis logs, memory | Restart Redis; proxy recovers without restart |
 
 ## 4. Common incidents
 
 - **Wrong cached answer reported:** flush the tenant's cache; collect the pair (without PII) as a near-miss case via `/mismatch-case`; rerun the sweep; consider raising the threshold.
 - **Ollama unreachable from containers:** rerun the `host.docker.internal` check ([dev-environment.md](dev-environment.md#3-reaching-ollama-from-docker)); confirm `OLLAMA_HOST` and firewall rule.
-- **Models spilling to CPU:** lower `OLLAMA_NUM_PARALLEL` to 1 or `OLLAMA_MAX_LOADED_MODELS` to 2; restart Ollama.
+- **Ollama OOM-killed:** `journalctl -u ollama | grep -i oom`; lower `OLLAMA_MAX_LOADED_MODELS` or drop a model; `sudo systemctl restart ollama`.
 - **Postgres down:** known keys keep working via Redis key cache; new keys fail auth; log rows buffer up to 10,000 then drop oldest. Restore Postgres promptly.
 - **Embedding model changed:** create `semantic_cache_v2`, switch config, rerun the sweep, delete the old collection after verification.
 

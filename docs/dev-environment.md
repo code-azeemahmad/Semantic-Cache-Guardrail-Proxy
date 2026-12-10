@@ -1,39 +1,39 @@
 # Development environment
 
-Windows 11, Docker Desktop, RTX 5060 (8 GB). Ollama runs natively on Windows ([ADR-002](decisions/ADR-002-ollama-on-host.md)); everything else runs in Docker Compose.
+Windows 11 (7.5 GB RAM), Docker Desktop, RTX 5060 (8 GB, not visible to WSL2). Ollama runs as a systemd service inside WSL2 on CPU (Ollama-host ADR from T1.0, superseding [ADR-002](decisions/ADR-002-ollama-on-host.md)); Redis, Qdrant and Postgres run in Docker Compose.
 
 ## 1. Workflow
 
 - Develop in a **WSL2 Ubuntu** terminal; keep the repo in the Linux filesystem (any path under `~`, e.g. `~/semantic-gateway` or `~/projects/Semantic-Cache-Guardrail-Proxy`), not under `/mnt/c`. File I/O and bind mounts are much faster, and shell scripts and the Makefile work as written.
 - Run Claude Code from the repo root inside WSL2 so `.claude/hooks/*.sh` run under bash (DA-6). Hooks need `python3` (preinstalled on Ubuntu) and `uv`.
 - `git config core.autocrlf input`; `.gitattributes` forces LF so containers and hooks never see CRLF.
-- Ollama native on Windows (direct GPU). Redis, Qdrant, Postgres, proxy and observability in Docker Desktop.
+- Ollama runs as a systemd service inside the same WSL2 distro, on CPU (no GPU is visible to WSL here; see the Ollama-host ADR from T1.0, superseding [ADR-002](decisions/ADR-002-ollama-on-host.md)). Redis, Qdrant, Postgres and observability in Docker Desktop; in dev the proxy runs with `uv run` on WSL2.
 
-## 2. Ollama server variables (Windows)
+## 2. Ollama server variables (WSL2 systemd)
 
-Set as user environment variables (Settings → System → About → Advanced system settings → Environment Variables, or `setx` in PowerShell), then quit Ollama from the tray and restart it:
-
-```powershell
-setx OLLAMA_CONTEXT_LENGTH 8192
-setx OLLAMA_NUM_PARALLEL 2
-setx OLLAMA_MAX_LOADED_MODELS 3
-setx OLLAMA_KEEP_ALIVE 30m
-setx OLLAMA_MAX_QUEUE 64
-```
-
-Ollama's default context is 4096; the proxy rejects prompts above ~6,000 tokens.
-
-## 3. Reaching Ollama from Docker
-
-Inside a container, `localhost:11434` is the container. Use `OLLAMA_BASE_URL=http://host.docker.internal:11434` (Docker Desktop provides the name). Verify before building on it:
+Set in the service drop-in, then reload and restart (needs sudo):
 
 ```bash
-docker run --rm curlimages/curl http://host.docker.internal:11434/api/tags
+sudo tee /etc/systemd/system/ollama.service.d/override.conf >/dev/null <<'CONF'
+[Service]
+Environment="OLLAMA_MODELS=/home/ubuntu/.ollama/models"
+Environment="OLLAMA_CONTEXT_LENGTH=4096"
+Environment="OLLAMA_NUM_PARALLEL=1"
+Environment="OLLAMA_MAX_LOADED_MODELS=3"
+Environment="OLLAMA_KEEP_ALIVE=-1"
+Environment="OLLAMA_MAX_QUEUE=64"
+CONF
+sudo systemctl daemon-reload && sudo systemctl restart ollama
+systemctl show ollama -p Environment   # verify
 ```
 
-If it fails because Ollama listens only on `127.0.0.1`, set `OLLAMA_HOST=0.0.0.0:11434` and restrict port 11434 in Windows Defender Firewall to local and Docker traffic. **Never expose Ollama to the internet.** On Linux hosts add `extra_hosts: ["host.docker.internal:host-gateway"]` to the Compose service.
+Why these values: the WSL2 VM has 3.6 GB RAM shared with the Docker stores, so one request at a time and a 4096 context; `KEEP_ALIVE=-1` keeps models resident because a cold load on CPU takes 20–215 s. The proxy rejects prompts above ~3,000 tokens.
 
-When running the proxy with `uv run uvicorn --reload` from WSL2 (local dev), use the URL that reaches the Windows host from WSL2 (`localhost:11434` with WSL mirrored networking, otherwise the host IP); record what works in `.env`.
+## 3. Reaching Ollama
+
+Dev (Phase 1 onward): the proxy runs with `uv run` on WSL2 and uses `OLLAMA_BASE_URL=http://localhost:11434`.
+
+From a container, `localhost` is the container and Ollama listens on `127.0.0.1` only: `host.docker.internal` and the WSL IP both fail; `--network host` works. Container networking for the proxy is decided in Phase 10. **Never expose Ollama to the internet.**
 
 ## 4. Verify the Ollama install
 
@@ -45,15 +45,15 @@ curl http://localhost:11434/v1/chat/completions -H "Content-Type: application/js
   -d '{"model":"qwen2.5:3b","messages":[{"role":"user","content":"Explain semantic caching."}],"stream":false}'
 ```
 
-Use native `/api/embed` for embeddings and OpenAI-compatible `/v1/chat/completions` for chat. `scripts/pull_models.sh` pulls `qwen2.5:3b`, `llama3.2:3b`, `nomic-embed-text`, `qwen2.5:0.5b`.
+Use native `/api/embed` for embeddings and OpenAI-compatible `/v1/chat/completions` for chat. Required models: `qwen2.5:3b` (primary), `qwen2.5:0.5b` (fallback and optional verifier), `nomic-embed-text`.
 
-## 5. VRAM check
+## 5. Memory check
 
-After loading all models run `ollama ps`; every model must show 100% GPU. If one spills to CPU, drop `OLLAMA_NUM_PARALLEL` to 1 or `OLLAMA_MAX_LOADED_MODELS` to 2. Record the result in `project-management/progress.md`.
+After loading the primary, fallback and embedding models, run `ollama ps` (expect `100% CPU`) and `journalctl -u ollama --since -10min | grep -i oom` (expect nothing). If Ollama is OOM-killed, unload models or lower `OLLAMA_MAX_LOADED_MODELS`. Record the result in `project-management/progress.md`.
 
 ## 6. Docker Desktop resources
 
-Docker Desktop's WSL2 VM is capped by `%UserProfile%\.wslconfig`. Leave enough RAM for Ollama and Windows. Starting container limits: Redis 600 MB, Qdrant 1 GB, Postgres 512 MB, proxy 1.5 GB.
+Docker Desktop's WSL2 VM is capped by `%UserProfile%\.wslconfig` (none here: default half of the 7.5 GB host, 3.6 GB). Ollama shares that memory. Starting container limits: Redis 600 MB, Qdrant 1 GB, Postgres 512 MB, proxy 1.5 GB.
 
 ## 7. Environment variables
 

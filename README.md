@@ -9,7 +9,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://localhost:8000/v1", api_key="sk-...")
 resp = client.chat.completions.create(
-    model="default",  # qwen2.5:3b, falls back to llama3.2:3b
+    model="default",  # qwen2.5:3b, falls back to qwen2.5:0.5b
     messages=[{"role": "user", "content": "Explain semantic caching."}],
     stream=True,
 )
@@ -36,7 +36,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) and [`docs/design.md`](d
 
 ## Run it locally (target: under 10 minutes)
 
-Prerequisites: Windows 11 + WSL2 Ubuntu + Docker Desktop, Ollama running natively on Windows with `qwen2.5:3b`, `llama3.2:3b` and `nomic-embed-text` pulled, `uv`, `make`. Full setup, including the Ollama environment variables: [`docs/dev-environment.md`](docs/dev-environment.md).
+Prerequisites: Windows 11 + WSL2 Ubuntu + Docker Desktop, Ollama running in WSL2 (systemd service, CPU) with `qwen2.5:3b`, `qwen2.5:0.5b` and `nomic-embed-text` pulled, `uv`, `make`. Full setup, including the Ollama environment variables: [`docs/dev-environment.md`](docs/dev-environment.md).
 
 ```bash
 git clone <repo> ~/semantic-gateway && cd ~/semantic-gateway   # inside WSL2, not /mnt/c

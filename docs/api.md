@@ -23,7 +23,7 @@ Accepted fields: `model`, `messages`, `stream`, `temperature`, `top_p`, `max_tok
 | `model` | `default` or an allow-listed Ollama name; unknown → 400 `model_not_allowed`; fallback cannot be requested directly |
 | Unsupported features (e.g. `tools`, images, `n > 1`) | 400 `invalid_request`, never silently ignored |
 
-Prompt longer than `max_prompt_tokens` (default ~6,000) → 400 `prompt_too_long`. Body over 256 KB → 413.
+Prompt longer than `max_prompt_tokens` (default ~3,000) → 400 `prompt_too_long`. Body over 256 KB → 413.
 
 Cache control extension: `extra_body={"cache": "default" | "bypass" | "refresh"}` or header `X-Cache-Control: bypass`.
 

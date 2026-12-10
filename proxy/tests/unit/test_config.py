@@ -32,7 +32,7 @@ def test_model_names_default_to_tech_stack_assignments() -> None:
     settings = make()
 
     assert settings.primary_model == "qwen2.5:3b"
-    assert settings.fallback_model == "llama3.2:3b"
+    assert settings.fallback_model == "qwen2.5:0.5b"
     assert settings.embed_model == "nomic-embed-text"
     assert settings.verifier_model == "qwen2.5:0.5b"
 

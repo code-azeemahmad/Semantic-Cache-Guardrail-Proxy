@@ -49,7 +49,7 @@ Core gateway 15% · caching 25% · guardrails 15% · reliability 15% · evaluati
 | Streaming vs strict output validation | High | Distinct buffered and streaming modes; cache write only after `finish_reason=stop` |
 | GPU overload | High | Semaphore, bounded queue, load shedding |
 | Scope creep | High | MVP/V1 lines; Next.js deferred |
-| 8 GB VRAM pressure | Medium | Check `ollama ps`; reduce parallelism or loaded models if anything spills to CPU |
-| Ollama context default (4096) | Medium | `OLLAMA_CONTEXT_LENGTH=8192` and proxy prompt limit |
+| CPU RAM pressure (3.6 GB WSL VM) | High | Small fallback, `OLLAMA_NUM_PARALLEL=1`, context 4096; check `journalctl -u ollama` for OOM after model changes |
+| Ollama context (4096) | Medium | `OLLAMA_CONTEXT_LENGTH=4096` and proxy prompt limit ~3,000 tokens |
 | Presidio latency and memory | Medium | Thread pool, timeout, measure p95 |
 | Lua script bugs | Medium | Concurrency and boundary tests |
