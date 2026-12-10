@@ -9,7 +9,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
 | Next task | T1.0 (Ollama host ADR, from T0.4), then T1.1 |
 | Last release | none |
-| Blockers | T1.0 needs the owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
+| Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
 
 ## Phase tracker
@@ -43,6 +43,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.0, in progress: memory limit found)
+- Owner applied the systemd override (08:43): `OLLAMA_CONTEXT_LENGTH=8192`, `NUM_PARALLEL=2`, `MAX_LOADED_MODELS=3`, `KEEP_ALIVE=-1`, `MAX_QUEUE=64`.
+- Loading qwen2.5:3b (215 s cold) then llama3.2:3b → **kernel OOM-killer killed llama-server** (ollama.service memory peak 2.9 GB); Ollama crashed (SIGSEGV after the failed load) and systemd restarted it at 08:47:52.
+- Resources: WSL VM 3.6 GB RAM, 12 CPUs; Windows host 7.5 GB total, 0.8 GB free; no `.wslconfig` (WSL default = half of host RAM). Docker's stores (limits 600m + 1g + 512m) share the same VM.
+- Conclusion: the plan's model set (two 3B chat models + embed + optional verifier resident, 8k context, 2 parallel) assumed 8 GB VRAM and does not fit CPU RAM here. Needs an owner decision on models / parallelism / context before T1.0 can close; record it in the Ollama-host ADR.
 
 ### 2026-12-10 (T1.0, in progress: facts for the Ollama-host ADR)
 - WSL Ollama (`/usr/local/bin/ollama serve`) listens on `127.0.0.1:11434`, context 4096 (no `OLLAMA_CONTEXT_LENGTH` set), runs 100% CPU. `/dev/dxg` exists but no CUDA user-space libs, so the GPU is not exposed to WSL.
