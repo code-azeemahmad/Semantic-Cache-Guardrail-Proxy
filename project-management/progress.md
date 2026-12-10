@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 4: Exact-match cache L1 |
-| Next task | T4.3 `cache/exact.py` with TTL and namespace; `cache/replay.py` (SSE + JSON). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T4.4 Orchestrator v1 (auth → limits → guards → eligibility → L1 → upstream → write); `X-Cache`; bypass/refresh. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible, or should the gateway pin one for cacheable requests? (decide before T4.4) |
@@ -20,7 +20,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
-| 4 L1 cache | In progress | 2026-12-10 | | T4.1–T4.2 done; ADR-014 |
+| 4 L1 cache | In progress | 2026-12-10 | | T4.1–T4.3 done; ADR-014 |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
@@ -50,6 +50,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T4.3)
+- `cache/exact.py`: `ExactCache(redis).get(tenant_id, ns, digest)` / `.put(..., CachedAnswer, ttl_s)`; keys only via `keys.exact_key`; plain SET EX (refresh overwrites), TTL ≥ 1 s. `CachedAnswer {answer (non-empty), model, usage {prompt_tokens, completion_tokens ≥ 0}, created_at}`, frozen, extra fields rejected, never the prompt. Invalid or non-UTF-8 values → deleted, miss. Redis errors → `CacheUnavailableError` (fixed message). `cache/replay.py` (pure): `split_text` (≤ 20 chars), `replay_events` (role on the first delta, stop chunk, usage chunk only if requested, `[DONE]`), `completion_json` (equal to the relay's body for the same answer, pinned by a test). Both parse with the OpenAI SDK's `ChatCompletionChunk` / `ChatCompletion`. Not wired in yet (T4.4).
+- 44 new unit tests (87 in `tests/unit/cache`), `exact.py` and `replay.py` coverage 100%; full suite 994 passed; ruff, mypy --strict clean.
+- Reviews: tenant isolation PASS → applied: a non-UTF-8 value (`UnicodeDecodeError` under `decode_responses=True`) was a 500, now a miss + delete. PII audit PASS. Notes for T4.4: tenant and `cache_ns` only from the principal; digest from the resolved model; `put` only after eligibility + output checks (stop, non-empty, no refusal/output PII, not interrupted); catch `CacheUnavailableError` on get and put and continue upstream, logging `error_class` only (the chained Redis error and frame locals hold the key: never add an exception renderer or a local-capturing reporter); check the answer before building `CachedAnswer` (its `ValidationError` text would include the answer); no key/digest in logs, labels or headers; tests: tenant B never gets tenant A's L1 answer, body/header spoofing of tenant or ns has no effect, a PII request leaves no `exact:` key, scan `exact:*` values for raw PII.
 
 ### 2026-12-10 (T4.2)
 - `pipeline/eligibility.py` (pure, no clock needed): `check_eligibility(request, policy, guard_result) -> Eligibility(eligible, reason)`, frozen, unpacks as a pair, rejects inconsistent pairs. `IneligibleReason` (StrEnum, fixed labels): `bypass`, `cache_disabled`, `multi_turn`, `unsupported_param`, `temperature`, `pii`, `guard_timeout`, `guard_flag`, checked in that order. Not wired in yet (T4.4).
