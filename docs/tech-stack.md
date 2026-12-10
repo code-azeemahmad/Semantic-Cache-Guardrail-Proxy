@@ -65,7 +65,7 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | structlog | 26.1.0 | 2026-12-10 |
 | ruff / mypy | 0.17.6 / 2.4.1 | 2026-12-10 |
 | pytest / pytest-asyncio / pytest-cov / respx | 9.2.0 / 1.5.0 / 7.1.0 / 0.23.1 | 2026-12-10 |
-| pre-commit | 4.7.0 (`uv tool`) | 2026-12-10 |
+| pre-commit | 4.7.0 (`uv tool`); hooks ruff-pre-commit v0.17.6, gitleaks v8.30.1 | 2026-12-10 |
 | Redis image | `redis:7.4.12` | 2026-12-10 |
 | Qdrant image | `qdrant/qdrant:v1.20.3` | 2026-12-10 |
 | Postgres image | `postgres:16.16` | 2026-12-10 |

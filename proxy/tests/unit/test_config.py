@@ -1,0 +1,102 @@
+import pytest
+from pydantic import ValidationError
+
+from gateway.config import Settings, get_settings
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+    get_settings.cache_clear()
+
+
+def make() -> Settings:
+    return Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_defaults_match_design_tunables() -> None:
+    settings = make()
+
+    assert settings.max_inflight == 2
+    assert settings.max_queue == 16
+    assert settings.queue_timeout_s == 10
+    assert settings.ttft_timeout_s == 20
+    assert settings.total_timeout_s == 120
+    assert settings.l2_timeout_ms == 250
+    assert settings.guard_timeout_ms == 300
+    assert settings.log_prompts is False
+
+
+def test_model_names_default_to_tech_stack_assignments() -> None:
+    settings = make()
+
+    assert settings.primary_model == "qwen2.5:3b"
+    assert settings.fallback_model == "llama3.2:3b"
+    assert settings.embed_model == "nomic-embed-text"
+    assert settings.verifier_model == "qwen2.5:0.5b"
+
+
+def test_env_var_overrides_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PRIMARY_MODEL", "other-model")
+    monkeypatch.setenv("MAX_QUEUE", "4")
+
+    settings = make()
+
+    assert settings.primary_model == "other-model"
+    assert settings.max_queue == 4
+
+
+def test_secrets_are_masked_in_repr(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADMIN_TOKEN", "super-secret-token")
+    monkeypatch.setenv("API_KEY_PEPPER", "super-secret-pepper")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:hunter2@db/x")
+
+    settings = make()
+
+    text = repr(settings) + str(settings)
+    assert "super-secret-token" not in text
+    assert "super-secret-pepper" not in text
+    assert "hunter2" not in text
+    assert settings.admin_token is not None
+    assert settings.admin_token.get_secret_value() == "super-secret-token"
+
+
+def test_secrets_default_to_none_until_their_phase() -> None:
+    settings = make()
+
+    assert settings.admin_token is None
+    assert settings.api_key_pepper is None
+
+
+def test_prod_forces_prompt_logging_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENV", "prod")
+    monkeypatch.setenv("LOG_PROMPTS", "true")
+
+    assert make().log_prompts is False
+
+
+def test_dev_allows_prompt_logging(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENV", "dev")
+    monkeypatch.setenv("LOG_PROMPTS", "true")
+
+    assert make().log_prompts is True
+
+
+@pytest.mark.parametrize("name", ["MAX_INFLIGHT", "MAX_QUEUE", "TTFT_TIMEOUT_S", "L2_TIMEOUT_MS"])
+def test_non_positive_limits_are_rejected(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv(name, "0")
+
+    with pytest.raises(ValidationError):
+        make()
+
+
+def test_unknown_env_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENV", "staging")
+
+    with pytest.raises(ValidationError):
+        make()
+
+
+def test_get_settings_is_cached() -> None:
+    assert get_settings() is get_settings()

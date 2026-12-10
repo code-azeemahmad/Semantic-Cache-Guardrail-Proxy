@@ -1,0 +1,59 @@
+"""Gateway settings, loaded from the environment (and a git-ignored .env in dev).
+
+This is the only module that names models. Variable names are documented in
+docs/dev-environment.md section 7; defaults are the tunables in docs/design.md section 10.
+"""
+
+from functools import lru_cache
+from typing import Literal, Self
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    env: Literal["dev", "prod"] = "dev"
+
+    # Upstream models (docs/tech-stack.md section 1)
+    ollama_base_url: str = "http://localhost:11434"
+    primary_model: str = "qwen2.5:3b"
+    fallback_model: str = "llama3.2:3b"
+    embed_model: str = "nomic-embed-text"
+    verifier_model: str = "qwen2.5:0.5b"
+
+    # Stores
+    redis_url: str = "redis://localhost:6379/0"
+    qdrant_url: str = "http://localhost:6333"
+    database_url: SecretStr | None = None
+
+    # Secrets: optional until the phase that uses them makes them required
+    admin_token: SecretStr | None = None
+    api_key_pepper: SecretStr | None = None
+    grafana_admin_password: SecretStr | None = None
+    tunnel_token: SecretStr | None = None
+
+    # Admission and timeouts (docs/design.md section 10)
+    max_inflight: int = Field(default=2, gt=0)
+    max_queue: int = Field(default=16, gt=0)
+    queue_timeout_s: float = Field(default=10, gt=0)
+    ttft_timeout_s: float = Field(default=20, gt=0)
+    total_timeout_s: float = Field(default=120, gt=0)
+    l2_timeout_ms: int = Field(default=250, gt=0)
+    guard_timeout_ms: int = Field(default=300, gt=0)
+
+    # Logging
+    log_level: str = "INFO"
+    log_prompts: bool = False
+
+    @model_validator(mode="after")
+    def force_prompt_logging_off_in_prod(self) -> Self:
+        if self.env == "prod":
+            self.log_prompts = False  # in-place on purpose: validators must return self
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

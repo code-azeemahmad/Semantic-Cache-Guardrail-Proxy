@@ -7,9 +7,9 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 0: Foundation (in progress) |
-| Next task | T0.4 (Windows side) and T0.5 |
+| Next task | T0.6 (T0.4 on hold: Ollama host ADR) |
 | Last release | none |
-| Blockers | `make` not on the Claude Code shell's PATH (needed from T0.5); real `.env` not yet in the repo root |
+| Blockers | T0.4: ADR superseding ADR-002 (Ollama in WSL, CPU only); `make` and real `.env` not visible from the Claude Code shell |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
 
 ## Phase tracker
@@ -41,6 +41,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T0.5)
+- Tests first (RED: import errors), then `config.py` (pydantic-settings; only home of model names; secrets are `SecretStr | None` until their phase makes them required; `ENV=prod` forces `LOG_PROMPTS` off) and `main.py` (`/healthz` only). 16 unit tests pass, 100% coverage on `src/gateway`.
+- `.env.example` (names only, incl. `POSTGRES_*`), `Makefile` (all DA-8 targets; later-phase targets print "not yet implemented" and exit 1), `.pre-commit-config.yaml` (ruff, local `mypy --strict`, gitleaks v8.30.1). `pre-commit install` done; `pre-commit run --all-files` passes all four hooks.
+- Checked: ruff format+check clean, `mypy --strict` clean, `/healthz` returns 200 over real uvicorn, no model names outside `config.py` and its test.
+- **Makefile not executed:** `make` is still not on this shell's PATH, so I ran the exact commands each target wraps. Run `make lint typecheck test` once in your terminal to confirm.
+- Added `asyncio_default_fixture_loop_scope = "function"` to pytest config. Remaining warning: Starlette's TestClient prefers `httpx2` over `httpx`; left alone (new dependency decision, flagged to the owner).
+- Open: Ollama is running inside WSL (CPU), not on the Windows host (ADR-002). T0.4 is on hold until the owner writes the superseding ADR.
 
 ### 2026-12-10 (T0.3)
 - `deploy/compose.yaml` written: `redis:7.4.12`, `qdrant/qdrant:v1.20.3`, `postgres:16.16` (tags looked up on Docker Hub), ports on 127.0.0.1, named volumes, memory limits 600m/1g/512m, healthchecks. Postgres user/password/db come from `.env` via `${VAR:?}` (approved; names added to dev-environment §7; `.env.example` gets them in T0.5).
