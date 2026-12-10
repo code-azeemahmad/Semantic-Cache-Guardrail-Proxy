@@ -9,7 +9,7 @@ OpenAI-compatible public API, a token-protected admin API, and unauthenticated o
 | Method | Route | Purpose | Phase |
 | --- | --- | --- | --- |
 | POST | `/v1/chat/completions` | Chat, streaming or not | 1 |
-| GET | `/v1/models` | Model aliases the tenant may use | 1 |
+| GET | `/v1/models` | Models a client may request: `default` and the primary's real name (OpenAI list shape, `owned_by: gateway`, `created: 0`). Unauthenticated until Phase 2 adds keys | 1 |
 
 ### Chat request body
 

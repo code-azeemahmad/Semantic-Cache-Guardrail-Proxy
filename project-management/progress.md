@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.4 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
+| Next task | T1.5 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
 | Last release | none |
 | Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -44,6 +44,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.4)
+- `providers/models.py` (pure): `resolve_model` → `ModelRoute(requested, primary, fallback)`; `default` → primary + fallback; primary by real name → pinned, no fallback; fallback/embed/verifier/unknown → 400 `model_not_allowed` with a fixed message (never echoes the name). Allow-list is only `PRIMARY_MODEL` (no new config var; extend when needed).
+- `api/chat.py`: `GET /v1/models` in OpenAI list shape (`object: model`, `created: 0`, `owned_by: gateway`); unauthenticated until Phase 2. Shape checked against the installed OpenAI SDK's `Model` type.
+- Added `openai==3.66.0` as a dev dependency for API-contract tests; `AsyncOpenAI.models.list()` parses the response through ASGI. Fixed a settings-guard bug found by coverage (missing `app.state.settings` raised `AttributeError` instead of the clear error).
+- Tests first: 13 new. 101 unit tests pass; ruff, mypy clean. design §6, api.md, tech-stack updated.
 
 ### 2026-12-10 (PII audit of T1.2: fix)
 - `pii-privacy-auditor` on b01d810: client responses clean, but **HIGH**: unexpected exceptions escaped the app (Starlette's `ServerErrorMiddleware` always re-raises), so uvicorn would log the full traceback and `str(exc)`, which can hold prompt/answer text. The unit test missed it because `TestClient(raise_server_exceptions=False)` swallows the re-raise.

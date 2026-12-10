@@ -22,7 +22,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T1.2 Chat request schema (validation rules from api.md) and `GatewayError` + handler
 - [ ] T1.2a Error-message hardening (PII audit of T1.2): fixed default messages per `GatewayError` subclass, guardrail errors built from a category enum; validation messages from an allowlist (no raw pydantic `value_error` text, `loc` limited to schema names/indexes); Starlette `HTTPException` (404/405/body parse) mapped to the OpenAI shape; clearer `stop` union message
 - [x] T1.3 `ModelProvider` protocol and Ollama provider (non-stream + stream, `include_usage` always)
-- [ ] T1.4 Model alias map, allow-list, `/v1/models`
+- [x] T1.4 Model alias map, allow-list, `/v1/models`
 - [ ] T1.5 Request-ID middleware, structlog JSON (`/healthz` already landed in T0.5)
 - [ ] T1.6 SSE relay: re-stamp id/model, keep-alive comments, no-cache headers, error event after start
 - [ ] T1.7 Disconnect handling: cancel and close upstream

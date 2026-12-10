@@ -6,5 +6,6 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 
 ### Added
 - Project documentation set: CLAUDE.md, README, PRD, requirements, architecture, design, API, data design, security, tech stack, testing, evaluation, roadmap, implementation plan, coding standards, folder structure, dev environment, deployment, failure modes, runbook, ADR-001 to ADR-008, task list and progress tracker.
+- `GET /v1/models` listing `default` and the primary model (OpenAI list shape).
 - Minimal gateway app with `GET /healthz`, environment-based settings, Makefile targets, pre-commit hooks (ruff, mypy, gitleaks), a GitHub Actions CI workflow (lint, typecheck, unit tests) and the dev stores in `deploy/compose.yaml`.
 - Claude Code configuration: settings with permissions and hooks, project skills and subagents.

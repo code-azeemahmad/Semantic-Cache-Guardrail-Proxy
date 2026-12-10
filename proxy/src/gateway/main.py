@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request
 
+from gateway.api.chat import router as v1_router
 from gateway.api.errors import install_error_handlers
 from gateway.config import Settings, get_settings
 
@@ -48,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Semantic Cache & Guardrail Proxy", lifespan=lifespan)
     app.state.settings = resolved
     install_error_handlers(app)
+    app.include_router(v1_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
