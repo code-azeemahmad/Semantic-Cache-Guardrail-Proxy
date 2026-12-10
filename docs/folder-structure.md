@@ -1,0 +1,61 @@
+# Folder structure
+
+One monorepo. Create directories only when their phase starts (phase in brackets).
+
+```
+semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2)
+  CLAUDE.md                     # Claude Code index and rules (this doc set)
+  README.md
+  .claude/                      # Claude Code: settings.json, hooks/, skills/, agents/, mcp/
+  .github/workflows/ci.yml      # [0] lint + unit; [10] integration, audits, image push
+  .env.example                  # [0] names only
+  .pre-commit-config.yaml       # [0] ruff, mypy, gitleaks
+  .gitattributes, .gitignore
+  Makefile                      # [0] targets in dev-environment.md
+  proxy/                        # [0] Python package (uv project)
+    pyproject.toml, uv.lock, Dockerfile, alembic.ini
+    migrations/                 # [2] Alembic versions (never edit applied ones)
+    src/gateway/
+      main.py                   # [1] app factory, lifespan (shared clients)
+      config.py                 # [0] pydantic-settings; the only home of model names
+      api/                      # [1] chat.py, admin.py [2], ops.py, schemas.py, errors.py
+      pipeline/                 # [4] context.py, orchestrator.py, eligibility.py
+      auth/                     # [2] key hashing, lookup, generation
+      ratelimit/                # [2] token_bucket.lua, limiter.py, tokens.py
+      guardrails/               # [3] base, pii, injection, limits, output [6], runner
+      cache/                    # [4] keys, exact, replay; [5] semantic, mismatch, verifier
+      providers/                # [1] ollama; [6] breaker, router, concurrency
+      metrics/prom.py           # [7]
+      db/                       # [2] models, session, repo; [7] log_writer
+      scheduler/run.py          # [7]
+    tests/
+      unit/                     # pure logic
+      integration/              # testcontainers + mock Ollama
+      e2e/                      # real Ollama, @pytest.mark.e2e
+      fakes/mock_ollama.py      # [1]
+  eval/                         # [8] data/, build_dataset.py, sweep.py, latency_bench.py, report/
+  dashboard/                    # [11] V1.1 Next.js
+  loadtest/                     # [7/9] steady.js, overload.js
+  deploy/                       # [0] compose.yaml; [7] compose.observability.yaml, prometheus/, grafana/;
+                                # [10] compose.prod.yaml, redis/, cloudflared/
+  scripts/                      # [2] seed.py, create_key.py; [0] pull_models.sh; [10] backup.sh
+  docs/                         # specs (this doc set), decisions/, failure-modes.md, runbook.md
+  project-management/           # tasks.md, progress.md, changelog.md
+```
+
+## Placement rules
+
+| Rule | Why |
+| --- | --- |
+| `pipeline/orchestrator.py` is the only file that knows step order | One place to read the request flow |
+| Pure logic (`keys.py`, `mismatch.py`, `breaker.py`, `eligibility.py`) has no I/O and takes time as a parameter | Fast deterministic unit tests |
+| `cache/semantic.py` exposes only functions that require `tenant_id`; nothing else imports `qdrant_client` | Isolation by construction (enforced by `arch-guard.sh`) |
+| Router behind `ModelProvider` (`chat`, `stream_chat`, `health_check`) | No Ollama specifics leak |
+| Model names only in `config.py` / `.env.example` | One switch point (enforced by `arch-guard.sh`) |
+| Lua scripts live beside their Python wrapper (`ratelimit/token_bucket.lua`) | Loaded once at startup |
+| Tests mirror `src/gateway` layout under `unit/` | Easy to find |
+| If `make` is awkward on Windows, run from WSL2 or use plain scripts | Plan's workflow |
+
+## Test file naming
+
+`tests/unit/<package>/test_<module>.py`, `tests/integration/test_<feature>.py`, `tests/e2e/test_failures.py`.

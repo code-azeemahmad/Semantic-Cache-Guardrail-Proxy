@@ -1,0 +1,99 @@
+# Semantic Cache & Guardrail Proxy
+
+An OpenAI-compatible LLM gateway in front of local [Ollama](https://ollama.com). Client apps change only their `base_url` and API key; every chat request then gets tenant authentication, rate limits and token budgets, PII and prompt-injection guardrails, a two-layer cache (exact match in Redis, semantic match in Qdrant with a mismatch guard), a circuit breaker with model fallback, load shedding, and metrics.
+
+> **Status:** planning complete, implementation not started. See [`project-management/progress.md`](project-management/progress.md).
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8000/v1", api_key="sk-...")
+resp = client.chat.completions.create(
+    model="default",  # qwen2.5:3b, falls back to llama3.2:3b
+    messages=[{"role": "user", "content": "Explain semantic caching."}],
+    stream=True,
+)
+```
+
+Response headers tell you what happened: `X-Cache: HIT-L1 | HIT-L2 | MISS | BYPASS | INELIGIBLE`, `X-Model-Used`, `X-Guardrail`, `X-Request-Id`, `X-RateLimit-Remaining`.
+
+## Why build it
+
+LiteLLM, Portkey and GPTCache each cover parts of this. This project's value is the measurement: a hit-rate versus wrong-hit-rate chart, ten documented failure and acceptance tests, and a latency table by cache status. It does **not** claim cost savings from local inference; it reports latency and GPU load.
+
+## Architecture at a glance
+
+```
+Client (OpenAI SDK) -> FastAPI proxy (1 worker)
+   auth -> policy -> rate limit + budget (Redis Lua)
+   -> input guardrails (Presidio, injection, limits)
+   -> eligibility -> L1 Redis -> L2 Qdrant (+ mismatch guard)
+   -> concurrency limiter -> router (primary/fallback, breaker)
+   -> Ollama (Windows host) -> output checks -> cache write -> metrics + log
+```
+
+Details: [`docs/architecture.md`](docs/architecture.md) and [`docs/design.md`](docs/design.md).
+
+## Run it locally (target: under 10 minutes)
+
+Prerequisites: Windows 11 + WSL2 Ubuntu + Docker Desktop, Ollama running natively on Windows with `qwen2.5:3b`, `llama3.2:3b` and `nomic-embed-text` pulled, `uv`, `make`. Full setup, including the Ollama environment variables: [`docs/dev-environment.md`](docs/dev-environment.md).
+
+```bash
+git clone <repo> ~/semantic-gateway && cd ~/semantic-gateway   # inside WSL2, not /mnt/c
+cp .env.example .env            # fill ADMIN_TOKEN, API_KEY_PEPPER, passwords
+make up                         # Redis, Qdrant, Postgres (+ migrate)
+make dev                        # proxy with uvicorn --reload on :8000
+uv run --project proxy python scripts/seed.py      # demo tenant
+uv run --project proxy python scripts/create_key.py --tenant demo   # prints sk-... once
+make test
+```
+
+## Results
+
+Filled in after Phases 8 and 9 (see [`docs/evaluation.md`](docs/evaluation.md)).
+
+| Metric | Value |
+| --- | --- |
+| Chosen similarity threshold | _TBD_ |
+| Hit rate at threshold | _TBD_ |
+| Wrong-hit rate on near-miss set (target ≤ 2%) | _TBD_ |
+| p50 / p95 latency HIT-L1 | _TBD_ |
+| p50 / p95 latency HIT-L2 | _TBD_ |
+| p50 / p95 latency MISS | _TBD_ |
+| Hardware | RTX 5060 8 GB, Windows 11, Docker Desktop |
+
+## Documentation
+
+| Doc | Purpose |
+| --- | --- |
+| [CLAUDE.md](CLAUDE.md) | Rules and doc index for Claude Code |
+| [docs/PRD.md](docs/PRD.md) | Problem, users, scope, success metrics |
+| [docs/requirements.md](docs/requirements.md) | Functional/non-functional requirements, assumptions |
+| [docs/architecture.md](docs/architecture.md) | Components, topology, data flow |
+| [docs/design.md](docs/design.md) | Pipeline, cache decision, breaker, streaming |
+| [docs/api.md](docs/api.md) | Public, admin and ops endpoints, errors |
+| [docs/database.md](docs/database.md) | Postgres, Redis keys, Qdrant collection |
+| [docs/security.md](docs/security.md) | Threat model, keys, isolation, PII, checklist |
+| [docs/tech-stack.md](docs/tech-stack.md) | Models, libraries, version pins |
+| [docs/testing.md](docs/testing.md) | Test layers, acceptance tests, CI |
+| [docs/evaluation.md](docs/evaluation.md) | Threshold sweep and latency benchmark |
+| [docs/roadmap.md](docs/roadmap.md) | Releases and phases |
+| [docs/implementation-plan.md](docs/implementation-plan.md) | Per-phase work and exit criteria |
+| [docs/coding-standards.md](docs/coding-standards.md) | Code, typing, errors, logging, git |
+| [docs/folder-structure.md](docs/folder-structure.md) | Repo layout and module rules |
+| [docs/dev-environment.md](docs/dev-environment.md) | WSL2, Docker Desktop, Ollama on Windows |
+| [docs/deployment.md](docs/deployment.md) | Environments, containers, tunnel, costs |
+| [docs/failure-modes.md](docs/failure-modes.md) | Failure behavior and drill results |
+| [docs/runbook.md](docs/runbook.md) | Operating procedures |
+| [docs/decisions/](docs/decisions/) | ADRs and open decisions |
+
+## Honest limits
+
+- The fallback model protects against model-level failures (load errors, timeouts, OOM), not against Ollama itself being down. If Ollama is down the proxy returns 503 and still serves cache hits.
+- Heuristic injection detection and automated PII detection reduce risk; they do not guarantee safety. This is a gateway with privacy and safety controls, not a safety guarantee.
+- Cached answers can be stale until TTL expiry or a tenant cache flush.
+- PII and injection detection are English-only.
+
+## License
+
+_TBD (see open decisions in [`docs/decisions/README.md`](docs/decisions/README.md))._

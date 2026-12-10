@@ -1,0 +1,68 @@
+# Technology stack
+
+Pin exact versions when Phase 0 starts, from the official docs listed at the end. Record the pins here and in `uv.lock` / Compose.
+
+## 1. Models (Ollama on the Windows host)
+
+| Role | Model | Notes |
+| --- | --- | --- |
+| Primary chat | `qwen2.5:3b` | Fast, good instruction following, 32k context. A starting assignment, not a claim it is best |
+| Fallback chat | `llama3.2:3b` | Different family so a model-specific problem does not hit both |
+| Embeddings | `nomic-embed-text` | 768 dims; `search_query: ` prefix for stored and incoming prompts |
+| Verifier (optional) | `qwen2.5:0.5b` | Off by default; only if the eval supports it |
+| V1 injection classifier (optional, Future) | `phi4-mini` | Flagged requests only, never in the main path in v1 |
+| Spare benchmark | `gemma2:2b` | 8k context, no advantage |
+
+VRAM (8 GB): ~1.9 + 2.0 + 0.3 + 0.4 ≈ 5 GB plus context memory. Check `ollama ps` shows 100% GPU for each model; if one spills to CPU, lower `OLLAMA_NUM_PARALLEL` to 1 or `OLLAMA_MAX_LOADED_MODELS` to 2. Measure; do not assume.
+
+Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBED_MODEL`, `VERIFIER_MODEL`.
+
+## 2. Libraries and services
+
+| Technology | Role | Needed in |
+| --- | --- | --- |
+| Python 3.12, uv | Runtime, lockfile dependencies | All |
+| FastAPI, uvicorn | HTTP, routing, validation, streaming | MVP |
+| Pydantic v2, pydantic-settings | Schemas and config from env | MVP |
+| httpx (async) | Upstream calls to Ollama | MVP |
+| redis-py (`redis.asyncio`) | Lua scripts, L1 cache, key cache | MVP |
+| qdrant-client (`AsyncQdrantClient`) | L2 cache (`query_points`) | MVP |
+| SQLAlchemy 2.0 async, asyncpg, Alembic | Postgres access and migrations | MVP |
+| presidio-analyzer, presidio-anonymizer, spaCy `en_core_web_lg` | PII detection/redaction, NER for mismatch guard | MVP |
+| prometheus-client, structlog | Metrics and JSON logs | MVP (metrics wired in Phase 7) |
+| Redis 7, Qdrant ≥ 1.11, PostgreSQL 16 | Stores (Docker, pinned tags) | MVP |
+| Prometheus, Grafana | Metrics storage, dashboard, alerts | V1 (see DA-1 / OD-1) |
+| pytest, pytest-asyncio, respx, fakeredis, testcontainers, pytest-cov (DA-5) | Tests | All |
+| k6 | Load tests (`steady.js`, `overload.js`) | V1 |
+| ruff, mypy, pre-commit, GitHub Actions, gitleaks, pip-audit | Quality and CI | All |
+| matplotlib, pandas, datasets | Eval charts, QQP loading | Eval only (separate dependency group) |
+| Cloudflare Tunnel (cloudflared), Cloudflare Access | Public HTTPS, auth in front of Grafana/UI | Deploy |
+| Next.js (App Router, TypeScript), Tailwind, TanStack Query | Admin UI | V1.1 |
+
+`en_core_web_lg` is ~400 MB and adds tens of ms per request on CPU: run it in a thread pool, provision it during setup / bake it into the image, never download at startup. Try `en_core_web_md` if memory is tight and measure recall.
+
+## 3. Deliberately not used
+
+| Not used | Instead | Why |
+| --- | --- | --- |
+| Celery / any broker | In-process batch writer + scheduler container | Millisecond jobs do not justify a broker ([ADR-003](decisions/ADR-003-no-celery.md)) |
+| LangChain in the core proxy | Direct httpx | Need direct control of streaming and routing |
+| Redux Toolkit | TanStack Query | Add only if shared client state becomes complex |
+| Nginx | Cloudflare Tunnel | Optional, VPS only |
+| pgvector | Qdrant | [ADR-008](decisions/ADR-008-qdrant-over-pgvector.md) |
+| Kubernetes, Terraform | Docker Compose | Single machine |
+
+## 4. Version pins (fill in during Phase 0)
+
+| Component | Pinned version | Date pinned |
+| --- | --- | --- |
+| Python | 3.12.x | |
+| Redis image | 7.x | |
+| Qdrant image | 1.1x (≥ 1.11) | |
+| Postgres image | 16.x | |
+| Prometheus / Grafana images | | |
+| cloudflared image | | |
+
+## 5. Official references to pin from
+
+Ollama API and OpenAI compatibility, FastAPI, HTTPX, Redis scripting, Qdrant multitenancy and filtering, Presidio, SQLAlchemy 2.x, Alembic, Prometheus, Grafana, Docker Compose, k6, Cloudflare Tunnel.

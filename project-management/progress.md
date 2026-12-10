@@ -1,0 +1,52 @@
+# Progress
+
+Updated at the end of every task. Newest entry first. Record measured numbers here; they feed the README results, ADR-007 and failure-modes.md.
+
+## Status
+
+| Field | Value |
+| --- | --- |
+| Current phase | Phase 0: Foundation (in progress) |
+| Next task | T0.2 |
+| Last release | none |
+| Blockers | `make` not installed in WSL (needs `sudo apt-get install -y make`); needed from T0.5 |
+| Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
+
+## Phase tracker
+
+| Phase | Status | Started | Finished | Notes |
+| --- | --- | --- | --- | --- |
+| 0 Foundation | In progress | 2026-12-10 | | |
+| 1 Passthrough | Not started | | | |
+| 2 Tenants and limits | Not started | | | |
+| 3 Guardrails | Not started | | | |
+| 4 L1 cache | Not started | | | |
+| 5 L2 cache | Not started | | | |
+| 6 Reliability (v0.1.0) | Not started | | | |
+| 7 Observability | Not started | | | |
+| 8 Evaluation | Not started | | | |
+| 9 Failure and load | Not started | | | |
+| 10 Deploy (v1.0.0) | Not started | | | |
+| 11 Admin UI (v1.1.0) | Not started | | | |
+
+## Measurements
+
+| Date | What | Value | Target | Commit |
+| --- | --- | --- | --- | --- |
+| | `ollama ps` all models 100% GPU? | | yes | |
+| | Guardrail p95 | | < 80 ms | |
+| | HIT-L1 p95 | | < 15 ms | |
+| | HIT-L2 p95 | | < 150 ms | |
+| | Miss overhead p95 | | < 60 ms | |
+| | Backup restore tested | | before v1.0.0 | |
+
+## Log
+
+### 2026-12-10 (T0.1)
+- Repo kept at `~/projects/Semantic-Cache-Guardrail-Proxy` (Linux filesystem in WSL2, user `ubuntu`); dev-environment.md and folder-structure.md now allow any Linux-filesystem path.
+- `git config core.autocrlf input`; `.gitattributes` forces LF.
+- Toolchain: uv 0.13.13 (official pinned installer), Python 3.12.16 (`uv python install 3.12`), pre-commit 4.7.0 (`uv tool install`). `make` still missing.
+- OD-10 (license) held: no LICENSE file until decided. OD-4 assumed public (DA-4).
+
+### 2026-12-10
+- Documentation set created from the merged implementation plan (Level 3). No code yet.

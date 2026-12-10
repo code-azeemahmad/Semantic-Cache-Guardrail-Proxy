@@ -1,0 +1,116 @@
+# Design
+
+How the gateway behaves, step by step. Update this file in the same change whenever the pipeline changes. Data layouts: [database.md](database.md). Endpoint contracts: [api.md](api.md). Failure table: [failure-modes.md](failure-modes.md).
+
+## 1. Request pipeline
+
+Owned exclusively by `pipeline/orchestrator.py`. A `RequestContext` (`pipeline/context.py`) carries state between steps.
+
+| # | Step | Module | Key behavior |
+| --- | --- | --- | --- |
+| 1 | Parse and validate | `api/schemas.py` | Pydantic, OpenAI schema subset, `extra="allow"` but explicit validation of fields the proxy reads. Assign `request_id`. Reject unsupported features (400) instead of ignoring them. Body > 256 KB → 413. |
+| 2 | Authenticate | `auth/` | `Authorization: Bearer sk-...` → HMAC-SHA256 with `API_KEY_PEPPER` → Redis `apikey:{hash}` (300 s TTL), Postgres fallback. Unknown/revoked → 401. |
+| 3 | Load policy | `pipeline/` + `db/repo.py` | In-process cache, 30 s. Suspended tenant → 403 `tenant_suspended`. |
+| 4 | Rate limit + budget | `ratelimit/` | One Lua call: take one bucket token and reserve estimated tokens. Reject 429 + `Retry-After`. |
+| 5 | Input guardrails | `guardrails/runner.py` | PII (Presidio in thread), injection, length, banned patterns via `asyncio.gather`, 300 ms overall. Combined action: block / redact / flag / allow. Timeout = flag + non-cacheable. |
+| 6 | Eligibility | `pipeline/eligibility.py` | Pure function → `(eligible, reason)`. See §3. |
+| 7 | L1 lookup | `cache/exact.py` | `GET exact:{tenant}:{ns}:{key_hash}`. Hit → replay. |
+| 8 | L2 lookup | `cache/semantic.py` | 250 ms budget. Embed with `search_query: ` prefix, filtered Qdrant query, limit 3, threshold → mismatch guard → optional verifier. Accept → replay + backfill L1. |
+| 9 | Admission | `providers/concurrency.py` | Semaphore `MAX_INFLIGHT` (2) + bounded queue `MAX_QUEUE` (16), `QUEUE_TIMEOUT_S` (10) else 503 + `Retry-After`. |
+| 10 | Route | `providers/router.py` | Primary breaker open → fallback. Always call Ollama with `stream: true` and `stream_options.include_usage: true`. |
+| 11 | Relay | `api/chat.py` + `providers/ollama.py` | Stream or accumulate; record TTFT; watch for disconnect; cancel upstream. |
+| 12 | Output checks | `guardrails/output.py` | On full text: PII, empty answer, refusal phrases, `finish_reason == "stop"`. Any hit → non-cacheable. |
+| 13 | Cache write | `cache/exact.py`, `cache/semantic.py` | Only if eligible, complete and checks passed. L1 SET with TTL; L2 upsert reusing step-8 vector. |
+| 14 | Finish | `ratelimit/tokens.py`, `metrics/`, `db/log_writer.py` | Reconcile budget with real usage, update metrics, enqueue log row. |
+
+## 2. Guardrails
+
+- `GuardResult(action, categories, redacted_text)`; actions ordered `allow < flag < redact < block`, the strongest wins.
+- **PII:** Presidio analyzer built once at startup with `en_core_web_lg` (fallback option `en_core_web_md`, measure recall). Entities: EMAIL_ADDRESS, PHONE_NUMBER, CREDIT_CARD, IBAN_CODE, IP_ADDRESS, PERSON, LOCATION, US_SSN. Score threshold 0.5. Placeholders like `<EMAIL_ADDRESS>`. Returns spaCy entities for reuse by the mismatch guard. `pii_mode`: off / flag / redact (default) / block. Presidio unavailable → follow policy; fail closed (503 or block) for strict PII modes.
+- **Injection:** about 25 weighted regex rules; score > 1.0 flag, > 2.0 block when `injection_mode=block` (default `flag`). Risk signals, not a security boundary.
+- **Length:** reject > `max_prompt_tokens` (default 6000) with 400 `prompt_too_long`.
+- **Banned patterns:** per-tenant `banned_patterns` → 403 `blocked_by_guardrail` naming the category, never the matched text.
+- Redaction is applied to outgoing messages before the model sees them.
+
+## 3. Cache eligibility
+
+Eligible only if all hold: single-turn (one user message + optional system message, [ADR-004](decisions/ADR-004-single-turn-caching-only.md)); no tools; `temperature ≤ max_cache_temperature` (0.3); no PII found ([ADR-005](decisions/ADR-005-never-cache-pii.md)); no unresolved guardrail flag or guard timeout; only supported parameters; cache mode not `bypass`; `cache_enabled` true. Write-time additionally requires a complete response (`finish_reason == "stop"`), non-empty, no refusal, no output PII, no client disconnect. When equivalence is uncertain, skip the cache.
+
+Cache modes: `default`, `bypass` (no read, no write), `refresh` (no read, write). Set via `extra_body={"cache": ...}` or header `X-Cache-Control: bypass`.
+
+## 4. Cache keys
+
+L1 key hash = SHA-256 over canonical JSON of:
+
+- `model` (resolved real model, not the alias)
+- `system_hash` (SHA-256 of normalized system message, or empty)
+- normalized user message: Unicode NFKC, trimmed, whitespace collapsed, **case kept**
+- `params`: `temperature`, `top_p`, `max_tokens`, `response_format`, `seed`, `stop`
+
+Never hash only the last user message. Key format: `exact:{tenant}:{ns}:{sha256}` where `ns` is the tenant's `cache_ns` (increment to flush). L2 point ID = UUIDv5 of the L1 key, so repeat writes overwrite.
+
+## 5. Semantic cache decision
+
+1. **Candidates:** top 3 Qdrant results at or above `similarity_threshold` (cosine; start at 0.90 for nomic-embed-text, final value from Phase 8, [ADR-007](decisions/ADR-007-similarity-threshold.md)). Query filters: `tenant_id`, `model`, `system_hash`, `params_hash`, `ns`, `expires_at > now`.
+2. **Mismatch guard** (`cache/mismatch.py`, pure): reject a candidate if the normalized query and cached prompt differ in
+   - numbers, including number words;
+   - negation words: not, no, never, without, except, n't;
+   - comparison words: more, less, before, after, above, below;
+   - named entities (spaCy entities already computed by Presidio's NLP engine).
+   When extraction is uncertain, treat as a miss.
+3. **Optional verifier** (`cache/verifier.py`): only when `threshold ≤ score < threshold + verify_band` and `verify_band > 0` (default 0.0, off). Ask `VERIFIER_MODEL` (qwen2.5:0.5b) whether both questions need the same answer, temperature 0, 1.5 s timeout; timeout = miss.
+4. Return the first surviving candidate, increment `hit_count`, backfill L1.
+
+Similarity is not equivalence: "Is the refund window 30 days?" and "Is it 60 days?" embed almost identically. The mismatch guard and eval harness are core logic.
+
+Embedding changes (model, dimension, preprocessing) require a new collection (`semantic_cache_v2`) and a rerun of the sweep. Never compare vectors across configurations.
+
+## 6. Routing and circuit breaker
+
+- Model aliases: `default` → `PRIMARY_MODEL` (qwen2.5:3b) with `FALLBACK_MODEL` (llama3.2:3b). Real Ollama names allowed only from an allow-list; unknown → 400 `model_not_allowed`. Clients cannot pick the fallback directly.
+- One breaker per upstream model, in-process, behind a state interface; clock injected.
+
+| State | Behavior | Transition |
+| --- | --- | --- |
+| Closed | All requests pass; rolling window of last 20 calls | Opens at ≥ 10 calls with ≥ 50% failures, or 3 consecutive timeouts |
+| Open | Reject immediately; route to fallback | After 30 s cooldown → half-open |
+| Half-open | One probe at a time | 2 successes → closed; any failure → open with doubled cooldown (max 5 min) |
+
+Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, timeouts (TTFT > `TTFT_TIMEOUT_S`=20 s or total > `TOTAL_TIMEOUT_S`=120 s). Not failures: client 4xx, client disconnects, Ollama queue-full (treated as overload → 503). Router may retry once on the fallback **only before the first chunk**; never splice two models' text.
+
+## 7. Streaming
+
+- Upstream: `httpx.AsyncClient.stream()`; shared client (connect 2 s, read 120 s, pool 20). Downstream: `StreamingResponse(media_type="text/event-stream")` with `Cache-Control: no-cache`, `X-Accel-Buffering: no`. Re-stamp `id` and `model` for a consistent ID.
+- `: keep-alive` SSE comment every 15 s while waiting for the first token.
+- Cache-hit replay (`cache/replay.py`): stored text in ~20-char chunks, final chunk with `finish_reason: "stop"`, usage chunk if requested, `data: [DONE]`. No artificial delay. Non-stream hits return the standard JSON body.
+- Disconnect: upstream read in a task; check `request.is_disconnected()` between chunks and on `CancelledError`; close the httpx stream so Ollama stops. Never cache.
+- Errors after the stream started cannot change status: send `data: {"error": ...}` and close.
+- **Output modes** (`policies.output_mode`, see DA-3): `buffered` inspects the full answer before delivery (strict policy); `streaming` inspects afterward and can flag or terminate but never claims pre-delivery protection.
+
+## 8. Rate limiting and budgets
+
+- Token bucket + daily budget in one Lua script (`ratelimit/token_bucket.lua`): inputs capacity, refill per ms, now (ms), cost, budget key, limit, reserve. Success → decrement both, return `{1, remaining, 0}`; failure → `{0, remaining, retry_after_ms}` with no state change. Loaded once, called with `EVALSHA`, reloaded on `NOSCRIPT`.
+- Reserve estimate = `chars / 4 + max_tokens`; reconcile with actual usage after the call. Cache hits count as gateway usage; record separately that inference was avoided.
+- Redis down → conservative in-memory limiter, budgets skipped ([ADR-006](decisions/ADR-006-redis-degraded-mode.md)).
+
+## 9. Observability
+
+- **Metrics** (`metrics/prom.py`): `requests_total{tenant,status,cache}`, `cache_hits_total{layer}`, `request_latency_seconds{cache}`, `ttft_seconds{model}`, `upstream_tokens_per_second{model}`, `queue_wait_seconds`, `queue_depth`, `guardrail_events_total{type,action}`, `breaker_state{model}`, `fallback_total`, `rate_limited_total{reason}`, `l2_similarity`. Never label with request IDs, keys or prompts.
+- Throughput = completion tokens / time after first token (Ollama's OpenAI endpoint has no `eval_duration`).
+- **Logs:** structlog JSON with `request_id` and `tenant_id`; no prompt/answer text unless `LOG_PROMPTS=true` in dev.
+- **Request log:** one Postgres row per request via the async batch writer (queue 10,000; drains 100 rows or every 2 s; flushes on shutdown; drops oldest when full).
+- **Health:** `/healthz` always 200; `/readyz` reports each dependency `ok`/`degraded`, 200 unless Postgres and Redis are both down.
+
+## 10. Tunables (config, all in `.env.example`)
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `MAX_INFLIGHT` | 2 | Concurrent upstream calls |
+| `MAX_QUEUE` | 16 | Waiting requests before shedding |
+| `QUEUE_TIMEOUT_S` | 10 | Max queue wait |
+| `TTFT_TIMEOUT_S` | 20 | Time to first token before failure |
+| `TOTAL_TIMEOUT_S` | 120 | Total upstream time |
+| `L2_TIMEOUT_MS` | 250 | Embedding + Qdrant budget |
+| `GUARD_TIMEOUT_MS` | 300 | Input guardrail budget |
+
+Per-tenant tunables live in `policies` ([database.md](database.md#policies)).

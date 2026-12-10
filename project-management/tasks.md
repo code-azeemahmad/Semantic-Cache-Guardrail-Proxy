@@ -1,0 +1,127 @@
+# Tasks
+
+One task at a time, in order. Tick a task only when its tests pass and the matching docs are updated. Phase exit criteria: [../docs/implementation-plan.md](../docs/implementation-plan.md). Use `/next-task` to pick up the next open task.
+
+Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit check.
+
+## Phase 0: Foundation (0.5 d)
+
+- [x] T0.1 Create repo, WSL2 checkout under `~/semantic-gateway` (actual: `~/projects/Semantic-Cache-Guardrail-Proxy`), `core.autocrlf input`; commit this doc set
+- [ ] T0.2 `uv init proxy`; add runtime and dev deps (incl. pytest-cov); record pins in `docs/tech-stack.md`
+- [ ] T0.3 `deploy/compose.yaml`: Redis 7, Qdrant ≥ 1.11 pinned, Postgres 16, named volumes, healthchecks
+- [ ] T0.4 Set Ollama env vars; `ollama list`; `host.docker.internal` check from a container; `ollama ps` (record VRAM result in progress.md)
+- [ ] T0.5 `.env.example`, `config.py` (pydantic-settings), Makefile targets, `.pre-commit-config.yaml` (ruff, mypy, gitleaks)
+- [ ] T0.6 CI workflow: lint + unit tests
+- [ ] T0.7 Review requirements.md, design.md, ADR-001, ADR-002 against reality
+- [ ] T0.8 **(exit)** Fresh clone: `make up && make test`; CI green
+
+## Phase 1: Passthrough proxy with streaming (1.5 d)
+
+- [ ] T1.1 App factory + lifespan with shared `httpx.AsyncClient` (2 s / 120 s / pool 20)
+- [ ] T1.2 Chat request schema (validation rules from api.md) and `GatewayError` + handler
+- [ ] T1.3 `ModelProvider` protocol and Ollama provider (non-stream + stream, `include_usage` always)
+- [ ] T1.4 Model alias map, allow-list, `/v1/models`
+- [ ] T1.5 Request-ID middleware, structlog JSON, `/healthz`
+- [ ] T1.6 SSE relay: re-stamp id/model, keep-alive comments, no-cache headers, error event after start
+- [ ] T1.7 Disconnect handling: cancel and close upstream
+- [ ] T1.8 `tests/fakes/mock_ollama.py` with scripted chunks, delays, errors, open-stream counter
+- [ ] T1.9 **(exit)** OpenAI SDK streams vs real Ollama and mock; disconnect → 0 open streams within 1 s
+
+## Phase 2: Tenants, keys, rate limits, budgets (2 d)
+
+- [ ] T2.1 SQLAlchemy models for 4 tables; first Alembic migration; `migrate` Compose service
+- [ ] T2.2 Key generation (`sk-` + 32 bytes base62), HMAC-SHA256 with pepper, prefix
+- [ ] T2.3 Key lookup: Redis `apikey:{hash}` 300 s, Postgres fallback; 401 paths
+- [ ] T2.4 Admin auth (constant-time) and tenant/key/policy routes; revocation deletes Redis entry
+- [ ] T2.5 `scripts/seed.py`, `scripts/create_key.py`
+- [ ] T2.6 `token_bucket.lua` (bucket + budget) with EVALSHA / NOSCRIPT reload
+- [ ] T2.7 Lua tests: first request, burst, refill, rejection, concurrency, expiration
+- [ ] T2.8 Token estimation, reservation, reconciliation (`ratelimit/tokens.py`)
+- [ ] T2.9 Degraded in-memory limiter on Redis errors; 429 with `Retry-After`
+- [ ] T2.10 **(exit)** 50 parallel / burst 10 → exactly 10 successes over 20 runs; revocation immediate
+
+## Phase 3: Input guardrails (1.5 d)
+
+- [ ] T3.1 `GuardResult` and action ordering (`guardrails/base.py`)
+- [ ] T3.2 Presidio analyzer at startup, entity list, 0.5 threshold, placeholders, thread pool; return spaCy entities
+- [ ] T3.3 ~25 weighted injection rules; flag > 1.0, block > 2.0 per policy
+- [ ] T3.4 Length and banned-pattern guards; 403 names category only
+- [ ] T3.5 Runner: `asyncio.gather`, 300 ms timeout (timeout = flag + non-cacheable); apply redaction
+- [ ] T3.6 60-prompt table test (DA-7); PII recall ≥ 90% emails/phones/cards
+- [ ] T3.7 PII-never-logged test (captured log scan)
+- [ ] T3.8 **(exit)** Guardrail p95 < 80 ms measured; record in progress.md
+
+## Phase 4: Exact-match cache L1 (1 d)
+
+- [ ] T4.1 `cache/keys.py`: NFKC, trim, collapse whitespace, keep case; canonical JSON params; unit tests
+- [ ] T4.2 `pipeline/eligibility.py` pure `(eligible, reason)`; unit tests per rule
+- [ ] T4.3 `cache/exact.py` with TTL and namespace; `cache/replay.py` (SSE + JSON)
+- [ ] T4.4 Orchestrator v1 (auth → limits → guards → eligibility → L1 → upstream → write); `X-Cache`; bypass/refresh
+- [ ] T4.5 `/admin/tenants/{id}/cache/flush`
+- [ ] T4.6 **(exit)** HIT-L1 p95 < 15 ms; whitespace variants match; max_tokens/system change misses; interrupted stream never cached; SDK parses replay
+
+## Phase 5: Semantic cache L2 and mismatch guard (2 d)
+
+- [ ] T5.1 `embed()` via `/api/embed` with `search_query: ` prefix; dimension check
+- [ ] T5.2 `cache/semantic.py`: `ensure_collection()`, `search()`, `upsert()` with mandatory `tenant_id`, all filters, `expires_at > now`
+- [ ] T5.3 `cache/mismatch.py` (numbers incl. words, negations, comparators, entities); 40 unit cases
+- [ ] T5.4 Optional `cache/verifier.py` behind `verify_band > 0` (1.5 s timeout = miss)
+- [ ] T5.5 Orchestrator: L2 after L1 miss (250 ms), backfill L1, reuse vector on write
+- [ ] T5.6 Tenant isolation tests L1 + L2; 1-second TTL test; Qdrant-stopped test
+- [ ] T5.7 **(exit)** Paraphrases hit, near-misses miss; isolation and fail-open pass
+
+## Phase 6: Reliability and output checks, MVP (2 d)
+
+- [ ] T6.1 `providers/breaker.py` state machine with injected clock; test every transition
+- [ ] T6.2 `providers/router.py`: primary/fallback, retry on fallback only before first chunk
+- [ ] T6.3 `providers/concurrency.py`: semaphore 2, queue 16, 10 s timeout → 503 `Retry-After`
+- [ ] T6.4 TTFT (20 s) and total (120 s) timeouts; Ollama overloaded 503 ≠ breaker failure
+- [ ] T6.5 `guardrails/output.py`: PII, empty, refusal, finish_reason; `output_mode` (DA-3)
+- [ ] T6.6 Failure paths: embedding, Qdrant, Redis per failure-modes.md; `/readyz`
+- [ ] T6.7 **(exit)** Mock 500 → fallback → recovery; 30 concurrent → 18 served / 12 rejected; nonexistent primary routes to fallback on real Ollama
+- [ ] T6.8 Tag **v0.1.0**; changelog
+
+## Phase 7: Observability (1.5 d)
+
+- [ ] T7.1 `metrics/prom.py` with the metric list; `/metrics`
+- [ ] T7.2 `db/log_writer.py` batch writer (10,000 / 100 rows / 2 s / flush on shutdown)
+- [ ] T7.3 `scheduler/run.py`: expired Qdrant points every 15 min; daily prune > 30 days
+- [ ] T7.4 `compose.observability.yaml`, Prometheus 5 s scrape, provisioned Grafana dashboard
+- [ ] T7.5 Grafana alerts (breaker, 5xx, queue, Redis degraded)
+- [ ] T7.6 `/admin/requests` (keyset, max 200), `/admin/stats`
+- [ ] T7.7 `loadtest/steady.js`
+- [ ] T7.8 **(exit)** 5-min steady run consistent in Grafana and stats; killed Postgres does not slow requests
+
+## Phase 8: Evaluation harness (1.5 d)
+
+- [ ] T8.1 `eval/build_dataset.py`: QQP 1,000 + 1,000 (fixed seed), ~150 near-misses, ~50 paraphrases
+- [ ] T8.2 `eval/sweep.py`: 0.80–0.98 step 0.01, guard off/on, verifier on best
+- [ ] T8.3 Chart + `eval/report/report.md`
+- [ ] T8.4 `eval/latency_bench.py`: 200 requests, p50/p95 per cache status
+- [ ] T8.5 Finalize ADR-007; migration if default threshold changes; README results
+- [ ] T8.6 **(exit)** Near-miss wrong-hit ≤ 2%; hit rate stated; reproducible with seed
+
+## Phase 9: Failure and load tests (1 d)
+
+- [ ] T9.1 `tests/e2e/test_failures.py` (Qdrant/Redis stop-start, invalid primary)
+- [ ] T9.2 `loadtest/overload.js` (ramp to 50 VUs)
+- [ ] T9.3 Record AT-1..AT-10 results + screenshots in failure-modes.md
+- [ ] T9.4 **(exit)** All ten acceptance tests pass
+
+## Phase 10: Deployment, hardening, docs (1.5 d)
+
+- [ ] T10.1 Multi-stage non-root Dockerfile, spaCy baked in
+- [ ] T10.2 `compose.prod.yaml`: restart, limits, no published store ports, Qdrant API key, Postgres password
+- [ ] T10.3 Cloudflare Tunnel (API `/v1/*`, Grafana), Access, block `/admin`, `/metrics`, `/readyz`
+- [ ] T10.4 CI: integration tests, image build, pip-audit, gitleaks, GHCR push on tags; Dependabot
+- [ ] T10.5 `scripts/backup.sh` + one tested restore
+- [ ] T10.6 Security checklist complete (security.md §7)
+- [ ] T10.7 README (10-minute quickstart verified by a fresh clone), ADRs, runbook final
+- [ ] T10.8 **(exit)** Definition of Done met; tag **v1.0.0**; resume line filled
+
+## Phase 11 (V1.1): Next.js admin UI (2–3 d)
+
+- [ ] T11.1 `/admin/playground/nearest` (tenant's own redacted entries only)
+- [ ] T11.2 Next.js App Router + Tailwind + TanStack Query; OpenAPI-generated types; server-side `ADMIN_TOKEN`
+- [ ] T11.3 Pages: Overview, Requests, Guardrails, Playground, Tenants and keys; Cloudflare Access
+- [ ] T11.4 **(exit)** Playground reproduces eval verdicts for 10 pairs; tag v1.1.0

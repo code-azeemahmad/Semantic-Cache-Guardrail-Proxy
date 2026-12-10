@@ -1,0 +1,55 @@
+# Failure modes
+
+What the gateway does when something breaks, and the measured results of the drills. Every row has an integration or e2e test. Use the `/failure-drill` skill to run a drill and record the result here.
+
+## 1. Behavior table
+
+| # | Failure | Behavior | Client sees | Test |
+| --- | --- | --- | --- | --- |
+| FM-1 | Qdrant down or slow (> `L2_TIMEOUT_MS`) | Skip L2 (fail open), count the error | Normal answer, `X-Cache: BYPASS` | AT-2 |
+| FM-2 | Redis down | Degraded: conservative in-memory limiter, skip L1 and budgets, key lookup from Postgres | Normal answer, warning logged | AT-10 |
+| FM-3 | Postgres down | Auth from Redis key cache only; log queue buffers up to 10,000 rows then drops oldest | Normal answer for known keys | Phase 7 exit |
+| FM-4 | Primary model fails or times out | Breaker counts it; once open, route to fallback | Answer from fallback, `X-Model-Used` | AT-1 |
+| FM-5 | Both models fail | Both breakers open | 503 + `Retry-After` | integration |
+| FM-6 | Ollama's own queue full (its overloaded 503) | Overload, **not** a breaker failure | 503 + `Retry-After` | integration |
+| FM-7 | Proxy queue full / queue timeout | Shed before calling Ollama | 429 or 503 + `Retry-After` within 1 s | AT-6 |
+| FM-8 | Client disconnects mid-stream | Cancel upstream, never cache | n/a | AT-5 |
+| FM-9 | Embedding model fails | Skip L2 | Normal answer | integration |
+| FM-10 | Presidio unavailable / guard timeout | Follow policy; fail closed for strict PII modes; timeout = flag + non-cacheable | 503 or block, or normal answer uncached | integration |
+| FM-11 | Error after streaming started | Final `data: {"error": ...}` event, close | Partial stream + error event | integration |
+| FM-12 | Malformed Ollama response | Breaker failure | 502 `upstream_error` | integration |
+| FM-13 | Non-stream total timeout | Breaker failure | 504 `upstream_timeout` | integration |
+| FM-14 | Ollama itself down | Not covered by fallback | 503; cache hits still served | e2e |
+
+Status-code rule: 429 for policy rejections (rate limit, budget); 503 for temporary capacity exhaustion.
+
+## 2. Breaker counting
+
+Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, TTFT > 20 s, total > 120 s. Not failures: client 4xx, disconnects. Thresholds and states: [design.md §6](design.md#6-routing-and-circuit-breaker). Tune against real Ollama timings and record changes here.
+
+## 3. Drill procedures
+
+| Drill | How |
+| --- | --- |
+| Primary fails | Set `PRIMARY_MODEL` to a nonexistent name (not `ollama stop`, which reloads the model); restore after |
+| Qdrant / Redis stopped | `docker compose -f deploy/compose.yaml stop qdrant` (or `redis`) mid-test, then `start` |
+| Postgres killed | `docker compose ... stop postgres` during `steady.js`; watch latency |
+| Overload | `make load-overload` (ramp to 50 VUs) |
+| Disconnect | Mock Ollama slow stream; client cancels; assert open streams 0 within 1 s |
+
+## 4. Drill results
+
+Fill in during Phase 9 (date, commit, hardware, numbers, Grafana screenshot path under `docs/img/`).
+
+| AT | Date | Commit | Result | Numbers | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| AT-1 Primary fails | | | | breaker opened after __ requests | |
+| AT-2 Qdrant stopped | | | | added p95 __ ms | |
+| AT-3 Tenant isolation | | | | 0 / 100 cross hits | |
+| AT-4 PII handling | | | | 0 raw values found | |
+| AT-5 Interrupted stream | | | | upstream closed in __ ms | |
+| AT-6 Overload | | | | max latency __ s; shed __% | |
+| AT-7 Latency | | | | L1 __/__ ms, L2 __/__ ms, MISS __/__ ms | |
+| AT-8 Rate limit | | | | 10/50 over __ runs | |
+| AT-9 Near-miss | | | | wrong-hit __% at __ | |
+| AT-10 Redis stopped | | | | recovered in __ s | |

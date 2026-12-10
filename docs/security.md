@@ -1,0 +1,75 @@
+# Security
+
+The gateway adds privacy and safety **controls**. It reduces risk; it does not guarantee safety. State this in the README and any demo.
+
+## 1. Assets and threats
+
+| Asset | Threat | Severity | Primary controls |
+| --- | --- | --- | --- |
+| Tenant cache contents | Cross-tenant leakage via L1/L2 | Critical | Tenant from key only; tenant in every Redis key and Qdrant filter; single Qdrant repository; isolation test in CI |
+| User PII | Persisted in cache, DB or logs | Critical | Never cache PII requests; redaction before model; no prompt logging in prod; log-scan test |
+| Correctness | Semantic wrong hit returns a wrong answer | Critical | Mismatch guard, eval-chosen threshold, low default TTL, per-tenant flush, `cache=bypass` |
+| API keys | Theft, brute force, logging | High | 32 random bytes, HMAC with pepper, shown once, never logged |
+| Admin API | Unauthorized tenant/key changes | High | Separate `ADMIN_TOKEN`, constant-time compare, never public |
+| GPU capacity | Abuse / overload | High | Rate limit, budget, semaphore, bounded queue, body and `max_tokens` caps |
+| Model behavior | Prompt injection | Medium | Weighted heuristics (flag/block), output checks; documented as risk signals |
+| Ollama, stores | Direct access | High | Not published; Ollama firewall-restricted; Qdrant API key; non-default Postgres password |
+
+## 2. Authentication and keys
+
+- Client keys: `sk-` + 32 random bytes (base62). Shown once on creation. Stored as HMAC-SHA256 hex with `API_KEY_PEPPER`. 8-character prefix kept for identification. Never log a raw key.
+- **Rotating the pepper invalidates every key.** Document this in the runbook; rotation means re-issuing all keys.
+- Revocation: `DELETE /admin/keys/{id}` sets `revoked_at` and deletes `apikey:{hash}` so it takes effect immediately.
+- Admin: `ADMIN_TOKEN` compared with `hmac.compare_digest`. Admin routes, `/metrics` and `/readyz` are blocked on the public hostname by a Cloudflare rule.
+
+## 3. Tenant isolation (by construction)
+
+1. `tenant_id` is derived only from the authenticated key; any tenant field in the body is ignored for scoping.
+2. Every Redis key that holds tenant data includes the tenant.
+3. Only `cache/semantic.py` imports `qdrant_client`; every function there takes `tenant_id` as a required argument and adds it to the query filter.
+4. Never search globally and filter in application code.
+5. Tests: tenant B never gets tenant A's answer on L1 or L2 over 100 randomized prompts (AT-3); tenant-ID spoofing in body/headers has no effect.
+
+The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subagent enforce rules 3–4 during development.
+
+## 4. PII handling
+
+- Presidio PII detection on input (default `pii_mode=redact`); the model receives placeholders like `<EMAIL_ADDRESS>`.
+- PII requests are **never cached** in the MVP ([ADR-005](decisions/ADR-005-never-cache-pii.md)): the answer can echo PII even when the prompt was redacted.
+- Output check scans answers for PII; a hit makes the response non-cacheable.
+- No prompt or answer text in logs unless `LOG_PROMPTS=true`, which production forces off. `guardrail_flags` stores categories only.
+- Guardrail block messages name the category, never the matched text.
+- English-only detection. Locally relevant formats (e.g. Pakistani phone numbers, CNIC) need custom recognizers **and tests** before support is claimed (open decision OD-5).
+- Test (AT-4): Redis, Qdrant, Postgres and captured logs contain no raw PII values.
+
+## 5. Secrets
+
+- Secrets only in git-ignored `.env`; `.env.example` lists names only.
+- gitleaks in pre-commit and CI; pip-audit in CI; Dependabot on.
+- Claude Code is denied `Read`/`Edit` on `.env` files by `.claude/settings.json`; `guard-secrets.sh` blocks shell commands that print them.
+
+## 6. Infrastructure hardening
+
+- Containers non-root; images pinned; multi-stage build.
+- No published host ports for Redis, Qdrant, Postgres in production; public traffic only via cloudflared.
+- Ollama never exposed; if bound to `0.0.0.0` for Docker, Windows Defender Firewall restricts 11434 to local and Docker traffic.
+- Grafana: anonymous access off, strong `GRAFANA_ADMIN_PASSWORD`, behind Cloudflare Access.
+- CI on a public repo uses GitHub-hosted runners only (no self-hosted runner on the home PC).
+
+## 7. Security checklist (must be complete for v1.0.0)
+
+- [ ] API keys from secrets, shown once, stored as HMAC-SHA256 with a pepper; constant-time admin token compare
+- [ ] Tenant ID only from the authenticated key; every Redis key and Qdrant query includes it; isolation test in CI
+- [ ] Raw PII never stored: PII requests not cached, prompts not logged in production, log-scan test
+- [ ] Guardrail block messages name the category and never echo matched text
+- [ ] Request body size limit and `max_tokens` cap; rate limits and budgets on by default for new tenants
+- [ ] `/admin`, `/metrics`, `/readyz` not reachable through the public hostname
+- [ ] Redis, Qdrant and Postgres not published on host ports in production; Qdrant API key set; non-default Postgres password
+- [ ] Grafana anonymous access off, strong password, behind Cloudflare Access
+- [ ] Containers non-root, images pinned, Dependabot on, gitleaks and pip-audit in CI, `.env` git-ignored
+- [ ] Ollama never exposed directly; if bound beyond localhost for Docker, restricted by Windows Firewall
+- [ ] Documented limits: injection heuristics and PII detection reduce risk but do not eliminate it; cached answers can be stale until TTL or flush
+
+## 8. Security tests
+
+pip-audit, gitleaks, ruff `S` rules, PII leak test, auth bypass, tenant-ID spoofing, malformed JSON, oversized bodies, invalid/revoked keys → 401. Details in [testing.md](testing.md).

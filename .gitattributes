@@ -1,0 +1,5 @@
+# Keep LF everywhere so containers and hooks never see CRLF (see docs/dev-environment.md)
+* text=auto eol=lf
+*.sh text eol=lf
+*.lua text eol=lf
+*.png binary

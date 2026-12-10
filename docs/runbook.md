@@ -1,0 +1,73 @@
+# Runbook
+
+Operating procedures for the local and production-demo stack. Commands assume a WSL2 shell in the repo root. Compose shorthand: `DC="docker compose -f deploy/compose.yaml -f deploy/compose.prod.yaml"`.
+
+## 1. Start and stop
+
+| Action | Command |
+| --- | --- |
+| Start dev stores | `make up` |
+| Start prod stack | `$DC pull && $DC up -d` (migrate runs first via `depends_on`) |
+| Add observability (dev) | `make obs-up` |
+| Stop | `make down` / `$DC down` (never `down -v` unless you intend to delete volumes) |
+| Health | `curl -s localhost:8000/readyz` (LAN only) |
+
+Before starting: Ollama running on Windows, `ollama ps` shows 100% GPU.
+
+## 2. Tenants and keys
+
+| Task | How |
+| --- | --- |
+| Create tenant | `POST /admin/tenants` (creates default policy) |
+| Create key | `POST /admin/tenants/{id}/keys` or `scripts/create_key.py`; the full key is shown **once** |
+| Revoke key | `DELETE /admin/keys/{key_id}` (also deletes `apikey:{hash}`; immediate) |
+| Suspend tenant | `PATCH /admin/tenants/{id}` `{"status": "suspended"}` |
+| Change policy | `PUT /admin/tenants/{id}/policy` (validated ranges) |
+| Flush tenant cache | `POST /admin/tenants/{id}/cache/flush` (increments `cache_ns`; old entries expire by TTL) |
+
+## 3. Alerts and responses
+
+| Alert | First checks | Action |
+| --- | --- | --- |
+| Breaker open > 2 min | `ollama ps`, Ollama logs, `breaker_state` panel | Check VRAM spill/OOM; restart Ollama from tray; verify the model name |
+| 5xx rate > 5% for 5 min | `/readyz`, `requests_total{status}` by code, structlog by `request_id` | 503 = capacity/both breakers; 502/504 = Ollama behavior |
+| Queue at max for 2 min | `queue_depth`, `queue_wait_seconds`, tenant traffic | Lower tenant `rpm`/`burst`; check GPU; consider `OLLAMA_NUM_PARALLEL` |
+| Redis degraded mode on | `docker compose ps redis`, Redis logs, memory | Restart Redis; proxy recovers without restart |
+
+## 4. Common incidents
+
+- **Wrong cached answer reported:** flush the tenant's cache; collect the pair (without PII) as a near-miss case via `/mismatch-case`; rerun the sweep; consider raising the threshold.
+- **Ollama unreachable from containers:** rerun the `host.docker.internal` check ([dev-environment.md](dev-environment.md#3-reaching-ollama-from-docker)); confirm `OLLAMA_HOST` and firewall rule.
+- **Models spilling to CPU:** lower `OLLAMA_NUM_PARALLEL` to 1 or `OLLAMA_MAX_LOADED_MODELS` to 2; restart Ollama.
+- **Postgres down:** known keys keep working via Redis key cache; new keys fail auth; log rows buffer up to 10,000 then drop oldest. Restore Postgres promptly.
+- **Embedding model changed:** create `semantic_cache_v2`, switch config, rerun the sweep, delete the old collection after verification.
+
+## 5. Secrets rotation
+
+| Secret | Procedure | Impact |
+| --- | --- | --- |
+| `ADMIN_TOKEN` | Update `.env`, restart proxy (and dashboard) | Admin clients need the new token |
+| `API_KEY_PEPPER` | Update `.env`, restart, **re-issue every key** | All existing keys become invalid |
+| `TUNNEL_TOKEN` | Rotate in Cloudflare, update `.env`, restart cloudflared | Brief public outage |
+| `GRAFANA_ADMIN_PASSWORD`, DB/Qdrant credentials | Update `.env` and service config, restart | — |
+
+## 6. Backup and restore
+
+- Nightly `scripts/backup.sh` (Windows Task Scheduler via WSL, or cron): `pg_dump -Fc` and a Qdrant snapshot; keep 7 days. Storage location: open decision OD-9.
+- The cache is disposable; tenants, keys and policies are what matter.
+- Restore (test once before v1.0.0, record the date in `progress.md`):
+  1. Stop the proxy and scheduler.
+  2. `pg_restore --clean --if-exists -d <db> <dump>` into Postgres.
+  3. Optionally restore the Qdrant snapshot, or start with an empty collection.
+  4. Flush Redis key cache (`apikey:*`) so lookups re-read Postgres.
+  5. Start, check `/readyz`, make one request with a known key.
+
+## 7. Releases
+
+1. All tests and CI green; acceptance tests recorded for v1.0.0.
+2. Update `project-management/changelog.md`; tag (`v0.1.0`, `v1.0.0`, `v1.1.0`); CI pushes the image to GHCR.
+3. `$DC pull && $DC up -d`; check `/readyz`, one SDK request, Grafana panels.
+
+## 8. Routine maintenance
+
+Monthly: dependency updates (`uv lock --upgrade`), pip-audit, rerun eval. After any model/embedding change: new collection and sweep.

@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(uv sync *)",
+      "Bash(uv run --project proxy ruff *)",
+      "Bash(uv run --project proxy mypy *)",
+      "Bash(uv run --project proxy pytest *)",
+      "Bash(make lint)",
+      "Bash(make typecheck)",
+      "Bash(make test)",
+      "Bash(make test-int)",
+      "Bash(docker compose -f deploy/compose.yaml ps *)",
+      "Bash(docker compose -f deploy/compose.yaml logs *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git switch -c *)",
+      "Bash(ollama list)",
+      "Bash(ollama ps)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(git commit *)",
+      "Bash(docker compose * down *)",
+      "Bash(docker compose * stop *)",
+      "Bash(* alembic downgrade *)",
+      "Bash(* alembic stamp *)",
+      "Bash(uv add *)",
+      "Bash(uv remove *)",
+      "Bash(ollama pull *)",
+      "Bash(ollama rm *)",
+      "Bash(cloudflared *)",
+      "Edit(/.github/workflows/**)",
+      "Edit(/deploy/compose.prod.yaml)",
+      "Edit(/.claude/settings.json)"
+    ],
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.prod)",
+      "Read(**/.env.production)",
+      "Edit(**/.env)",
+      "Read(/backups/**)",
+      "Bash(ollama serve *)",
+      "Bash(setx *)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-context.sh", "timeout": 10 }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-secrets.sh", "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/migration-guard.sh", "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/ruff-on-edit.sh", "timeout": 60 },
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/arch-guard.sh", "timeout": 10 }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-unit-tests.sh", "timeout": 300 }
+        ]
+      }
+    ]
+  }
+}

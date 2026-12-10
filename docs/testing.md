@@ -1,0 +1,76 @@
+# Testing
+
+Unit tests come before a module is wired in. Every failure behavior has an integration test. CI uses the mock Ollama because free runners cannot run chat models usefully.
+
+## 1. Test layers
+
+| Layer | Location / tool | Covers | Runs in |
+| --- | --- | --- | --- |
+| Unit | `proxy/tests/unit`, pytest | Key normalization, eligibility, mismatch guard, breaker transitions, token estimation, replay chunking, injection rules | Pre-commit (fast subset), CI, Stop hook |
+| Integration | `proxy/tests/integration`, pytest + testcontainers (Redis, Qdrant, Postgres) + mock Ollama | Lua limiter concurrency, L1/L2 round trips, tenant isolation, fail-open paths, log writer, admin API, streaming and disconnect | CI |
+| API contract | OpenAI Python SDK against the app | Stream and non-stream parsing; 429 → `RateLimitError`, 401 → `AuthenticationError` | CI |
+| End to end | `proxy/tests/e2e`, `@pytest.mark.e2e`, real Ollama | Real models, fallback, failure drills (stop/start containers) | Local, before tags |
+| Evaluation | `eval/` scripts | Threshold quality, latency by cache status | Local ([evaluation.md](evaluation.md)) |
+| Load | `loadtest/` k6 | Steady state, overload shedding | Local |
+| Security | pip-audit, gitleaks, ruff `S`, PII leak test | Dependencies, secrets, PII persistence, auth bypass, tenant-ID spoofing, malformed JSON, oversized bodies | CI |
+
+Coverage target: 80% on `cache/`, `ratelimit/`, `providers/`, `guardrails/` (pytest-cov, DA-5).
+
+## 2. Commands
+
+| Make target | Equivalent |
+| --- | --- |
+| `make lint` | `uv run --project proxy ruff format --check . && uv run --project proxy ruff check .` |
+| `make typecheck` | `uv run --project proxy mypy --strict proxy/src/gateway` |
+| `make test` | `uv run --project proxy pytest proxy/tests/unit -q` |
+| `make test-int` | `uv run --project proxy pytest proxy/tests/integration -q` (needs Docker) |
+| `make test-e2e` | `uv run --project proxy pytest -m e2e proxy/tests/e2e` (needs real Ollama) |
+
+## 3. Mock Ollama (`tests/fakes/mock_ollama.py`)
+
+Built in Phase 1. Supports scripted chunks, per-chunk delays, error injection (500, overloaded 503, malformed JSON, timeout before first token, mid-stream drop), and an **open-stream counter** so disconnect tests can assert upstream streams drop to 0 within 1 s. Implements `/v1/chat/completions` (streaming with usage chunk) and `/api/embed`.
+
+## 4. Phase exit tests (from the plan)
+
+| Phase | Test |
+| --- | --- |
+| 0 | Fresh clone: `make up && make test`, CI green |
+| 1 | OpenAI SDK streams against real Ollama and mock; disconnect → mock open streams 0 within 1 s |
+| 2 | 50 parallel requests, burst 10 → exactly 10 successes over 20 consecutive runs; revocation immediate |
+| 3 | 60-prompt table test (30 PII, 30 clean, 15 injection; DA-7); PII recall ≥ 90% for emails, phones, cards; guardrail p95 < 80 ms; no raw PII in captured logs |
+| 4 | Second identical request `HIT-L1` p95 < 15 ms; whitespace variants match; different `max_tokens` or system prompt does not; interrupted mock stream never cached; replay parses in SDK |
+| 5 | Paraphrases hit, near-misses miss (40 mismatch unit cases); tenant B MISS on A's prompt (L1 and L2); 1-second TTL entry never returned; stopped Qdrant still 200 |
+| 6 | Every breaker transition unit-tested; mock primary 500 → fallback → back after cooldown; 30 concurrent with limits 2/16 → 18 served, 12 quickly rejected; real Ollama with nonexistent primary name routes to llama3.2:3b (`ollama stop` is not a valid test) |
+| 7 | 5-min `steady.js`: consistent numbers in Grafana and `/admin/stats`; killed Postgres does not slow requests |
+| 8 | Near-miss wrong-hit ≤ 2% at chosen threshold; hit rate stated; sweep reproduces with same seed |
+| 9 | All ten acceptance tests pass |
+| 11 | Playground reproduces eval verdicts for 10 sample pairs |
+
+## 5. Acceptance tests
+
+Results (numbers, screenshots) are recorded in [failure-modes.md](failure-modes.md#drill-results).
+
+| # | Scenario | Pass criteria | Test location |
+| --- | --- | --- | --- |
+| AT-1 | Primary model fails | Breaker opens within 20 requests; answers from llama3.2:3b; traffic returns to primary after recovery | integration + e2e |
+| AT-2 | Qdrant stopped | All requests succeed with BYPASS or HIT-L1; added p95 < 300 ms | e2e `test_failures.py` |
+| AT-3 | Tenant isolation | Tenant B never gets tenant A's answer on L1 or L2 over 100 randomized prompts | integration (CI) |
+| AT-4 | PII handling | Model receives placeholders; Redis, Qdrant, Postgres and logs contain no raw values | integration (CI) |
+| AT-5 | Interrupted stream | Upstream closed within 1 s; nothing written to L1 or L2 | integration (CI) |
+| AT-6 | Overload | k6 at 50 VUs: excess gets 429/503 + `Retry-After` within 1 s; no request > 12 s; memory flat | `loadtest/overload.js` |
+| AT-7 | Latency | p50/p95 for HIT-L1, HIT-L2, MISS from 200 requests; L2 hit p95 ≥ 10x faster than miss p95 | `eval/latency_bench.py` |
+| AT-8 | Rate limit correctness | 50 parallel requests, burst 10 → exactly 10 successes, every run | integration (CI) |
+| AT-9 | Near-miss protection | Wrong-hit ≤ 2% on near-misses at chosen threshold | `eval/sweep.py` |
+| AT-10 | Redis stopped | Served under degraded limits; recovery without restart | e2e `test_failures.py` |
+
+Also: expired entries are never returned; a changed system prompt does not reuse an old answer; invalid or revoked keys return 401.
+
+## 6. Per-phase routine
+
+1. Unit tests pass. 2. Integration test passes. 3. One manual request with the OpenAI SDK against real Ollama, checking headers. 4. Grafana shows the expected change (from Phase 7). 5. `design.md` updated if the pipeline changed.
+
+## 7. CI (`.github/workflows/ci.yml`)
+
+- On PRs: `uv sync`, ruff, mypy, unit + integration tests (service containers / testcontainers, mock Ollama), pip-audit, gitleaks. Integration, audits added in Phase 10; lint + unit from Phase 0.
+- On tags: build and push image to GitHub Container Registry.
+- No self-hosted runners.
