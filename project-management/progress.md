@@ -35,6 +35,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | --- | --- | --- | --- | --- |
 | 2026-12-10 | `ollama ps` all models 100% GPU? | **No: 100% CPU** (WSL Ollama; `/dev/dxg` present but no CUDA libs in `/usr/lib/wsl/lib`) | yes | 8db637f |
 | 2026-12-10 | qwen2.5:3b TTFT, cold / warm (CPU) | 134 s / 0.27 s; ~9 tok/s warm (40 tokens in 4.3 s) | `TTFT_TIMEOUT_S`=20 | 8db637f |
+| 2026-12-10 | 3 models resident (CPU, 4096 ctx): qwen2.5:3b / qwen2.5:0.5b TTFT, embed | 1.2–65 s / 26.7 s / 1.8–8.4 s (paging, 274 MB free) | 20 s / 250 ms | 1c18b2a |
 | 2026-12-10 | nomic-embed-text latency, cold / warm (CPU) | 6.2 s / 0.05–0.14 s (first warm call 1.1 s) | L2 budget 250 ms | 8db637f |
 | | Guardrail p95 | | < 80 ms | |
 | | HIT-L1 p95 | | < 15 ms | |
@@ -43,6 +44,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.0, in progress: small-fallback set measured)
+- Override live at 09:12:33 (`CONTEXT_LENGTH=4096`, `NUM_PARALLEL=1`). Cold loads: qwen2.5:3b 83 s, qwen2.5:0.5b 11 s, embed 4 s. All three resident (`Forever`), no new OOM, `NRestarts=0`.
+- But memory is exhausted (3,400 / 3,674 MB used, 274 MB available) with the Docker stores **not** running, and latency collapses from paging: qwen2.5:3b warm TTFT 65 s then 1.2 s at ~3 tok/s; qwen2.5:0.5b warm TTFT 26.7 s (> 20 s TTFT timeout); embeddings 1.8–8.4 s (L2 budget 250 ms; 0.05 s earlier with one model loaded).
+- Conclusion: three resident models on CPU in a 3.6 GB VM do not meet the design's latency budgets. Owner decision needed (see options in the session); T1.0 stays open.
 
 ### 2026-12-10 (T1.0, in progress: model set decided)
 - Owner chose the small-fallback set: primary `qwen2.5:3b`, fallback `qwen2.5:0.5b` (also the optional verifier), `nomic-embed-text`; `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_CONTEXT_LENGTH=4096`, `KEEP_ALIVE=-1`.
