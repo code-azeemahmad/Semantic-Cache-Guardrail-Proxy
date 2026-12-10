@@ -35,9 +35,9 @@ The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subag
 
 ## 4. PII handling
 
-- Presidio PII detection on input (default `pii_mode=redact`); the model receives placeholders like `<EMAIL_ADDRESS>`. Stop strings and the `response_format` JSON are scanned too; PII there is not redacted but blocks (403 `pii`) in redact/block mode and flags in flag mode.
+- Presidio PII detection on input (default `pii_mode=redact`); the model receives placeholders like `<EMAIL_ADDRESS>`. Structured PII only: emails, phone numbers, cards, IBANs, IP addresses, US SSNs. Personal names, street addresses and places are **not** treated as PII ([ADR-011](decisions/ADR-011-structured-pii-only.md); names and places redacted ordinary questions such as "Who was Albert Einstein?", and Presidio never detected street addresses), so a prompt carrying only those reaches the model, can be cached and can be served to other users of the same tenant. Stop strings and the `response_format` JSON are scanned too; PII there is not redacted but blocks (403 `pii`) in redact/block mode and flags in flag mode.
 - PII requests are **never cached** in the MVP ([ADR-005](decisions/ADR-005-never-cache-pii.md)): the answer can echo PII even when the prompt was redacted.
-- Output check scans answers for PII; a hit makes the response non-cacheable.
+- Output check scans answers for PII (the same structured identifiers; names in answers do not count); a hit makes the response non-cacheable.
 - No prompt or answer text in logs unless `LOG_PROMPTS=true`, which production forces off. `guardrail_flags` stores categories only.
 - Log filter (`gateway/logs.py`, on whenever `LOG_PROMPTS` is off): only allowlisted keys with scalar values survive (`SAFE_FIELDS`; names of dropped keys go to `dropped_fields`); exceptions become `error_class` (no message, no traceback); events must be snake_case constants (`invalid_event` otherwise); standard-library logs (uvicorn, asyncio, httpx, redis, later qdrant) pass the same filter; loggers that put user text in their messages (`TEXT_BEARING_LOGGERS`: `presidio-analyzer`, `presidio-anonymizer`, `decision_process`) are disabled unless `LOG_PROMPTS`, so no record reaches any handler (caplog, Sentry) and keep their message only for uvicorn's lifecycle loggers. Add a key to `SAFE_FIELDS` only if its values can never carry user text.
 - No client IPs or query strings in logs: uvicorn's access log is off (`--no-access-log`, and the logger is disabled anyway); WebSockets are off (`--ws none`, the gateway has no WebSocket routes, and uvicorn would log the handshake's address and query); uvicorn messages are kept only for fixed lifecycle templates; `request_completed` records method, route template (never the raw path), status, duration and request ID.
@@ -71,7 +71,7 @@ The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subag
 - [ ] Grafana anonymous access off, strong password, behind Cloudflare Access
 - [ ] Containers non-root, images pinned, Dependabot on, gitleaks and pip-audit in CI, `.env` git-ignored
 - [ ] Ollama never exposed directly; if bound beyond localhost for Docker, restricted by Windows Firewall
-- [ ] Documented limits: injection heuristics and PII detection reduce risk but do not eliminate it; cached answers can be stale until TTL or flush
+- [ ] Documented limits: injection heuristics and PII detection reduce risk but do not eliminate it; personal names, street addresses and places are not detected as PII, so they can be cached and served within a tenant ([ADR-011](decisions/ADR-011-structured-pii-only.md)); cached answers can be stale until TTL or flush
 
 ## 8. Security tests
 

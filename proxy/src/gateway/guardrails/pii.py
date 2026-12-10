@@ -3,7 +3,8 @@
 The analyzer is built once at startup (`build_pii_detector`, slow: loads the spaCy model and
 warms it up) and never downloads a model. Scans run on the detector's own single thread, so
 the event loop never blocks on spaCy. One NLP pass per message gives both the PII findings
-(listed entities, score >= 0.5) and the spaCy entities the mismatch guard reuses (Phase 5).
+(structured identifiers per ADR-011; score >= 0.5, phone numbers >= 0.4) and the spaCy
+entities the mismatch guard reuses (Phase 5).
 
 `pii_mode`: off (no PII check, entities still returned), flag, redact (default: each finding
 replaced by `<ENTITY_TYPE>`), block. Nothing here logs, and no error carries input text.
@@ -16,6 +17,7 @@ import unicodedata
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Final
 
 import spacy.util
@@ -32,14 +34,18 @@ PII_ENTITIES: Final = (
     "CREDIT_CARD",
     "IBAN_CODE",
     "IP_ADDRESS",
-    "PERSON",
-    "LOCATION",
     "US_SSN",
 )
+# Structured PII only (owner's choice, T3.6): PERSON and LOCATION redacted 8 of 30 clean
+# prompts ("capital of <LOCATION>"). They stay in `PiiScan.entities` for the mismatch guard.
 SCORE_THRESHOLD: Final = 0.5
+# Presidio scores a phone number 0.4 unless a context word ("phone", "number") is near; at
+# 0.5 phone recall was 5/9 on the T3.6 table. Costs 2 of 17 numeric false positives there.
+PHONE_SCORE_THRESHOLD: Final = 0.4
+_THRESHOLDS: Final = MappingProxyType({"PHONE_NUMBER": PHONE_SCORE_THRESHOLD})
 LANGUAGE: Final = "en"
 # The first analyze call is ~1 s slower than the rest (lazy spaCy and recognizer setup).
-_WARM_UP_TEXT: Final = "Warm-up: John Smith, jane.doe@example.com, my number is 415-867-5309."
+_WARM_UP_TEXT: Final = "Warm-up: John Smith, jane.doe@example.com, my number is 415-555-0134."
 
 _MODE_ACTIONS: Final = {
     "flag": GuardAction.FLAG,
@@ -161,14 +167,19 @@ class PiiDetector:
             if mode == "off":
                 findings.append([])
                 continue
+            candidates = self.analyzer.analyze(
+                text=text,
+                language=LANGUAGE,
+                entities=list(PII_ENTITIES),
+                score_threshold=min(SCORE_THRESHOLD, *_THRESHOLDS.values()),
+                nlp_artifacts=artifacts,
+            )
             findings.append(
-                self.analyzer.analyze(
-                    text=text,
-                    language=LANGUAGE,
-                    entities=list(PII_ENTITIES),
-                    score_threshold=SCORE_THRESHOLD,
-                    nlp_artifacts=artifacts,
-                )
+                [
+                    f
+                    for f in candidates
+                    if f.score >= _THRESHOLDS.get(f.entity_type, SCORE_THRESHOLD)
+                ]
             )
         found = tuple(bool(f) for f in findings)
         return PiiScan(self._verdict(normalized, findings, mode), tuple(entities), found)

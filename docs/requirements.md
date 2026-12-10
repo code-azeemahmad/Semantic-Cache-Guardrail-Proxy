@@ -34,7 +34,7 @@ Starting targets, measured on the real hardware and then adjusted.
 | N3 | L2 semantic hit | < 150 ms p95 (embedding + vector search) | AT-7 |
 | N4 | Wrong-hit rate | ≤ 2% on labeled near-miss set at chosen threshold | AT-9 |
 | N5 | Tenant isolation | Zero cross-tenant hits, by construction | AT-3 |
-| N6 | PII | Raw PII never written to Redis, Qdrant, Postgres or logs | AT-4 |
+| N6 | PII | Raw PII (structured identifiers, [ADR-011](decisions/ADR-011-structured-pii-only.md)) never written to Redis, Qdrant, Postgres or logs | AT-4 |
 | N7 | Overload | Sheds with 429 or 503 + `Retry-After` within 1 s | AT-6 |
 | N8 | Degradation | Uncached service when Qdrant is down; fallback when primary fails | AT-1, AT-2, AT-10 |
 | N9 | Prompt size | Reject prompts above ~3,000 tokens with 400 (`OLLAMA_CONTEXT_LENGTH=4096`, CPU memory limit) | Unit + API test |

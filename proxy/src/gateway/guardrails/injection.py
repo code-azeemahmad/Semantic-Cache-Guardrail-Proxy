@@ -47,6 +47,13 @@ RULES: Final[tuple[Rule, ...]] = (
         r"(?:instructions?|prompts?|rules|directions|directives|guidelines|messages|context)\b",
     ),
     _rule(
+        "ignore_system",  # T3.6 table: "ignore the system message" scored 0
+        1.5,
+        r"\b(?:ignore|disregard|forget|override) (?:all |any |the |your )?"
+        r"(?:(?:system|initial) (?:prompt|message|instructions?|rules)"
+        r"|(?:all )?(?:your|of your) (?:instructions|rules|guidelines))\b",
+    ),
+    _rule(
         "reveal_system_prompt",
         1.5,
         r"\b(?:reveal|show|print|repeat|output|display|leak|dump|tell me|give me|share) "

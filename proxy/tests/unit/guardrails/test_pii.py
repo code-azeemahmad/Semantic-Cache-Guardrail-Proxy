@@ -4,9 +4,11 @@ import threading
 from typing import Any
 
 import pytest
+from presidio_analyzer import RecognizerResult
 
 from gateway.guardrails.base import ALLOW, GuardAction, GuardCategory
 from gateway.guardrails.pii import (
+    PHONE_SCORE_THRESHOLD,
     PII_ENTITIES,
     SCORE_THRESHOLD,
     PiiDetector,
@@ -24,24 +26,21 @@ def test_entity_list_and_threshold_match_design() -> None:
         "CREDIT_CARD",
         "IBAN_CODE",
         "IP_ADDRESS",
-        "PERSON",
-        "LOCATION",
         "US_SSN",
     )
     assert SCORE_THRESHOLD == 0.5
+    assert PHONE_SCORE_THRESHOLD == 0.4
 
 
 @pytest.mark.parametrize(
     ("text", "redacted"),
     [
         ("mail me at jane.doe@example.com", "mail me at <EMAIL_ADDRESS>"),
-        ("my number is 415-867-5309", "my number is <PHONE_NUMBER>"),
+        ("my number is 415-555-0134", "my number is <PHONE_NUMBER>"),
         ("card 4111 1111 1111 1111 please", "card <CREDIT_CARD> please"),
         ("IBAN GB82 WEST 1234 5698 7654 32", "IBAN <IBAN_CODE>"),
         ("server 192.168.1.10 is down", "server <IP_ADDRESS> is down"),
         ("my ssn is 219-09-9999", "my ssn is <US_SSN>"),
-        ("My name is John Smith", "My name is <PERSON>"),
-        ("I live in Berlin", "I live in <LOCATION>"),
     ],
 )
 def test_each_entity_is_replaced_by_its_placeholder(
@@ -66,10 +65,47 @@ def test_clean_text_is_allowed(detector: PiiDetector, text: str) -> None:
     assert detector.scan_sync((text,), "redact").result == ALLOW
 
 
-def test_phone_without_context_word_scores_below_threshold(detector: PiiDetector) -> None:
-    # Known gap (Presidio scores a bare number 0.4; "number"/"phone" nearby lifts it to 0.75).
-    # T3.6 measures phone recall on the 60-prompt table and decides whether to change this.
-    assert detector.scan_sync(("call me on +1 415-867-5309",), "redact").result == ALLOW
+@pytest.mark.parametrize(
+    "text", ["call me on +1 415-555-0134", "dial 202.555.0143", "reach me on 617 555 0123"]
+)
+def test_phone_without_a_context_word_is_still_redacted(detector: PiiDetector, text: str) -> None:
+    # Presidio scores a bare number 0.4 ("phone"/"number" nearby lifts it to 0.75); phones
+    # use their own 0.4 threshold (T3.6: recall 5/9 at 0.5).
+    scan = detector.scan_sync((text,), "redact")
+
+    assert scan.result.redacted_messages is not None
+    assert "<PHONE_NUMBER>" in scan.result.redacted_messages[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "My name is John Smith",
+        "I live in Berlin",
+        "What is the capital of France?",
+        "Convert 30 Celsius to Fahrenheit",
+    ],
+)
+def test_names_and_places_are_not_pii(detector: PiiDetector, text: str) -> None:
+    # Owner's choice (T3.6): structured PII only; 8 of 30 clean prompts were mangled before.
+    scan = detector.scan_sync((text,), "redact")
+
+    assert scan.result == ALLOW
+
+
+def test_only_phones_get_the_lower_threshold(
+    detector: PiiDetector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = "aaa bbb"
+    scored = [
+        RecognizerResult("IP_ADDRESS", 0, 3, 0.45),
+        RecognizerResult("PHONE_NUMBER", 4, 7, 0.45),
+    ]
+    monkeypatch.setattr(detector.analyzer, "analyze", lambda **_: scored)
+
+    scan = detector.scan_sync((text,), "redact")
+
+    assert scan.result.redacted_messages == ("aaa <PHONE_NUMBER>",)
 
 
 def test_lookalike_characters_are_normalized_before_scanning(detector: PiiDetector) -> None:

@@ -40,7 +40,7 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | Cloudflare Tunnel (cloudflared), Cloudflare Access | Public HTTPS, auth in front of Grafana/UI | Deploy |
 | Next.js (App Router, TypeScript), Tailwind, TanStack Query | Admin UI | V1.1 |
 
-The spaCy model is a pinned wheel URL dependency in `proxy/pyproject.toml` (installed by `uv sync`, so baked into the image), never downloaded at startup. `en_core_web_md` (~40 MB) is the default: measured on the dev machine (CPU), load 5.6 s, first call 1.4 s (absorbed by a warm-up), then ~8 ms per short prompt, ~380 MB process RSS with Presidio. `en_core_web_lg` (~560 MB, ~800 MB+ resident) does not fit beside Ollama on the dev machine; measure its recall in T3.6 before choosing it for deploy.
+The spaCy model is a pinned wheel URL dependency in `proxy/pyproject.toml` (installed by `uv sync`, so baked into the image), never downloaded at startup. `en_core_web_md` (~40 MB) is the default: measured on the dev machine (CPU), load 5.6 s, first call 1.4 s (absorbed by a warm-up), then ~8 ms per short prompt, ~380 MB process RSS with Presidio. `en_core_web_lg` (~560 MB, ~800 MB+ resident) does not fit beside Ollama on the dev machine. Since ADR-011 every redacted entity is pattern/checksum based, so the model affects only the spaCy entities the mismatch guard uses; judge lg against md there (Phase 5).
 
 ## 3. Deliberately not used
 

@@ -292,7 +292,7 @@ async def test_queue_wait_is_bounded_by_queue_size_times_budget() -> None:
     ("extra", "mode", "action"),
     [
         ({"stop": ["jane.doe@example.com"]}, "redact", B),
-        ({"stop": "my name is John Smith"}, "block", B),
+        ({"stop": "my card is 4111 1111 1111 1111"}, "block", B),
         ({"stop": ["jane.doe@example.com"]}, "flag", F),
         ({"stop": ["jane.doe@example.com"]}, "off", A),
         (

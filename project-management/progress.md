@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 3: Input guardrails |
-| Next task | T3.6 60-prompt table test (DA-7); PII recall ≥ 90% emails/phones/cards (known gap: phone numbers without context score 0.4 < 0.5). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T3.7 PII-never-logged test (captured log scan). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -19,7 +19,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.4 done |
-| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.5 done |
+| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.6 done |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
@@ -42,6 +42,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-10 | T1.9 e2e vs real Ollama (gemma2:2b): stream / non-stream / hang-up then next first token | pass ×2; 17–21 s / 2.9–5.3 s / 1.5–3.5 s for the whole hang-up test | exit | |
 | 2026-12-10 | Presidio + `en_core_web_md` (CPU): load / first call / warm call (short prompt) / process RSS | 5.6 s / 1.4 s / ~8 ms / 378 MB | guard p95 < 80 ms | |
 | 2026-12-10 | Guard runner, real detector, one prompt with an email (in-process, idle): serial p50 / p95; 8 / 10 concurrent | 5.7 / 7.5 ms; 8 at once: max 42–86 ms, none shed; 10 at once: 2 shed as `overloaded` (`PII_QUEUE_MAX`=8), max 55–75 ms | guard p95 < 80 ms | |
+| 2026-12-10 | 60-prompt table (DA-7), real runner + `en_core_web_md`: PII recall emails / phones / cards / all; clean prompts redacted; injection flagged / false flags | 9/9 / 9/9 / 9/9 / 30/30; 0/30; 15/15 / 0/45 (before ADR-011: phones 5/9, clean redacted 8/30; before `ignore_system`: injection 14/15) | recall ≥ 90% | |
 | | Guardrail p95 (under load, T3.8) | | < 80 ms | |
 | | HIT-L1 p95 | | < 15 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
@@ -49,6 +50,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T3.6)
+- `tests/unit/guardrails/test_guard_table.py`: 60 rows (30 PII: 9 emails, 9 phones, 9 cards, IBAN, SSN, IP; 30 clean, including questions about countries and famous people; 15 rows also carry injection, 5 PII + 10 clean) run once through the real runner and detector. Asserts per-kind recall ≥ 90% for emails/phones/cards, every PII row redacted, no clean row changed, every injection row flagged and no other row flagged. All values fictional (example.* domains, 555-01xx and documentation numbers, card-network test numbers, RFC 5737 IP).
+- First run: phones 5/9 (Presidio scores a phone with no context word 0.4 < 0.5), 8/30 clean prompts redacted by PERSON/LOCATION ("capital of <LOCATION>", "Convert 30 Celsius to <PERSON>"), injection 14/15 ("ignore the system message" scored 0). **ADR-011 (owner's choice):** structured PII only (PERSON and LOCATION dropped from the PII entities; still returned as spaCy entities), PHONE_NUMBER threshold 0.4. Probe of the phone threshold on 17 numeric clean strings: 2 flagged (invoice id, coordinates). New injection rule `ignore_system` (1.5: ignore/disregard/forget/override the system prompt or message, or "your/all instructions"; benign "ignore the system tray" / "ignore the instructions on the box" stay allowed) → 26 rules.
+- Result: recall 30/30, clean redacted 0/30, injection 15/15, false flags 0/45. `en_core_web_lg` not measured: the redacted entities are all pattern/checksum based now, so the model size no longer affects PII recall (only the mismatch guard's entities, Phase 5).
+- Reviews: tenant isolation PASS (applied: `_THRESHOLDS` read-only). PII audit PASS with conditions → applied: `ignore_system` no longer overlaps `ignore_previous` ("ignore the original instructions" scored 3.0, a block from one phrase) and no longer flags "disregard my original message" / "ignore all instructions on the tax form" / "the developer message in the log" (tests added, plus one phrase never scores above 2.0); fixtures switched to reserved domains and 555-01xx numbers (415-867-5309 and a corporate switchboard were real); the table now checks the right placeholder and that no 4+ digit group survives; ADR-005/N6/security.md scope pointers, tech-stack and implementation-plan updated. AT-4 must use structured PII only. **For Phase 5:** the mismatch guard must reject L2 hits whose PERSON/LOCATION entities differ (names are now cacheable, ADR-011).
+- Tests: 812 unit, 114 integration; mypy clean. `uv run` tried to re-download the spaCy wheel when the network was down; the venv's tools were used directly.
 
 ### 2026-12-10 (T3.5)
 - `guardrails/runner.py`: `GuardRunner(pii, timeout_s, max_queued).run(request, policy)` → `GuardOutcome` (`messages`/`entities` `repr=False`; `labels`/`header` for `X-Guardrail`); `raise_if_blocked` → 400 `prompt_too_long` / 403 naming the category. Order: length first (a block skips everything); the PII scan is submitted to the detector thread; injection + banned patterns run inline (a block cancels the scan without awaiting it, so a client cancel is never swallowed); then the PII result.
