@@ -1,0 +1,273 @@
+"""Input guardrail runner (docs/design.md step 5, section 2).
+
+Order: length first (it bounds what the others read; a block skips the rest), then the PII
+scan starts on its own thread while injection and banned patterns run inline; a block by
+either cancels the scan. The PII scan gets what is left of the `GUARD_TIMEOUT_MS` budget.
+
+PII failure (timeout or Presidio error): `pii_mode` redact or block fail closed (503
+`guardrail_unavailable`, Retry-After), flag or off answer with a `timeout` flag (never cached).
+A stored banned pattern that cannot compile fails closed too. Policy values come only from
+the authenticated tenant's policy argument, never from the request body.
+"""
+
+import asyncio
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any, Final, Protocol
+
+import structlog
+
+from gateway.api.admin_schemas import PiiMode
+from gateway.api.errors import (
+    GuardrailBlockedError,
+    GuardrailCategory,
+    GuardrailUnavailableError,
+    OverloadedError,
+    PromptTooLongError,
+)
+from gateway.api.schemas import ChatCompletionRequest, ChatMessage
+from gateway.auth.tenant_state import TenantPolicy
+from gateway.guardrails.base import GuardAction, GuardCategory, GuardResult, combine
+from gateway.guardrails.injection import check as check_injection
+from gateway.guardrails.limits import BLOCK_LENGTH, BannedPatternError, check_banned, check_length
+from gateway.guardrails.pii import (
+    NamedEntity,
+    PendingScan,
+    PiiScan,
+)
+from gateway.guardrails.text import MAX_SCAN_CHARS
+
+log = structlog.get_logger(__name__)
+
+GUARD_RETRY_AFTER_S: Final = 5
+BLOCK_PII: Final = GuardResult(GuardAction.BLOCK, {GuardCategory.PII: GuardAction.BLOCK}, None)
+# Scans allowed in flight (one running, the rest waiting for the one worker, ~25 ms each);
+# more are shed as overload (ADR-010). Settings: PII_QUEUE_MAX.
+DEFAULT_MAX_QUEUED: Final = 8
+TIMEOUT_FLAG: Final = GuardResult(GuardAction.FLAG, {GuardCategory.TIMEOUT: GuardAction.FLAG}, None)
+_STRICT_PII_MODES: Final = frozenset({"redact", "block"})
+_LABELS: Final = {
+    GuardCategory.PII: "pii",
+    GuardCategory.PROMPT_INJECTION: "injection",
+    GuardCategory.BANNED_PATTERN: "banned",
+    GuardCategory.LENGTH: "length",
+    GuardCategory.TIMEOUT: "timeout",
+}
+_PAST: Final = {
+    GuardAction.FLAG: "flagged",
+    GuardAction.REDACT: "redacted",
+    GuardAction.BLOCK: "blocked",
+}
+# Which category a 403 names when several block (length is a 400 and wins first).
+_BLOCK_ORDER: Final = (
+    GuardCategory.BANNED_PATTERN,
+    GuardCategory.PII,
+    GuardCategory.PROMPT_INJECTION,
+)
+
+
+class PiiScanner(Protocol):
+    def submit(self, contents: Sequence[str], mode: PiiMode) -> PendingScan: ...
+
+    def busy_for(self) -> float: ...
+
+
+@dataclass(frozen=True, slots=True)
+class GuardOutcome:
+    """Combined verdict, the messages to send upstream (redacted when the action is redact),
+    each message's spaCy entities (None when the PII scan did not finish) and the injection
+    score. Messages and entities hold user text: left out of the repr."""
+
+    result: GuardResult
+    messages: tuple[ChatMessage, ...] = field(repr=False)
+    entities: tuple[tuple[NamedEntity, ...], ...] | None = field(repr=False)
+    injection_score: float
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        """Fixed labels such as `pii-redacted`, in category order; empty when allowed."""
+        return tuple(
+            f"{_LABELS[category]}-{_PAST[action]}"
+            for category in GuardCategory
+            if (action := self.result.categories.get(category)) is not None
+        )
+
+    @property
+    def header(self) -> str | None:
+        """`X-Guardrail` value such as `pii-redacted,injection-flagged`; None when allowed."""
+        return ",".join(self.labels) or None
+
+
+def raise_if_blocked(outcome: GuardOutcome) -> None:
+    categories = outcome.result.categories
+    if outcome.result.action is not GuardAction.BLOCK:
+        return
+    if categories.get(GuardCategory.LENGTH) is GuardAction.BLOCK:
+        raise PromptTooLongError
+    for category in _BLOCK_ORDER:
+        if categories.get(category) is GuardAction.BLOCK:
+            raise GuardrailBlockedError(GuardrailCategory(category.value))
+    raise RuntimeError("block without a blocking category")  # unreachable: base invariants
+
+
+class GuardRunner:
+    def __init__(
+        self, pii: PiiScanner, timeout_s: float, max_queued: int = DEFAULT_MAX_QUEUED
+    ) -> None:
+        self._pii = pii
+        self._timeout_s = timeout_s
+        self._max_queued = max_queued
+        self._queued = 0  # requests with a scan submitted and not yet answered; loop thread only
+        # Longest wait for the worker: every scan ahead used its whole budget. A hung worker
+        # cannot hold requests longer than this.
+        self._queue_wait_s = max_queued * timeout_s
+
+    async def run(self, request: ChatCompletionRequest, policy: TenantPolicy) -> GuardOutcome:
+        messages = tuple(request.messages)
+        extras = _extra_texts(request)
+        length = check_length(request, policy.max_prompt_tokens)
+        if sum(len(text) for text in extras) > MAX_SCAN_CHARS:
+            length = BLOCK_LENGTH  # stop + response_format are not counted as prompt tokens
+        if length.action is GuardAction.BLOCK:
+            return GuardOutcome(length, messages, None, 0.0)
+        texts = [m.content for m in messages] + extras
+        pending = self._submit(texts, policy.pii_mode)
+        try:
+            injection = check_injection(messages, policy.injection_mode)
+            banned = _banned(messages, policy.banned_patterns)
+            fast = combine([injection.result, banned])
+            if fast.action is GuardAction.BLOCK:
+                return GuardOutcome(fast, messages, None, injection.score)
+            scan = (
+                None
+                if pending is None
+                else await self._finish(pending, policy.pii_mode, len(texts))
+            )
+        finally:
+            if pending is not None:
+                self._queued -= 1
+                _discard(pending.result)  # no-op when it finished
+        pii = TIMEOUT_FLAG if scan is None else _pii_result(scan, len(messages), policy.pii_mode)
+        combined = combine([fast, pii])
+        redacted = combined.redacted_messages
+        outgoing = messages if redacted is None else _redact(messages, redacted)
+        entities = None if scan is None else scan.entities[: len(messages)]
+        return GuardOutcome(combined, outgoing, entities, injection.score)
+
+    def _submit(self, texts: list[str], mode: PiiMode) -> PendingScan | None:
+        """None when the queue is full and the mode is lenient (answered with a timeout flag)."""
+        if self._pii.busy_for() > self._queue_wait_s:
+            # One scan has held the worker longer than anyone may wait: broken, not busy.
+            # Fail now instead of queueing more work (and request text) behind it.
+            _unavailable(mode, "PiiWorkerStuck")
+            return None
+        if self._queued >= self._max_queued:
+            _shed(mode, "PiiQueueFull")
+            return None
+        try:
+            pending = self._pii.submit(texts, mode)
+        except Exception as exc:  # detector closed or broken: same rule as a failed scan
+            _unavailable(mode, type(exc).__name__)
+            return None
+        self._queued += 1  # released in `run`'s finally, which every submitted scan reaches
+        return pending
+
+    async def _finish(self, pending: PendingScan, mode: PiiMode, expected: int) -> PiiScan | None:
+        """The scan, or None (flag `timeout`) when it failed in a lenient mode. Queue wait and
+        scan time have separate budgets: waiting behind others is capacity, not failure."""
+        started = asyncio.ensure_future(pending.started.wait())
+        waiters: set[asyncio.Future[Any]] = {started, pending.result}
+        try:  # the result can also end first: cancelled or failed before the job ran
+            done, _ = await asyncio.wait(
+                waiters,
+                timeout=self._queue_wait_s,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            started.cancel()
+        if not done:
+            _shed(mode, "PiiQueueWaitTimeout")
+            return None
+        failure: str
+        try:
+            async with asyncio.timeout(self._timeout_s):
+                scan = await pending.result
+        except TimeoutError:
+            failure = "TimeoutError"
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():
+                raise  # the request itself was cancelled
+            failure = "PiiScanCancelled"  # the scan was cancelled under us (detector closed)
+        except Exception as exc:  # PiiDetectorError, or any scanner bug: same fail-closed rule
+            failure = type(exc).__name__
+        else:
+            if len(scan.found) == expected and len(scan.entities) == expected:
+                return scan
+            failure = "PiiScanShapeError"  # never guess which text a verdict belongs to
+        _unavailable(mode, failure)
+        return None
+
+
+def _unavailable(mode: PiiMode, failure: str) -> None:
+    """The PII scan failed: strict modes 503 `guardrail_unavailable`, lenient ones flag."""
+    log.warning("guardrail_unavailable", error_class=failure)
+    if mode in _STRICT_PII_MODES:
+        raise GuardrailUnavailableError(retry_after_s=GUARD_RETRY_AFTER_S)
+
+
+def _shed(mode: PiiMode, reason: str) -> None:
+    """Too busy to scan: strict modes 503 `overloaded` (capacity), lenient ones flag."""
+    log.warning("guardrail_overloaded", error_class=reason)
+    if mode in _STRICT_PII_MODES:
+        raise OverloadedError(retry_after_s=GUARD_RETRY_AFTER_S)
+
+
+def _extra_texts(request: ChatCompletionRequest) -> list[str]:
+    """Other request text the model sees: stop sequences and the response_format JSON
+    (schema descriptions). Scanned for PII, never redacted: a finding blocks or flags."""
+    stop = request.stop
+    texts = [stop] if isinstance(stop, str) else list(stop or [])
+    if request.response_format is not None:
+        texts.append(json.dumps(request.response_format, ensure_ascii=False))
+    return texts
+
+
+def _pii_result(scan: PiiScan, message_count: int, mode: PiiMode) -> GuardResult:
+    in_extras = any(scan.found[message_count:])
+    if in_extras and mode in _STRICT_PII_MODES:
+        return BLOCK_PII  # placeholders inside a stop sequence or schema would change behaviour
+    redacted = scan.result.redacted_messages
+    if redacted is None:
+        return scan.result
+    return GuardResult(scan.result.action, scan.result.categories, redacted[:message_count])
+
+
+def _banned(messages: Sequence[ChatMessage], patterns: tuple[str, ...]) -> GuardResult:
+    try:
+        return check_banned(messages, patterns)
+    except BannedPatternError:
+        log.warning("guardrail_unavailable", error_class="BannedPatternError")
+        raise GuardrailUnavailableError(retry_after_s=GUARD_RETRY_AFTER_S) from None
+
+
+def _discard(scan: "asyncio.Future[PiiScan]") -> None:
+    """Cancel a scan nobody needs any more without awaiting it: awaiting could swallow a
+    cancellation of the request itself. Its outcome is retrieved so asyncio never logs it."""
+    scan.add_done_callback(_retrieve)
+    scan.cancel()  # queued: dropped; running: the worker finishes it, nobody waits
+
+
+def _retrieve(task: "asyncio.Future[PiiScan]") -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+def _redact(
+    messages: tuple[ChatMessage, ...], redacted: tuple[str, ...]
+) -> tuple[ChatMessage, ...]:
+    return tuple(
+        message.model_copy(update={"content": content})
+        for message, content in zip(messages, redacted, strict=True)
+    )

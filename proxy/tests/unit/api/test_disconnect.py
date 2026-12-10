@@ -18,6 +18,7 @@ from gateway.config import Settings
 from gateway.main import create_app
 from gateway.providers.base import ChatResult
 from tests.fakes.auth import AUTH_HEADERS, make_authenticator
+from tests.fakes.guards import make_guards
 from tests.fakes.ratelimit import RecordingLimiter, make_rate_gate
 from tests.unit.api.fake_provider import FakeProvider, Sleep, chunk
 from tests.unit.api.log_helpers import events_of
@@ -86,6 +87,7 @@ async def run(
         provider=provider,
         authenticator=make_authenticator(),
         rate_gate=make_rate_gate(limiter),
+        guards=make_guards(),
     )
     scope = {
         "type": "http",

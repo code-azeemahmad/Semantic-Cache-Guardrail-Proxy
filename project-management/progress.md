@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 3: Input guardrails |
-| Next task | T3.5 guard runner (`guardrails/runner.py`): length first, then PII, injection and banned patterns; 300 ms timeout; build the PII detector in the lifespan. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T3.6 60-prompt table test (DA-7); PII recall ≥ 90% emails/phones/cards (known gap: phone numbers without context score 0.4 < 0.5). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -19,7 +19,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.4 done |
-| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.4 done |
+| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.5 done |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
@@ -41,13 +41,24 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-10 | Working set loaded together (primary + qwen2.5:0.5b + nomic) | llama3.2:3b: swap full, 1.4–2.2 tok/s, TTFT 5–16 s (rejected). **gemma2:2b**: load 135 s, settles to TTFT 1.4 s, 7.4 tok/s; embed 1.1 s; fallback 0.6 s; ~460 MiB available | 20 s | f70323f |
 | 2026-12-10 | T1.9 e2e vs real Ollama (gemma2:2b): stream / non-stream / hang-up then next first token | pass ×2; 17–21 s / 2.9–5.3 s / 1.5–3.5 s for the whole hang-up test | exit | |
 | 2026-12-10 | Presidio + `en_core_web_md` (CPU): load / first call / warm call (short prompt) / process RSS | 5.6 s / 1.4 s / ~8 ms / 378 MB | guard p95 < 80 ms | |
-| | Guardrail p95 | | < 80 ms | |
+| 2026-12-10 | Guard runner, real detector, one prompt with an email (in-process, idle): serial p50 / p95; 8 / 10 concurrent | 5.7 / 7.5 ms; 8 at once: max 42–86 ms, none shed; 10 at once: 2 shed as `overloaded` (`PII_QUEUE_MAX`=8), max 55–75 ms | guard p95 < 80 ms | |
+| | Guardrail p95 (under load, T3.8) | | < 80 ms | |
 | | HIT-L1 p95 | | < 15 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
 | | Miss overhead p95 | | < 60 ms | |
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T3.5)
+- `guardrails/runner.py`: `GuardRunner(pii, timeout_s, max_queued).run(request, policy)` → `GuardOutcome` (`messages`/`entities` `repr=False`; `labels`/`header` for `X-Guardrail`); `raise_if_blocked` → 400 `prompt_too_long` / 403 naming the category. Order: length first (a block skips everything); the PII scan is submitted to the detector thread; injection + banned patterns run inline (a block cancels the scan without awaiting it, so a client cancel is never swallowed); then the PII result.
+- Failure semantics (owner's choices): PII timeout/error in redact/block → 503 `guardrail_unavailable` (Retry-After 5), flag/off → `timeout` flag; uncompilable stored pattern → 503. **ADR-010** (owner's choice after the reliability review): at most `PII_QUEUE_MAX` (8) scans in flight per app, more shed at once (strict → 503 `overloaded`, lenient → flag); the 300 ms budget starts when the scan starts; the wait for the thread is bounded at `PII_QUEUE_MAX × GUARD_TIMEOUT_MS`. The cap lives in the runner, not the detector, because the detector is shared by every app in the process.
+- Stop strings and the `response_format` JSON are scanned with the messages (owner's choice): PII there blocks (403 `pii`) in redact/block mode and flags in flag mode; together over 16,000 characters → 400.
+- `pii.py`: `submit()` returns `PendingScan(started, result)` (the job sets `started` from the worker thread); `PiiScan.found` per text. `api/chat.py`: guards after the rate limit, policy only from the principal; a block or failure settles the budget at 0; the model gets the redacted messages (stream and non-stream); `X-Guardrail` header; log `guardrail_applied` with `/`-joined labels (the log filter rejects commas). Lifespan: `build_guards` loads `shared_pii_detector(SPACY_MODEL)` off the loop; a missing model fails startup. New settings `PII_QUEUE_MAX`.
+- Tests: `test_runner.py` (56), `test_chat_guardrails.py`, shared fakes in `tests/fakes/scanners.py` → 789 unit, 114 integration. AT-8 flaked before ADR-010 (0–5 of 10 admitted got 503 from PII queueing); it now sets `PII_QUEUE_MAX=16` (its 10 admitted arrive at once) and passed 3/3 runs.
+- Reviews: tenant isolation PASS (noisy neighbour on the shared PII thread → ADR-010; spoofed policy fields in the body test strengthened). Reliability PASS with conditions → ADR-010, cancel test, `_finish` catches any exception, `close()` documented as never for the shared detector. PII audit: no leaks; applied: log labels lost to the comma filter, stop/`response_format` gap. Noted: `request.state.guard_outcome` holds raw text (comment); redaction returns all messages NFKC-normalized (design.md).
+- Second review round (after ADR-010): tenant isolation PASS; PII audit PASS; reliability PASS with findings. Applied: a worker stuck on one scan longer than the wait bound now fails new requests at once as `guardrail_unavailable` (it was reported as `overloaded` after 2.4 s while cancelled jobs piled up in the executor queue); a scan cancelled before it started fails at once; a scan result of the wrong length fails closed; slot release, stuck-worker (real executor), log-content, two-tenant and API-level stop/`response_format` tests; ADR-010 bounds corrected (hard bound `PII_QUEUE_MAX × GUARD_TIMEOUT_MS + GUARD_TIMEOUT_MS` ≈ 2.7 s); api.md 503 row fixed.
+- Deferred: per-tenant fairness on the shared PII queue (one tenant can fill all slots; extras text adds scan CPU the token budget does not count) → measure in T3.8, then decide on a per-tenant share. NFKC before Presidio is unbounded (U+FDFA expands ×18) and zero-width characters inside an email evade Presidio (it does not use `visible_text`) → T3.6 table. Eligibility (Phase 4) must treat any PII category and `timeout` as non-cacheable.
 
 ### 2026-12-10 (T3.4)
 - `guardrails/limits.py` (pure): `check_length(request, max_prompt_tokens)` reuses the budget estimate (`estimate_prompt_tokens`, all messages incl. system) → block `length`; `check_banned(messages, patterns)` runs tenant patterns with **google-re2 1.1.20261208** (linear time; closes the T2.4 follow-up: `(a+)+$` on 16k characters takes ~2.5 ms instead of hanging the worker) on each non-system message after `visible_text` → block `banned_pattern`, never recording which pattern matched. Compiled sets cached per pattern tuple (LRU 1,024). `log_errors=False`: RE2 would otherwise print invalid patterns to stderr past the log filter.

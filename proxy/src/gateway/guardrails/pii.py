@@ -10,6 +10,8 @@ replaced by `<ENTITY_TYPE>`), block. Nothing here logs, and no error carries inp
 """
 
 import asyncio
+import functools
+import time
 import unicodedata
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -62,28 +64,71 @@ class NamedEntity:
 
 @dataclass(frozen=True, slots=True)
 class PiiScan:
-    """The PII verdict plus each message's spaCy entities, in request order."""
+    """The PII verdict plus, per scanned text in order, its spaCy entities and whether PII
+    was found in it."""
 
     result: GuardResult
     entities: tuple[tuple[NamedEntity, ...], ...] = field(repr=False)
+    found: tuple[bool, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PendingScan:
+    """A submitted scan: `started` is set when the worker picks it up (queue wait ends)."""
+
+    started: asyncio.Event
+    result: "asyncio.Future[PiiScan]"
 
 
 class PiiDetector:
     """Wraps one analyzer and anonymizer; scans run on a private single-thread pool."""
 
-    def __init__(self, analyzer: AnalyzerEngine, anonymizer: AnonymizerEngine) -> None:
+    def __init__(
+        self,
+        analyzer: AnalyzerEngine,
+        anonymizer: AnonymizerEngine,
+    ) -> None:
         self.analyzer = analyzer
         self.anonymizer = anonymizer
+        self._running_since: float | None = None  # monotonic start of the worker's scan
         # One worker: spaCy is CPU-bound under the GIL, so more threads add nothing.
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pii")
 
-    async def scan(self, contents: Sequence[str], mode: PiiMode) -> PiiScan:
+    def submit(self, contents: Sequence[str], mode: PiiMode) -> PendingScan:
+        """Queue a scan on the worker thread. Unbounded here: the detector is shared by every
+        app in the process, so each app's `GuardRunner` caps its own queue."""
         loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        texts = tuple(contents)
+
+        def job() -> PiiScan:
+            loop.call_soon_threadsafe(self._mark_started, started, time.monotonic())
+            try:
+                return self.scan_sync(texts, mode)
+            finally:
+                loop.call_soon_threadsafe(self._mark_idle)
+
         try:
-            future = loop.run_in_executor(self._executor, self.scan_sync, tuple(contents), mode)
+            future = loop.run_in_executor(self._executor, job)
         except RuntimeError:  # executor shut down
             raise PiiDetectorError("detector closed") from None
-        return await future
+        return PendingScan(started, future)
+
+    def busy_for(self) -> float:
+        """Seconds the worker has spent on its current scan; 0 when idle. A scan cannot be
+        stopped once running, so a large value means the worker is stuck, not just busy."""
+        since = self._running_since
+        return 0.0 if since is None else time.monotonic() - since
+
+    def _mark_started(self, started: asyncio.Event, at: float) -> None:
+        self._running_since = at
+        started.set()
+
+    def _mark_idle(self) -> None:
+        self._running_since = None
+
+    async def scan(self, contents: Sequence[str], mode: PiiMode) -> PiiScan:
+        return await self.submit(contents, mode).result
 
     def scan_sync(self, contents: Sequence[str], mode: PiiMode) -> PiiScan:
         failure: str | None = None
@@ -95,6 +140,8 @@ class PiiDetector:
         raise PiiDetectorError(failure)
 
     def close(self) -> None:
+        """For detectors you built yourself. Never on `shared_pii_detector`'s: every app and
+        request in the process uses that one."""
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     def _scan(self, contents: Sequence[str], mode: PiiMode) -> PiiScan:
@@ -123,7 +170,8 @@ class PiiDetector:
                     nlp_artifacts=artifacts,
                 )
             )
-        return PiiScan(self._verdict(normalized, findings, mode), tuple(entities))
+        found = tuple(bool(f) for f in findings)
+        return PiiScan(self._verdict(normalized, findings, mode), tuple(entities), found)
 
     def _verdict(
         self, contents: Sequence[str], findings: list[list[RecognizerResult]], mode: PiiMode
@@ -142,6 +190,13 @@ class PiiDetector:
     def _redact(self, text: str, found: list[RecognizerResult]) -> str:
         # Default operator is "replace" with `<ENTITY_TYPE>`; overlaps keep the larger span.
         return self.anonymizer.anonymize(text=text, analyzer_results=found).text  # type: ignore[arg-type]
+
+
+@functools.cache
+def shared_pii_detector(model_name: str) -> PiiDetector:
+    """One detector per process and model, never closed: the spaCy weights (~300 MB) are
+    read-only and every app instance (and test) shares them. Failures are not cached."""
+    return build_pii_detector(model_name)
 
 
 def build_pii_detector(model_name: str) -> PiiDetector:

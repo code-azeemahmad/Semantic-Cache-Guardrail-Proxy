@@ -54,6 +54,10 @@ async def app(engine: AsyncEngine, database_url: str, redis_url: str) -> AsyncIt
         redis_url=redis_url,
         api_key_pepper=TEST_PEPPER,
         admin_token=TEST_ADMIN_TOKEN,
+        # AT-8 measures the rate limiter: its 10 admitted requests all reach the one PII
+        # thread at once, more than the default queue of 8 (which would shed 2 as 503
+        # overloaded, ADR-010). Guard latency under load is measured in T3.8 instead.
+        pii_queue_max=16,
     )
     provider = FakeProvider(result=ChatResult("up", "m", "pong", "stop", Usage(9, 2)))
     application = create_app(settings, provider=provider)

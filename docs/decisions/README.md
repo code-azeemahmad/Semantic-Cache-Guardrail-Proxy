@@ -15,6 +15,7 @@ Architecture Decision Records (half a page each) and the open decisions that nee
 | [ADR-007](ADR-007-similarity-threshold.md) | Similarity threshold choice | Proposed (final after Phase 8) |
 | [ADR-008](ADR-008-qdrant-over-pgvector.md) | Qdrant over pgvector | Accepted |
 | [ADR-009](ADR-009-immediate-tenant-state.md) | Tenant status and policy take effect on the next request | Accepted |
+| [ADR-010](ADR-010-pii-queue-shedding.md) | Bound the PII scan queue and shed overflow as overload | Accepted |
 
 Other choices fixed by the plan and documented in place rather than as ADRs: model assignments ([tech-stack.md](../tech-stack.md)), cache key includes sampling parameters ([design.md §4](../design.md#4-cache-keys)), Cloudflare Tunnel for edge/TLS ([deployment.md](../deployment.md)), Grafana before a custom UI ([roadmap.md](../roadmap.md)). Promote any of them to an ADR if it is ever challenged.
 

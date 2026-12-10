@@ -52,6 +52,7 @@ SAFE_FIELDS = frozenset(
         "ttft_ms",
         "error_class",
         "error_code",
+        "guardrail",  # fixed labels such as "pii-redacted"
         "response_started",
         "model",
         "outcome",

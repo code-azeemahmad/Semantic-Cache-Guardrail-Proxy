@@ -5,6 +5,7 @@ httpx.AsyncClient for Ollama, the Redis client and the Postgres engine (key look
 joins in Phase 5. Startup fails closed without API_KEY_PEPPER or DATABASE_URL.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -24,6 +25,8 @@ from gateway.auth.lookup import Authenticator
 from gateway.auth.tenant_store import PostgresTenantDirectory, RedisTenantCache
 from gateway.config import Settings, get_settings
 from gateway.db.session import build_engine, build_sessionmaker
+from gateway.guardrails.pii import PiiDetectorError, shared_pii_detector
+from gateway.guardrails.runner import GuardRunner
 from gateway.logs import configure_logging
 from gateway.providers.base import ModelProvider
 from gateway.providers.ollama import OllamaProvider
@@ -81,6 +84,20 @@ async def build_rate_gate(redis: "Redis") -> RateLimitGate:
     return RateLimitGate(limiter, InMemoryRateLimiter())
 
 
+async def build_guards(settings: Settings) -> GuardRunner:
+    """Load the spaCy model once per process (seconds; off the event loop) and fail startup if
+    it is missing: strict PII modes could not answer anything without it."""
+    try:
+        detector = await asyncio.to_thread(shared_pii_detector, settings.spacy_model)
+    except PiiDetectorError:
+        raise StartupConfigError("SPACY_MODEL is not installed or failed to load") from None
+    return GuardRunner(
+        detector,
+        timeout_s=settings.guard_timeout_ms / 1000,
+        max_queued=settings.pii_queue_max,
+    )
+
+
 def get_http_client(request: Request) -> httpx.AsyncClient:
     """Return the shared client; fails loudly if the lifespan did not run."""
     client = getattr(request.app.state, "http_client", None)
@@ -94,10 +111,12 @@ def create_app(
     provider: ModelProvider | None = None,
     authenticator: Authenticator | None = None,
     rate_gate: RateLimitGate | None = None,
+    guards: GuardRunner | None = None,
 ) -> FastAPI:
-    """Build the app; `provider`, `authenticator` and `rate_gate` replace the real ones
-    (tests, fakes). Without an injected authenticator the lifespan builds Redis, Postgres,
-    the authenticator and (unless injected) the rate gate."""
+    """Build the app; `provider`, `authenticator`, `rate_gate` and `guards` replace the real
+    ones (tests, fakes). Without an injected authenticator the lifespan builds Redis, Postgres,
+    the authenticator and (unless injected) the rate gate. Unless injected, the lifespan builds
+    the guard runner on the process-wide PII detector (loaded once, then shared)."""
     resolved = settings if settings is not None else get_settings()
     configure_logging(resolved)
 
@@ -131,6 +150,8 @@ def create_app(
             stack.push_async_callback(app.state.http_client.aclose)
             if provider is None:
                 app.state.provider = OllamaProvider(app.state.http_client)
+            if guards is None:
+                app.state.guards = await build_guards(resolved)
             yield
 
     app = FastAPI(title="Semantic Cache & Guardrail Proxy", lifespan=lifespan)
@@ -141,6 +162,8 @@ def create_app(
         app.state.authenticator = authenticator
     if rate_gate is not None:
         app.state.rate_gate = rate_gate
+    if guards is not None:
+        app.state.guards = guards
     install_error_handlers(app)
     app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)

@@ -136,6 +136,15 @@ class UpstreamUnavailableError(OverloadedError):
     code, default_message = "upstream_unavailable", "model server unavailable"
 
 
+class GuardrailUnavailableError(GatewayError):
+    """A guard that a strict policy needs could not run (PII detection slow or failing, or a
+    stored banned pattern that does not compile): fail closed (FM-10)."""
+
+    status_code, code = 503, "guardrail_unavailable"
+    default_message = "guardrails are temporarily unavailable"
+    requires_retry_after = True
+
+
 class UpstreamTimeoutError(GatewayError):
     status_code, code = 504, "upstream_timeout"
     default_message = "model server timed out"

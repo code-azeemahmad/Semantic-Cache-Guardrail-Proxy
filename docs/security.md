@@ -35,7 +35,7 @@ The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subag
 
 ## 4. PII handling
 
-- Presidio PII detection on input (default `pii_mode=redact`); the model receives placeholders like `<EMAIL_ADDRESS>`.
+- Presidio PII detection on input (default `pii_mode=redact`); the model receives placeholders like `<EMAIL_ADDRESS>`. Stop strings and the `response_format` JSON are scanned too; PII there is not redacted but blocks (403 `pii`) in redact/block mode and flags in flag mode.
 - PII requests are **never cached** in the MVP ([ADR-005](decisions/ADR-005-never-cache-pii.md)): the answer can echo PII even when the prompt was redacted.
 - Output check scans answers for PII; a hit makes the response non-cacheable.
 - No prompt or answer text in logs unless `LOG_PROMPTS=true`, which production forces off. `guardrail_flags` stores categories only.

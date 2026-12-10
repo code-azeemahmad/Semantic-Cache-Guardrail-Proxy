@@ -48,6 +48,7 @@ class FakeProvider:
     script: list[Any] = field(default_factory=lambda: list(HAPPY))
     result: ChatResult | Exception | None = None
     calls: list[tuple[str, str]] = field(default_factory=list)
+    requests: list[ChatCompletionRequest] = field(default_factory=list)  # as the model got it
     closed: bool = False  # set when the stream generator is finalized (closed or exhausted)
     chat_delay_s: float = 0.0
     chat_cancelled: bool = False
@@ -56,6 +57,7 @@ class FakeProvider:
         self, request: ChatCompletionRequest, model: str
     ) -> AsyncIterator[ChatChunk]:
         self.calls.append(("stream_chat", model))
+        self.requests.append(request)
         try:
             for item in self.script:
                 if isinstance(item, Sleep):
@@ -69,6 +71,7 @@ class FakeProvider:
 
     async def chat(self, request: ChatCompletionRequest, model: str) -> ChatResult:
         self.calls.append(("chat", model))
+        self.requests.append(request)
         try:
             await asyncio.sleep(self.chat_delay_s)
         except asyncio.CancelledError:

@@ -20,6 +20,7 @@ from gateway.providers.base import (
     Usage,
 )
 from tests.fakes.auth import AUTH_HEADERS, TEST_KEY, make_authenticator
+from tests.fakes.guards import make_guards
 from tests.fakes.ratelimit import make_rate_gate
 from tests.unit.api.fake_provider import HAPPY, FakeProvider, Sleep, chunk, usage_chunk
 from tests.unit.api.log_helpers import events_of
@@ -241,6 +242,7 @@ async def test_openai_sdk_streams_and_completes_through_the_gateway() -> None:
         provider=provider,
         authenticator=make_authenticator(),
         rate_gate=make_rate_gate(),
+        guards=make_guards(),  # ASGITransport skips the lifespan
     )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(

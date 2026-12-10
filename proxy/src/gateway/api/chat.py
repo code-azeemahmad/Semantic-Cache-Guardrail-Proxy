@@ -36,6 +36,7 @@ from gateway.api.relay import (
 )
 from gateway.api.schemas import ChatCompletionRequest
 from gateway.config import Settings
+from gateway.guardrails.runner import GuardRunner, raise_if_blocked
 from gateway.providers.base import (
     OVERLOADED_STATUS,
     ChatResult,
@@ -91,6 +92,13 @@ def _rate_gate(request: Request) -> RateLimitGate:
     if not isinstance(gate, RateLimitGate):
         raise RuntimeError("rate limiter missing: the app lifespan has not started")
     return gate
+
+
+def _guards(request: Request) -> GuardRunner:
+    guards = getattr(request.app.state, "guards", None)
+    if guards is None:
+        raise RuntimeError("guard runner missing: the app lifespan has not started")
+    return guards  # type: ignore[no-any-return]
 
 
 def _now_ms() -> int:
@@ -257,15 +265,29 @@ async def create_chat_completion(request: Request, body: ChatCompletionRequest) 
         principal.tenant_id, principal.policy, now_ms=_now_ms(), reserve=reserve_for(body)
     )  # 429 here: the model is never called
     budget = Budget(gate, decision, estimate_prompt_tokens(body))
+    try:  # design step 5: policy only from the authenticated tenant, never the body
+        outcome = await _guards(request).run(body, principal.policy)
+        raise_if_blocked(outcome)
+    except BaseException:
+        await budget.settle(0)  # refused (or gone) before the model saw anything
+        raise
+    # Eligibility (Phase 4) and the mismatch guard (Phase 5) read flags and entities. It holds
+    # raw text (entities; messages unless redacted): never log, serialize or persist it.
+    request.state.guard_outcome = outcome
+    outgoing = body.model_copy(update={"messages": list(outcome.messages)})  # redacted
     request_id = getattr(request.state, "request_id", None)
     completion_id = "chatcmpl-" + (request_id or str(uuid.uuid4())).replace("-", "")
     headers = {"X-Model-Used": route.primary, "X-RateLimit-Remaining": str(decision.remaining)}
+    if outcome.header is not None:
+        headers["X-Guardrail"] = outcome.header
+        # "/" not ",": the log filter's SAFE_VALUE allows no commas
+        logger.info("guardrail_applied", guardrail="/".join(outcome.labels))
     if body.stream:
         return await _stream_response(
-            request, provider, body, route.primary, completion_id, request_id, headers, budget
+            request, provider, outgoing, route.primary, completion_id, request_id, headers, budget
         )
     try:
-        result = await _complete(request, provider, body, route.primary)
+        result = await _complete(request, provider, outgoing, route.primary)
     except BaseException as exc:
         await budget.settle_failure(exc)
         raise
