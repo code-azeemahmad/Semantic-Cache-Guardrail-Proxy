@@ -31,7 +31,7 @@ def test_defaults_match_design_tunables() -> None:
 def test_model_names_default_to_tech_stack_assignments() -> None:
     settings = make()
 
-    assert settings.primary_model == "qwen2.5:3b"
+    assert settings.primary_model == "gemma2:2b"
     assert settings.fallback_model == "qwen2.5:0.5b"
     assert settings.embed_model == "nomic-embed-text"
     assert settings.verifier_model == "qwen2.5:0.5b"
@@ -114,4 +114,4 @@ def test_blank_values_from_copied_env_example_fall_back_to_defaults(
     assert settings.max_inflight == 1
     assert settings.queue_timeout_s == 10
     assert settings.log_prompts is False
-    assert settings.primary_model == "qwen2.5:3b"
+    assert settings.primary_model == "gemma2:2b"

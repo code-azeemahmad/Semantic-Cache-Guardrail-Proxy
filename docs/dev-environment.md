@@ -42,10 +42,10 @@ ollama list
 curl http://localhost:11434/api/embed -H "Content-Type: application/json" \
   -d '{"model":"nomic-embed-text:latest","input":"search_query: What is semantic caching?"}'
 curl http://localhost:11434/v1/chat/completions -H "Content-Type: application/json" \
-  -d '{"model":"qwen2.5:3b","messages":[{"role":"user","content":"Explain semantic caching."}],"stream":false}'
+  -d '{"model":"gemma2:2b","messages":[{"role":"user","content":"Explain semantic caching."}],"stream":false}'
 ```
 
-Use native `/api/embed` for embeddings and OpenAI-compatible `/v1/chat/completions` for chat. Required models: `qwen2.5:3b` (primary), `qwen2.5:0.5b` (fallback and optional verifier), `nomic-embed-text`.
+Use native `/api/embed` for embeddings and OpenAI-compatible `/v1/chat/completions` for chat. Required models: `gemma2:2b` (primary), `qwen2.5:0.5b` (fallback and optional verifier), `nomic-embed-text`.
 
 ## 5. Memory check
 

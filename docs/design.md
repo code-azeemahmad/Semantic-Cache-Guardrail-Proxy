@@ -67,7 +67,7 @@ Embedding changes (model, dimension, preprocessing) require a new collection (`s
 
 ## 6. Routing and circuit breaker
 
-- Model aliases: `default` → `PRIMARY_MODEL` (qwen2.5:3b) with `FALLBACK_MODEL` (qwen2.5:0.5b). Real Ollama names allowed only from an allow-list, which is just `PRIMARY_MODEL` for now (requesting it by name pins it: no fallback); unknown → 400 `model_not_allowed` (message never echoes the requested name). Clients cannot pick the fallback, embedding or verifier models. Pure logic in `providers/models.py` (`resolve_model`).
+- Model aliases: `default` → `PRIMARY_MODEL` (gemma2:2b) with `FALLBACK_MODEL` (qwen2.5:0.5b). Real Ollama names allowed only from an allow-list, which is just `PRIMARY_MODEL` for now (requesting it by name pins it: no fallback); unknown → 400 `model_not_allowed` (message never echoes the requested name). Clients cannot pick the fallback, embedding or verifier models. Pure logic in `providers/models.py` (`resolve_model`).
 - One breaker per upstream model, in-process, behind a state interface; clock injected.
 
 | State | Behavior | Transition |

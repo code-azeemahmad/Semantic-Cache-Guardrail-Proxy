@@ -24,7 +24,7 @@ Coverage target: 80% on `cache/`, `ratelimit/`, `providers/`, `guardrails/` (pyt
 | `make typecheck` | `uv run --project proxy mypy --strict proxy/src/gateway` |
 | `make test` | `uv run --project proxy pytest proxy/tests/unit -q` |
 | `make test-int` | `uv run --project proxy pytest proxy/tests/integration -q` (needs Docker) |
-| `make test-e2e` | `uv run --project proxy pytest -m e2e proxy/tests/e2e` (needs real Ollama) |
+| `make test-e2e` | `uv run --project proxy pytest -m e2e proxy/tests/e2e` (needs real Ollama with the configured models; skipped if it is down; warms the models first, ~1 min on the CPU laptop) |
 
 ## 3. Mock Ollama (`tests/fakes/mock_ollama.py`)
 

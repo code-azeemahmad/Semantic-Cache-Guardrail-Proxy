@@ -6,10 +6,10 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.9 exit, blocked on T1.0 (Windows Ollama steps pending) |
+| Current phase | Phase 1: Passthrough proxy with streaming (exit test passed; closes with the owner's ADR) |
+| Next task | Owner: ADR superseding ADR-002 (Ollama in WSL2, CPU only). Then Phase 2, T2.1 |
 | Last release | none |
-| Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
+| Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
 
 ## Phase tracker
@@ -17,7 +17,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Phase | Status | Started | Finished | Notes |
 | --- | --- | --- | --- | --- |
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
-| 1 Passthrough | In progress | 2026-12-10 | | T1.0 waiting on owner's ADR |
+| 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | Not started | | | |
 | 3 Guardrails | Not started | | | |
 | 4 L1 cache | Not started | | | |
@@ -37,6 +37,9 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-10 | qwen2.5:3b TTFT, cold / warm (CPU) | 134 s / 0.27 s; ~9 tok/s warm (40 tokens in 4.3 s) | `TTFT_TIMEOUT_S`=20 | 8db637f |
 | 2026-12-10 | 3 models resident (CPU, 4096 ctx): qwen2.5:3b / qwen2.5:0.5b TTFT, embed | 1.2–65 s / 26.7 s / 1.8–8.4 s (paging, 274 MB free) | 20 s / 250 ms | 1c18b2a |
 | 2026-12-10 | nomic-embed-text latency, cold / warm (CPU) | 6.2 s / 0.05–0.14 s (first warm call 1.1 s) | L2 budget 250 ms | 8db637f |
+| 2026-12-10 | Model sweep, one model loaded at a time (WSL CPU): cold / warm TTFT, tok/s | qwen2.5:0.5b 7.6 s / 0.05 s, 45; qwen3:1.7b 38 / 0.17, 14; gemma2:2b 29 / 0.26, 11; llama3.2:3b 57 / 0.13, 9.5; qwen2.5:3b 87 / 0.72, 5.3; phi4-mini 186 / 0.20, 8.6 | 20 s | f70323f |
+| 2026-12-10 | Working set loaded together (primary + qwen2.5:0.5b + nomic) | llama3.2:3b: swap full, 1.4–2.2 tok/s, TTFT 5–16 s (rejected). **gemma2:2b**: load 135 s, settles to TTFT 1.4 s, 7.4 tok/s; embed 1.1 s; fallback 0.6 s; ~460 MiB available | 20 s | f70323f |
+| 2026-12-10 | T1.9 e2e vs real Ollama (gemma2:2b): stream / non-stream / hang-up then next first token | pass ×2; 17–21 s / 2.9–5.3 s / 1.5–3.5 s for the whole hang-up test | exit | |
 | | Guardrail p95 | | < 80 ms | |
 | | HIT-L1 p95 | | < 15 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
@@ -44,6 +47,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.0 decision, T1.9 exit)
+- Owner decision: run on this CPU-only laptop (Lenovo 21KG, i7-1355U, 8 GB, Intel UHD) with the models already pulled. Windows-side leftovers from the GPU attempt removed (the five `OLLAMA_*` user variables, the Ollama tray app stopped). Ollama stays the WSL systemd service (CONTEXT_LENGTH 4096, NUM_PARALLEL 1, MAX_LOADED_MODELS 3, KEEP_ALIVE -1).
+- Model sweep and working-set test (Measurements): every model is fast once warm; loading and memory are the limits. The earlier 25 s one-token timings were memory contention. A 3B primary next to fallback + embedder exhausts the 3.6 GB WSL VM; `PRIMARY_MODEL` default is now **gemma2:2b** (fallback/verifier qwen2.5:0.5b, embed nomic-embed-text unchanged). Config, tests, README, design, tech-stack, dev-environment updated.
+- T1.9: `proxy/tests/e2e/test_phase1_exit.py` (`make test-e2e`, skipped if Ollama is down; warms the models first): OpenAI SDK streaming and non-streaming through the gateway against real Ollama, one id and the real model on every chunk, `finish_reason` stop, usage; a mid-stream hang-up frees Ollama for the next request. Passed twice. The mock half (0 open streams within 1 s) is in the unit suite. 266 unit tests pass.
+- `TTFT_TIMEOUT_S` stays 20 s: warm TTFT is 1.4 s, but a cold load (30–135 s) or the first requests after it exceed it. Phase 6 needs a startup warm-up (load primary, fallback and embedder before readiness) and must not count load time as breaker failures; noted for T6.x.
+- Risk: ~460 MiB stays available in WSL with the working set loaded; Phase 2 adds Postgres and Redis (Qdrant in Phase 5). If memory runs out, options are a lower `OLLAMA_CONTEXT_LENGTH`, `KEEP_ALIVE` for the fallback, or `memory=` in `.wslconfig` (needs a working `wsl --shutdown`).
 
 ### 2026-12-10 (T1.0, Windows GPU check)
 - With the owner's OK, Claude ran the Windows side from WSL: `setx` OLLAMA_CONTEXT_LENGTH 8192, NUM_PARALLEL 2, MAX_LOADED_MODELS 3, KEEP_ALIVE 30m, MAX_QUEUE 64 (user scope, saved) and started the Ollama tray app. Its server could not bind 127.0.0.1:11434 (held by `wslrelay`, forwarding the WSL CPU Ollama). The owner's `sudo systemctl disable --now ollama` and `wsl --shutdown` did not take effect in this instance after three attempts (VM boot still 07:14:13, service active/enabled, networking `nat`; only distros: Ubuntu, docker-desktop).

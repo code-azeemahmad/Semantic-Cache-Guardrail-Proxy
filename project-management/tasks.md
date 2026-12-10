@@ -17,7 +17,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 
 ## Phase 1: Passthrough proxy with streaming (1.5 d)
 
-- [~] T1.0 (from T0.4) Ollama host: owner writes the ADR superseding ADR-002 (Ollama in WSL2, CPU only); Ollama env vars; container → Ollama reachability (`host.docker.internal` or WSL IP); `ollama ps` and CPU latency check, revisit `TTFT_TIMEOUT_S`; record in progress.md
+- [~] T1.0 (from T0.4) Ollama host: owner writes the ADR superseding ADR-002 (Ollama in WSL2, CPU only); Ollama env vars; container → Ollama reachability (`host.docker.internal` or WSL IP); `ollama ps` and CPU latency check, revisit `TTFT_TIMEOUT_S`; record in progress.md — **done 2026-12-10 except the ADR**: owner decided CPU-only on this laptop (no NVIDIA GPU present); Ollama stays a WSL systemd service; models gemma2:2b / qwen2.5:0.5b / nomic-embed-text measured; ADR superseding ADR-002 still to be written by the owner (`/new-adr`)
 - [x] T1.1 App factory + lifespan with shared `httpx.AsyncClient` (2 s / 120 s / pool 20)
 - [x] T1.2 Chat request schema (validation rules from api.md) and `GatewayError` + handler
 - [x] T1.2a Error-message hardening (PII audit of T1.2): fixed default messages per `GatewayError` subclass, guardrail errors built from a category enum; validation messages from an allowlist (no raw pydantic `value_error` text, `loc` limited to schema names/indexes); Starlette `HTTPException` (404/405/body parse) mapped to the OpenAI shape; clearer `stop` union message
@@ -28,7 +28,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T1.5a Log hardening (PII audit of T1.5, all MEDIUM): exception values/`exc_info` reduced to class name; `event` must be a snake_case constant (no f-string/%-args text); key allowlist (or case-insensitive, nested, key/auth-aware denylist); stdlib `logging` (uvicorn, asyncio, libraries) routed through the same processors; reset structlog between tests; decide on client-supplied `X-Request-Id` (collides with `requests.request_id unique` on retries; proposal: always generate, keep client value as `client_request_id`); access log without query string/IP
 - [x] T1.7 Disconnect handling: cancel and close upstream (from the T1.6 review: a response that never starts must still cancel the first-chunk task and close the upstream generator; run cleanup shielded from cancellation; map remaining `httpx.HTTPError`s, e.g. `DecodingError`, in the Ollama provider)
 - [x] T1.8 `tests/fakes/mock_ollama.py` with scripted chunks, delays, errors, open-stream counter; one endpoint test running the real `OllamaProvider` over it (generator crosses tasks)
-- [ ] T1.9 **(exit)** OpenAI SDK streams vs real Ollama and mock; disconnect → 0 open streams within 1 s
+- [x] T1.9 **(exit)** OpenAI SDK streams vs real Ollama and mock; disconnect → 0 open streams within 1 s
 
 ## Phase 2: Tenants, keys, rate limits, budgets (2 d)
 

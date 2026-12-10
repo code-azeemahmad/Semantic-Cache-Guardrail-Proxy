@@ -6,8 +6,8 @@ Pin exact versions when Phase 0 starts, from the official docs listed at the end
 
 | Role | Model | Notes |
 | --- | --- | --- |
-| Primary chat | `qwen2.5:3b` | Fast, good instruction following, 32k context. A starting assignment, not a claim it is best |
-| Fallback chat | `qwen2.5:0.5b` | Small enough to stay resident next to the primary on CPU (llama3.2:3b caused an OOM; see the Ollama-host ADR (T1.0)). Same family as the primary, so it covers load/runtime failures better than model-specific ones |
+| Primary chat | `gemma2:2b` | Chosen 2026-12-10 for the CPU-only dev laptop (WSL2, 3.6 GB): the largest model that stays resident next to the fallback and the embedder. Measured with all three loaded, after warm-up: ~1.4 s TTFT, ~7 tok/s. llama3.2:3b (2.4 GB) and qwen2.5:3b thrash swap in that set (llama3.2:3b: 1.4-2.2 tok/s, 5-16 s TTFT). 8k context (Ollama set to 4096). A starting assignment, not a claim it is best |
+| Fallback chat | `qwen2.5:0.5b` | Small enough to stay resident next to the primary on CPU (464 MiB; warm TTFT 0.05 s alone, ~0.6 s in the working set). A different family from the primary, so it also covers model-specific failures |
 | Embeddings | `nomic-embed-text` | 768 dims; `search_query: ` prefix for stored and incoming prompts |
 | Verifier (optional) | `qwen2.5:0.5b` | Off by default; only if the eval supports it |
 | V1 injection classifier (optional, Future) | `phi4-mini` | Flagged requests only, never in the main path in v1 |
