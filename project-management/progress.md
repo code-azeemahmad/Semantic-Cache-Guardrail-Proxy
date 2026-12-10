@@ -6,7 +6,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 1: Passthrough proxy with streaming (not started) |
+| Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
 | Next task | T1.0 (Ollama host ADR, from T0.4), then T1.1 |
 | Last release | none |
 | Blockers | T1.0 needs the owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
@@ -17,7 +17,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Phase | Status | Started | Finished | Notes |
 | --- | --- | --- | --- | --- |
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
-| 1 Passthrough | Not started | | | |
+| 1 Passthrough | In progress | 2026-12-10 | | T1.0 waiting on owner's ADR |
 | 2 Tenants and limits | Not started | | | |
 | 3 Guardrails | Not started | | | |
 | 4 L1 cache | Not started | | | |
@@ -33,7 +33,9 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Date | What | Value | Target | Commit |
 | --- | --- | --- | --- | --- |
-| | `ollama ps` all models 100% GPU? | | yes | |
+| 2026-12-10 | `ollama ps` all models 100% GPU? | **No: 100% CPU** (WSL Ollama; `/dev/dxg` present but no CUDA libs in `/usr/lib/wsl/lib`) | yes | 8db637f |
+| 2026-12-10 | qwen2.5:3b TTFT, cold / warm (CPU) | 134 s / 0.27 s; ~9 tok/s warm (40 tokens in 4.3 s) | `TTFT_TIMEOUT_S`=20 | 8db637f |
+| 2026-12-10 | nomic-embed-text latency, cold / warm (CPU) | 6.2 s / 0.05–0.14 s (first warm call 1.1 s) | L2 budget 250 ms | 8db637f |
 | | Guardrail p95 | | < 80 ms | |
 | | HIT-L1 p95 | | < 15 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
@@ -41,6 +43,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.0, in progress: facts for the Ollama-host ADR)
+- WSL Ollama (`/usr/local/bin/ollama serve`) listens on `127.0.0.1:11434`, context 4096 (no `OLLAMA_CONTEXT_LENGTH` set), runs 100% CPU. `/dev/dxg` exists but no CUDA user-space libs, so the GPU is not exposed to WSL.
+- Cold model load dominates: 134 s to first byte for qwen2.5:3b, 6.2 s for the first embedding. Warm: TTFT 0.27 s, ~9 tok/s; embeddings 0.05–0.14 s.
+- Container reachability: `host.docker.internal` → fail (000); WSL IP `172.26.204.45` → fail (000, Ollama bound to loopback); `--network host` → 200.
+- Implications for the ADR: `OLLAMA_KEEP_ALIVE` must keep models resident (cold start would trip `TTFT_TIMEOUT_S`=20 and the 250 ms L2 budget); the proxy container needs either `network_mode: host` or Ollama on `0.0.0.0` with a reachable address; VRAM sizing in tech-stack.md no longer applies.
+- Push note: GitHub `main` still at `5deb396` when checked; local is ahead.
 
 ### 2026-12-10 (Phase 0 closed)
 - Owner deferred T0.4 (Ollama host, VRAM/CPU check) to Phase 1 as T1.0 and closed Phase 0. Exit evidence: fresh clone of `5deb396` passes the `make up` and `make test` recipes; CI green on the same commit.

@@ -17,7 +17,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 
 ## Phase 1: Passthrough proxy with streaming (1.5 d)
 
-- [ ] T1.0 (from T0.4) Ollama host: owner writes the ADR superseding ADR-002 (Ollama in WSL2, CPU only); Ollama env vars; container → Ollama reachability (`host.docker.internal` or WSL IP); `ollama ps` and CPU latency check, revisit `TTFT_TIMEOUT_S`; record in progress.md
+- [~] T1.0 (from T0.4) Ollama host: owner writes the ADR superseding ADR-002 (Ollama in WSL2, CPU only); Ollama env vars; container → Ollama reachability (`host.docker.internal` or WSL IP); `ollama ps` and CPU latency check, revisit `TTFT_TIMEOUT_S`; record in progress.md
 - [ ] T1.1 App factory + lifespan with shared `httpx.AsyncClient` (2 s / 120 s / pool 20)
 - [ ] T1.2 Chat request schema (validation rules from api.md) and `GatewayError` + handler
 - [ ] T1.3 `ModelProvider` protocol and Ollama provider (non-stream + stream, `include_usage` always)
