@@ -38,7 +38,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T2.4 Admin auth (constant-time) and tenant/key/policy routes; revocation overwrites the Redis entry with a revoked record
 - [x] T2.4b Tenant state per request (ADR-009): Redis `tenant:{id}` + Postgres fallback; suspended → 403; missing policy fails closed; admin PATCH/PUT overwrite
 - [x] T2.5 `scripts/seed.py`, `scripts/create_key.py`
-- [ ] T2.6 `token_bucket.lua` (bucket + budget) with EVALSHA / NOSCRIPT reload
+- [x] T2.6 `token_bucket.lua` (bucket + budget) with EVALSHA / NOSCRIPT reload
 - [ ] T2.7 Lua tests: first request, burst, refill, rejection, concurrency, expiration
 - [ ] T2.8 Token estimation, reservation, reconciliation (`ratelimit/tokens.py`)
 - [ ] T2.9 Degraded in-memory limiter on Redis errors; 429 with `Retry-After`

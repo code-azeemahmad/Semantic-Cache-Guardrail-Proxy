@@ -88,7 +88,7 @@ Indexes: `(tenant_id, created_at DESC)` for the log view; `(created_at)` for pru
 
 | Key | Type | TTL | Content |
 | --- | --- | --- | --- |
-| `rl:{tenant}` | hash | 2x refill time | `tokens`, `ts` (ms) |
+| `rl:{tenant}` | hash | 2x full-refill time (`2 * burst / (rpm / 60000)` ms) | `tokens` (float), `ts` (ms); written only by `token_bucket.lua` |
 | `budget:{tenant}:{yyyymmdd}` | integer | 48 h | Tokens used today (reserved + reconciled) |
 | `exact:{tenant}:{ns}:{sha256}` | JSON string | `exact_ttl_seconds` | `{answer, model, usage, created_at}` |
 | `tenant:{tenant}` | JSON string | 300 s | `{status, policy}` ([ADR-009](decisions/ADR-009-immediate-tenant-state.md)); request path fills it with SET NX, admin PATCH/PUT overwrite it |

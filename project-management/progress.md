@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.6 `token_bucket.lua` (bucket + budget) with EVALSHA / NOSCRIPT reload. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T2.7 Lua tests: first request, burst, refill, rejection, concurrency, expiration. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -47,6 +47,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T2.6)
+- `ratelimit/token_bucket.lua`: bucket (`rl:{tenant}`, capacity `burst`, refill `rpm/60000` per ms, starts full, clock steps back add nothing) then daily budget (`budget:{tenant}:{yyyymmdd}`, `used + reserve <= limit`), atomically; a rejection changes nothing. Reply `{allowed, remaining, retry_after_ms, reason}`: the reason (rate / budget) was added to the design so the API can pick `rate_limited` vs `budget_exceeded`; the budget retry (ms to 00:00 UTC) is passed in, so the script does no date maths.
+- `ratelimit/limiter.py` `RedisRateLimiter`: `load()` (SCRIPT LOAD at startup), `acquire(tenant, policy, now_ms=, reserve=)` → `Decision` (strictly parsed reply, `retry_after_s` rounded up, ≥ 1). EVALSHA + NOSCRIPT reload via redis-py's `register_script` (checked in the redis-py docs: a direct client reloads and retries; pipelines would not, and none are used). Redis errors → `LimiterUnavailableError` for T2.9. `keys.py`: `rate_key`, `ms_until_next_utc_day`. The `.lua` file ships in the wheel (checked). Not wired into requests yet: the pipeline step comes with T2.8–T2.10.
+- Tests: 19 new unit (args, reply parsing incl. malformed replies, Retry-After rounding, key layout, UTC-day reset) → 493 unit; integration 68 (+6 on real Redis 7: first request + TTLs, empty bucket → rate with no state change, budget overrun → budget with no token taken and retry at midnight, exact limit allowed, tenant separation, reload after SCRIPT FLUSH, Redis down). Full behaviour table (refill, concurrency, expiry) is T2.7.
 
 ### 2026-12-10 (T2.5)
 - `scripts/seed.py` and `scripts/create_key.py` are thin wrappers over `gateway/provisioning.py` (same repo functions and name rules as the admin API). Seed is idempotent and safe against a concurrent seed (the unique name decides). `create_key` prints the plaintext key alone on stdout, once; the key ID, prefix and a "shown once" note go to stderr. Names are validated before any database call; every error is fixed text (exception text can hold the database URL and password). No Redis write needed: new tenants and keys have no cache entry. `repo.find_tenant_by_name` added.

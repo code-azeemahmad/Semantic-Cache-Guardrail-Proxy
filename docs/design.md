@@ -90,7 +90,7 @@ Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, timeouts (
 
 ## 8. Rate limiting and budgets
 
-- Token bucket + daily budget in one Lua script (`ratelimit/token_bucket.lua`): inputs capacity, refill per ms, now (ms), cost, budget key, limit, reserve. Success → decrement both, return `{1, remaining, 0}`; failure → `{0, remaining, retry_after_ms}` with no state change. Loaded once, called with `EVALSHA`, reloaded on `NOSCRIPT`.
+- Token bucket + daily budget in one Lua script (`ratelimit/token_bucket.lua`, wrapper `ratelimit/limiter.py`): keys `rl:{tenant}` and `budget:{tenant}:{yyyymmdd}`; inputs capacity (`burst`), refill per ms (`rpm / 60000`), now (ms, from the caller), cost (1), budget limit, reserve, budget TTL, ms until the UTC day resets. A new or expired bucket starts full; a clock that steps back adds nothing. Bucket checked first, then budget (`used + reserve <= limit`). Success → take the token, `INCRBY` the reserve, return `{1, remaining, 0, 0}`; failure → `{0, remaining, retry_after_ms, reason}` (reason 1 rate → 429 `rate_limited`, retry when one token has refilled; 2 budget → 429 `budget_exceeded`, retry at 00:00 UTC) with no state change. `Retry-After` = retry ms rounded up to whole seconds, at least 1. Loaded once (`SCRIPT LOAD`), called with `EVALSHA`; redis-py's `Script` reloads on `NOSCRIPT` and retries. Redis errors → `LimiterUnavailableError` (degraded limiter, T2.9).
 - Reserve estimate = `chars / 4 + max_tokens`; reconcile with actual usage after the call. Cache hits count as gateway usage; record separately that inference was avoided.
 - Redis down → conservative in-memory limiter, budgets skipped ([ADR-006](decisions/ADR-006-redis-degraded-mode.md)).
 
