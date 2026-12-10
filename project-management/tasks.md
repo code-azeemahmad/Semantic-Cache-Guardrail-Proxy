@@ -7,7 +7,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 ## Phase 0: Foundation (0.5 d)
 
 - [x] T0.1 Create repo, WSL2 checkout under `~/semantic-gateway` (actual: `~/projects/Semantic-Cache-Guardrail-Proxy`), `core.autocrlf input`; commit this doc set
-- [ ] T0.2 `uv init proxy`; add runtime and dev deps (incl. pytest-cov); record pins in `docs/tech-stack.md`
+- [x] T0.2 `uv init proxy`; add runtime and dev deps (incl. pytest-cov); record pins in `docs/tech-stack.md`
 - [ ] T0.3 `deploy/compose.yaml`: Redis 7, Qdrant ≥ 1.11 pinned, Postgres 16, named volumes, healthchecks
 - [ ] T0.4 Set Ollama env vars; `ollama list`; `host.docker.internal` check from a container; `ollama ps` (record VRAM result in progress.md)
 - [ ] T0.5 `.env.example`, `config.py` (pydantic-settings), Makefile targets, `.pre-commit-config.yaml` (ruff, mypy, gitleaks)

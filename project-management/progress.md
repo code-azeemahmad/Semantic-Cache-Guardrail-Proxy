@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 0: Foundation (in progress) |
-| Next task | T0.2 |
+| Next task | T0.3 |
 | Last release | none |
 | Blockers | `make` not installed in WSL (needs `sudo apt-get install -y make`); needed from T0.5 |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -41,6 +41,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T0.2)
+- `proxy/` created with `uv init --package`; `src/gateway/` layout, tool config (ruff `E,F,I,B,UP,ASYNC,S`, mypy strict, pytest asyncio auto + `e2e` marker) in `pyproject.toml`. Pins in docs/tech-stack.md §4, versions looked up on PyPI.
+- Only the Phase 0 deps are added; redis, qdrant, sqlalchemy, presidio etc. wait for their phase. Removed the generated author email and `gateway:main` script stub. No `license` field (OD-10 held).
+- `uv sync --locked` OK; Python 3.12.16, FastAPI 0.166.0 import verified.
 
 ### 2026-12-10 (T0.1)
 - Repo kept at `~/projects/Semantic-Cache-Guardrail-Proxy` (Linux filesystem in WSL2, user `ubuntu`); dev-environment.md and folder-structure.md now allow any Linux-filesystem path.

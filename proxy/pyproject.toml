@@ -1,0 +1,47 @@
+[project]
+name = "gateway"
+version = "0.1.0"
+description = "OpenAI-compatible gateway with semantic cache, guardrails and circuit breaker in front of local Ollama"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi==0.166.0",
+    "httpx==0.29.0",
+    "pydantic-settings==2.16.4",
+    "structlog==26.1.0",
+    "uvicorn[standard]==0.56.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = ["e2e: needs a real Ollama on the host"]
+
+[dependency-groups]
+dev = [
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "pytest-cov==7.1.0",
+    "respx==0.23.1",
+    "ruff==0.17.6",
+]

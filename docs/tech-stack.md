@@ -56,7 +56,16 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 
 | Component | Pinned version | Date pinned |
 | --- | --- | --- |
-| Python | 3.12.x | |
+| Python | 3.12.16 (`requires-python >=3.12,<3.13`) | 2026-12-10 |
+| uv | 0.13.13 | 2026-12-10 |
+| FastAPI | 0.166.0 | 2026-12-10 |
+| uvicorn[standard] | 0.56.0 | 2026-12-10 |
+| httpx | 0.29.0 | 2026-12-10 |
+| pydantic-settings | 2.16.4 | 2026-12-10 |
+| structlog | 26.1.0 | 2026-12-10 |
+| ruff / mypy | 0.17.6 / 2.4.1 | 2026-12-10 |
+| pytest / pytest-asyncio / pytest-cov / respx | 9.2.0 / 1.5.0 / 7.1.0 / 0.23.1 | 2026-12-10 |
+| pre-commit | 4.7.0 (`uv tool`) | 2026-12-10 |
 | Redis image | 7.x | |
 | Qdrant image | 1.1x (≥ 1.11) | |
 | Postgres image | 16.x | |
