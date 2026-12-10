@@ -9,7 +9,7 @@ silently here.
 
 import math
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Literal
@@ -19,11 +19,20 @@ from redis.exceptions import RedisError
 
 from gateway.auth.tenant_state import TenantPolicy
 from gateway.ratelimit.keys import budget_key, ms_until_next_utc_day, rate_key, utc_day
+from gateway.ratelimit.tokens import Reservation, reconcile_delta
 
 REQUEST_COST = 1  # bucket tokens per request
 BUDGET_TTL_S = 48 * 3600  # docs/database.md section 2
 MS_PER_MINUTE = 60_000
 SCRIPT = files("gateway.ratelimit").joinpath("token_bucket.lua").read_text(encoding="utf-8")
+# Adjust a day counter only while it exists: INCRBY on an expired key would create a counter
+# with no TTL that never goes away.
+RECONCILE_SCRIPT = """
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  return redis.call('INCRBY', KEYS[1], ARGV[1])
+end
+return false
+"""
 
 Reason = Literal["ok", "rate", "budget"]
 REASONS: dict[int, Reason] = {0: "ok", 1: "rate", 2: "budget"}
@@ -39,6 +48,7 @@ class Decision:
     remaining: int  # whole bucket tokens left (X-RateLimit-Remaining)
     retry_after_ms: int
     reason: Reason
+    reservation: Reservation | None = None  # set when admitted: reconcile it after the call
 
     @property
     def retry_after_s(self) -> int:
@@ -79,6 +89,7 @@ class RedisRateLimiter:
     def __init__(self, redis: "Redis") -> None:
         self._redis = redis
         self._script = redis.register_script(SCRIPT)
+        self._reconcile = redis.register_script(RECONCILE_SCRIPT)
 
     async def load(self) -> None:
         """SCRIPT LOAD at startup, so the first request does not pay for it. Optional:
@@ -102,4 +113,19 @@ class RedisRateLimiter:
             )
         except (RedisError, OSError) as exc:
             raise LimiterUnavailableError from exc
-        return Decision.from_reply(reply)
+        decision = Decision.from_reply(reply)
+        if not decision.allowed:
+            return decision
+        return replace(decision, reservation=Reservation(tenant_id, day, reserve))
+
+    async def reconcile(self, reservation: Reservation, actual: int) -> None:
+        """Settle a reservation with the tokens really used, on its own day counter.
+        Best effort for the caller: a failure here must not fail the answered request."""
+        delta = reconcile_delta(reservation, actual)
+        if delta == 0:
+            return
+        key = budget_key(reservation.tenant_id, reservation.day)
+        try:
+            await self._reconcile(keys=[key], args=[delta])
+        except (RedisError, OSError) as exc:
+            raise LimiterUnavailableError from exc

@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.8 Token estimation, reservation, reconciliation (`ratelimit/tokens.py`). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T2.9 Degraded in-memory limiter on Redis errors; 429 with `Retry-After`. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -47,6 +47,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T2.8)
+- `ratelimit/tokens.py` (pure): `estimate_text_tokens` (ceil chars / 4, characters not bytes), `estimate_prompt_tokens`, `reserve_for` (prompt estimate + `max_tokens`, or the 4096 cap when unset: conservative, refunded on reconcile), `actual_tokens` (reported usage; else prompt estimate + answer chars / 4 for interrupted streams; 0 when the upstream produced nothing), `Reservation`, `reconcile_delta`.
+- `RedisRateLimiter`: an admitted `Decision` carries its `Reservation` (tenant, UTC day, tokens); `reconcile(reservation, actual)` applies the difference to the reservation's own day counter through a small Lua script that only touches an existing counter (a plain `INCRBY` after expiry would create a counter without TTL). Zero difference → no Redis call.
+- Not wired into requests yet: design steps 4 and 14 belong to the orchestrator (T4.4); T2.10's exit test needs the limiter on `/v1`, so the call goes in with T2.9/T2.10.
+- Tests: 14 new unit → 507 unit; +8 integration (reservation on admitted/rejected decisions, refund is spendable again, overrun charged and blocks the next reservation, reconcile after midnight hits the reservation day, expired counter not recreated, Redis down, 20 parallel reconciles exact) → 108 integration.
 
 ### 2026-12-10 (T2.7)
 - `tests/integration/test_token_bucket.py` now covers the full table on real Redis 7: exactly `burst` admitted from a full bucket; linear refill with fractional tokens (0.5 s → retry 500 ms; 1.5 s → admit, 0.5 left); refill capped at `burst` after long idle; retry time counts the missing fraction (rpm 6 → 7.5 s, `Retry-After` 8); rejections do not delay refill and change no state; **50 parallel / burst 10 → exactly 10 admitted, 20 of 20 runs**; 30 parallel reservations of 90 against 1000 → exactly 11 admitted, counter 990; idle bucket expires (2x full-refill TTL) and comes back full; TTL refreshed on each admit; clock stepping back neither adds nor removes tokens and never moves `ts` back; lowering `burst` caps stored tokens at once; budget resets at 00:00 UTC; reserve 0 passes a spent budget but still takes a bucket token; `load()` with Redis down.

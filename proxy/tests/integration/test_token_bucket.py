@@ -18,6 +18,7 @@ from gateway.ratelimit.limiter import (
     LimiterUnavailableError,
     RedisRateLimiter,
 )
+from gateway.ratelimit.tokens import Reservation
 from tests.fakes.auth import DEFAULT_POLICY
 
 pytestmark = pytest.mark.integration
@@ -265,3 +266,94 @@ async def test_zero_reserve_passes_a_spent_budget_but_still_takes_a_token(redis:
     decision = await take(limiter, reserve=0)
 
     assert (decision.allowed, decision.remaining) == (True, 1)
+
+
+# ---------- T2.8 reconciliation ----------
+
+
+async def test_admitted_decision_carries_its_reservation(redis: Redis) -> None:
+    decision = await take(RedisRateLimiter(redis), reserve=250)
+
+    assert decision.reservation == Reservation(
+        tenant_id=TENANT, day=utc_day(datetime.fromtimestamp(NOW_MS / 1000, UTC)), tokens=250
+    )
+
+
+async def test_rejected_decision_has_no_reservation(redis: Redis) -> None:
+    decision = await take(RedisRateLimiter(redis), reserve=5000)
+
+    assert (decision.allowed, decision.reservation) == (False, None)
+
+
+async def test_reconcile_refunds_unused_tokens(redis: Redis) -> None:
+    limiter = RedisRateLimiter(redis)
+    decision = await take(limiter, reserve=800)
+    assert decision.reservation is not None
+
+    await limiter.reconcile(decision.reservation, actual=120)
+
+    assert await redis.get(budget()) == "120"
+    assert (await take(limiter, reserve=880)).allowed  # the refund is spendable again
+
+
+async def test_reconcile_charges_usage_above_the_estimate(redis: Redis) -> None:
+    limiter = RedisRateLimiter(redis)
+    decision = await take(limiter, reserve=100)
+    assert decision.reservation is not None
+
+    await limiter.reconcile(decision.reservation, actual=1100)
+
+    assert await redis.get(budget()) == "1100"  # over the limit: next reservation is refused
+    assert (await take(limiter, reserve=1)).reason == "budget"
+
+
+async def test_reconcile_after_midnight_hits_the_reservation_day(redis: Redis) -> None:
+    limiter = RedisRateLimiter(redis)
+    decision = await take(limiter, reserve=800)
+    assert decision.reservation is not None
+    tomorrow = (NOW_MS // 86_400_000 + 1) * 86_400_000
+    await take(limiter, reserve=10, now_ms=tomorrow)
+
+    await limiter.reconcile(decision.reservation, actual=300)
+
+    assert await redis.get(budget()) == "300"
+    next_day = budget_key(TENANT, utc_day(datetime.fromtimestamp(tomorrow / 1000, UTC)))
+    assert await redis.get(next_day) == "10"
+
+
+async def test_reconcile_never_recreates_an_expired_counter(redis: Redis) -> None:
+    """INCRBY on a missing key would create a counter with no TTL that never goes away."""
+    limiter = RedisRateLimiter(redis)
+    decision = await take(limiter, reserve=800)
+    assert decision.reservation is not None
+    await redis.delete(budget())
+
+    await limiter.reconcile(decision.reservation, actual=100)
+
+    assert await redis.exists(budget()) == 0
+
+
+async def test_reconcile_with_redis_down_raises_limiter_unavailable() -> None:
+    dead = Redis.from_url("redis://127.0.0.1:1/0", socket_connect_timeout=0.5)
+    reservation = Reservation(tenant_id=TENANT, day=utc_day(datetime.now(UTC)), tokens=10)
+    try:
+        with pytest.raises(LimiterUnavailableError):
+            await RedisRateLimiter(dead).reconcile(reservation, actual=0)
+    finally:
+        await dead.aclose()
+
+
+async def test_parallel_reconciles_keep_the_counter_exact(redis: Redis) -> None:
+    policy = POLICY.model_copy(update={"burst": 100, "daily_token_budget": 10**6})
+    limiter = RedisRateLimiter(redis)
+    decisions = [await take(limiter, policy=policy, reserve=1000) for _ in range(20)]
+
+    await asyncio.gather(
+        *(
+            limiter.reconcile(d.reservation, actual=i)
+            for i, d in enumerate(decisions)
+            if d.reservation
+        )
+    )
+
+    assert await redis.get(budget()) == str(sum(range(20)))
