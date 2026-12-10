@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.7 Lua tests: first request, burst, refill, rejection, concurrency, expiration. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T2.8 Token estimation, reservation, reconciliation (`ratelimit/tokens.py`). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -47,6 +47,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T2.7)
+- `tests/integration/test_token_bucket.py` now covers the full table on real Redis 7: exactly `burst` admitted from a full bucket; linear refill with fractional tokens (0.5 s → retry 500 ms; 1.5 s → admit, 0.5 left); refill capped at `burst` after long idle; retry time counts the missing fraction (rpm 6 → 7.5 s, `Retry-After` 8); rejections do not delay refill and change no state; **50 parallel / burst 10 → exactly 10 admitted, 20 of 20 runs**; 30 parallel reservations of 90 against 1000 → exactly 11 admitted, counter 990; idle bucket expires (2x full-refill TTL) and comes back full; TTL refreshed on each admit; clock stepping back neither adds nor removes tokens and never moves `ts` back; lowering `burst` caps stored tokens at once; budget resets at 00:00 UTC; reserve 0 passes a spent budget but still takes a bucket token; `load()` with Redis down.
+- Mutation check of `token_bucket.lua` (8 hand-made mutants: no capacity cap, `ts` moving back, negative elapsed time, no TTL, state written on rejection, budget off by one, retry ignoring the fraction, new bucket empty): all 8 caught. The first run let 3 survive (clock and no-state-change tests were too weak); both tests were tightened.
+- Numbers: 38 token-bucket tests in ~5 s; `gateway.ratelimit` coverage 97% integration-only (target 80%, testing.md). Unit 493; integration 100.
 
 ### 2026-12-10 (T2.6)
 - `ratelimit/token_bucket.lua`: bucket (`rl:{tenant}`, capacity `burst`, refill `rpm/60000` per ms, starts full, clock steps back add nothing) then daily budget (`budget:{tenant}:{yyyymmdd}`, `used + reserve <= limit`), atomically; a rejection changes nothing. Reply `{allowed, remaining, retry_after_ms, reason}`: the reason (rate / budget) was added to the design so the API can pick `rate_limited` vs `budget_exceeded`; the budget retry (ms to 00:00 UTC) is passed in, so the script does no date maths.
