@@ -9,7 +9,7 @@ Owned exclusively by `pipeline/orchestrator.py`. A `RequestContext` (`pipeline/c
 | # | Step | Module | Key behavior |
 | --- | --- | --- | --- |
 | 1 | Parse and validate | `api/schemas.py` | Pydantic, OpenAI schema subset, `extra="allow"` but explicit validation of fields the proxy reads. Assign `request_id`. Reject unsupported features (400) instead of ignoring them. Body > 256 KB → 413. |
-| 2 | Authenticate | `auth/` | `Authorization: Bearer sk-...` → HMAC-SHA256 with `API_KEY_PEPPER` → Redis `apikey:{hash}` (300 s TTL), Postgres fallback. Unknown/revoked → 401. |
+| 2 | Authenticate | `auth/` | Exactly one `Authorization: Bearer sk-...` header, well-formed key (else 401 without touching a store) → HMAC-SHA256 with `API_KEY_PEPPER` → Redis `apikey:{hash}` (300 s TTL), Postgres fallback that writes the result back (revocations too, unknown keys never). Unknown/revoked → 401. Redis down → Postgres only; Postgres down → cached keys only; key not checkable → 503 + `Retry-After`. Tenant and key ID come only from the stored record and are bound to the log context. Until the orchestrator (T4.4) it runs as a `/v1` router dependency (`api/auth.py`). |
 | 3 | Load policy | `pipeline/` + `db/repo.py` | In-process cache, 30 s. Suspended tenant → 403 `tenant_suspended`. |
 | 4 | Rate limit + budget | `ratelimit/` | One Lua call: take one bucket token and reserve estimated tokens. Reject 429 + `Retry-After`. |
 | 5 | Input guardrails | `guardrails/runner.py` | PII (Presidio in thread), injection, length, banned patterns via `asyncio.gather`, 300 ms overall. Combined action: block / redact / flag / allow. Timeout = flag + non-cacheable. |

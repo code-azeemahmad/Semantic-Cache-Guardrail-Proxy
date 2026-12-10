@@ -19,7 +19,8 @@ The gateway adds privacy and safety **controls**. It reduces risk; it does not g
 
 - Client keys: `sk-` + 32 random bytes (`secrets.token_bytes`) as fixed-width base62, 43 chars, so every key is 46 chars (`gateway/auth/keys.py`). Shown once on creation. Stored as HMAC-SHA256 lowercase hex with `API_KEY_PEPPER` (at least 32 chars, checked at startup; generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`). The display prefix is the first 8 chars (`sk-` + 5 random chars): for identification only, not unique, never used for lookup. Tokens that are not well-formed are rejected before hashing. Never log a raw key; `IssuedKey` hides it from `repr`, and settings validation errors never echo input values.
 - **Rotating the pepper invalidates every key.** Document this in the runbook; rotation means re-issuing all keys.
-- Revocation: `DELETE /admin/keys/{id}` sets `revoked_at` and deletes `apikey:{hash}` so it takes effect immediately.
+- Revocation: `DELETE /admin/keys/{id}` sets `revoked_at` and deletes `apikey:{hash}` so it takes effect immediately (otherwise a cached key stays valid up to 300 s; the integration test shows both steps are needed).
+- Lookup (`auth/lookup.py`): one fixed 401 message for missing, malformed, unknown and revoked keys; lookup only by `key_hash`; unknown keys are not cached; the proxy refuses to start without `API_KEY_PEPPER` or `DATABASE_URL`, and malformed store URLs fail with fixed text (`REDIS_URL` and `DATABASE_URL` are secrets in settings). Cache write-backs are `SET NX`, so revocation records written by the admin API always win a race. The log sanitizer redacts any value containing `sk-`.
 - Admin: `ADMIN_TOKEN` compared with `hmac.compare_digest`. Admin routes, `/metrics` and `/readyz` are blocked on the public hostname by a Cloudflare rule.
 
 ## 3. Tenant isolation (by construction)

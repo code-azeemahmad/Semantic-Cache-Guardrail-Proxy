@@ -23,7 +23,7 @@ Coverage target: 80% on `cache/`, `ratelimit/`, `providers/`, `guardrails/` (pyt
 | `make lint` | `uv run --project proxy ruff format --check . && uv run --project proxy ruff check .` |
 | `make typecheck` | `uv run --project proxy mypy --strict proxy/src/gateway` |
 | `make test` | `uv run --project proxy pytest proxy/tests/unit -q` |
-| `make test-int` | `uv run --project proxy pytest proxy/tests/integration -q` (needs Docker; skipped without it). From T2.1: `test_migrations.py` (Postgres 16 via testcontainers: upgrade, server defaults, CHECKs, cascades, downgrade to base, `alembic check` drift), ~1 min |
+| `make test-int` | `uv run --project proxy pytest proxy/tests/integration -q` (needs Docker; skipped without it). From T2.3: `test_auth_stores.py` (key lookup on real Redis + Postgres, store outages, revocation). Shared fixtures in `tests/integration/conftest.py` (one Postgres and one Redis container per session). From T2.1: `test_migrations.py` (Postgres 16 via testcontainers: upgrade, server defaults, CHECKs, cascades, downgrade to base, `alembic check` drift), ~1 min |
 | `make test-e2e` | `uv run --project proxy pytest -m e2e proxy/tests/e2e` (needs real Ollama with the configured models; skipped if it is down; warms the models first, ~1 min on the CPU laptop) |
 
 ## 3. Mock Ollama (`tests/fakes/mock_ollama.py`)

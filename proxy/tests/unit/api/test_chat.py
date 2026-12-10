@@ -8,12 +8,16 @@ from openai import AsyncOpenAI
 from gateway.api.chat import router
 from gateway.config import Settings
 from gateway.main import create_app
+from tests.fakes.auth import AUTH_HEADERS, TEST_KEY, make_authenticator
 
 
 def client(**overrides: Any) -> TestClient:
     base = {"primary_model": "primary-x", "fallback_model": "fallback-y"}
     base.update(overrides)
-    return TestClient(create_app(Settings(_env_file=None, **base)))  # type: ignore[call-arg]
+    return TestClient(
+        headers=AUTH_HEADERS,
+        app=create_app(Settings(_env_file=None, **base), authenticator=make_authenticator()),
+    )  # type: ignore[call-arg]
 
 
 def test_list_models_has_openai_list_shape() -> None:
@@ -38,10 +42,14 @@ def test_list_models_never_exposes_the_fallback() -> None:
 
 
 async def test_openai_sdk_parses_the_model_list() -> None:
-    app = create_app(Settings(_env_file=None, primary_model="primary-x"))  # type: ignore[call-arg]
+    app = create_app(
+        Settings(_env_file=None, primary_model="primary-x"), authenticator=make_authenticator()
+    )  # type: ignore[call-arg]
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://gw") as http:
-        sdk = AsyncOpenAI(base_url="http://gw/v1", api_key="test-key", http_client=http)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://gw", headers=AUTH_HEADERS
+    ) as http:
+        sdk = AsyncOpenAI(base_url="http://gw/v1", api_key=TEST_KEY, http_client=http)
 
         page = await sdk.models.list()
 
@@ -52,6 +60,8 @@ def test_models_route_fails_clearly_without_create_app_settings() -> None:
     app = FastAPI()
     app.include_router(router)
 
-    response = TestClient(app, raise_server_exceptions=False).get("/v1/models")
+    response = TestClient(headers=AUTH_HEADERS, app=app, raise_server_exceptions=False).get(
+        "/v1/models"
+    )
 
     assert response.status_code == 500

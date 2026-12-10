@@ -313,3 +313,13 @@ def test_structlog_and_stdlib_follow_the_current_stdout(
 
     out = capsys.readouterr().out
     assert "from_structlog" in out and "stdlib_log" in out
+
+
+def test_api_key_shaped_values_are_redacted_even_under_allowed_keys() -> None:
+    stream = configured()
+    key = "sk-" + "A1b2C3d4E5" * 4 + "xyz"
+
+    [record] = emit(stream, key_id=key, model="sk-abcde")
+
+    assert record["key_id"] == "<redacted>" and record["model"] == "<redacted>"
+    assert "sk-" not in stream.getvalue()

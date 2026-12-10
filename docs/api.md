@@ -9,7 +9,7 @@ OpenAI-compatible public API, a token-protected admin API, and unauthenticated o
 | Method | Route | Purpose | Phase |
 | --- | --- | --- | --- |
 | POST | `/v1/chat/completions` | Chat, streaming or not | 1 |
-| GET | `/v1/models` | Models a client may request: `default` and the primary's real name (OpenAI list shape, `owned_by: gateway`, `created: 0`). Unauthenticated until Phase 2 adds keys | 1 |
+| GET | `/v1/models` | Models a client may request: `default` and the primary's real name (OpenAI list shape, `owned_by: gateway`, `created: 0`). Needs a client key (since T2.3) | 1 |
 
 ### Chat request body
 
@@ -86,14 +86,14 @@ One `GatewayError` hierarchy, one handler, OpenAI's shape. No stack traces to cl
 | Status | Codes | When |
 | --- | --- | --- |
 | 400 | `invalid_request`, `prompt_too_long`, `model_not_allowed` | Validation failures (body validation and malformed JSON are 400, not FastAPI's default 422). The message is `<field path>: <reason>` with a fixed reason per error kind (`is required`, `must not be empty`, `is out of range`, `has the wrong type`, `has an unsupported value`, ...), e.g. `messages.0.role: has an unsupported value`; never the input value or pydantic's own text |
-| 401 | `invalid_api_key` | Missing, unknown or revoked key |
+| 401 | `invalid_api_key` | Missing, malformed, unknown or revoked key, or more than one `Authorization` header; one fixed message for all, checked before body validation |
 | 403 | `blocked_by_guardrail`, `tenant_suspended` | Policy block: `request blocked by guardrail: <category>` with category `pii`, `prompt_injection` or `banned_pattern`, never the matched text |
 | 404 | `not_found` | Unknown route (`invalid_request_error`). Any other framework 4xx becomes 400 `invalid_request` |
 | 405 | `method_not_allowed` | Wrong method for a route, with `Allow` (`invalid_request_error`) |
 | 413 | `request_too_large` | Body over the limit (256 KB) |
 | 429 | `rate_limited`, `budget_exceeded` | With `Retry-After` |
 | 502 | `upstream_error` | Ollama returned an error status (other than 503) or a malformed/failed stream |
-| 503 | `overloaded`, `upstream_unavailable` | Queue full, Ollama busy (its 503), Ollama unreachable, or both breakers open; with `Retry-After` |
+| 503 | `overloaded`, `upstream_unavailable` | Queue full, Ollama busy (its 503), Ollama unreachable, both breakers open, or the key cannot be checked because the key stores are down; with `Retry-After` |
 | 504 | `upstream_timeout` | Upstream timed out before the response started |
 | 500 | `internal_error` | Unexpected exception (also any framework 5xx); logged with class name and `request_id` only, no stack trace or message to the client |
 

@@ -11,6 +11,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - All logs are JSON, including uvicorn's and libraries' own lines; no access-log lines with client IPs or query strings (a `request_completed` line per request instead).
 
 ### Added
+- All `/v1` routes (including `/v1/models`) now require a client API key: `Authorization: Bearer sk-...`. Missing, malformed, unknown or revoked keys get 401 `invalid_api_key`; if the key stores are down the gateway answers 503 with `Retry-After` instead of rejecting valid keys. The proxy needs `API_KEY_PEPPER` and `DATABASE_URL` to start.
 - Postgres schema (tenants, API keys, per-tenant policies with documented defaults and CHECK constraints, append-only request log) with the first Alembic migration; `make migrate`, and `make up` now applies migrations through a one-off `migrate` Compose service built from the new `proxy/Dockerfile`.
 - Client disconnects (while waiting for the first token, mid-stream, or during a non-streaming request) now cancel the upstream model call within a second.
 - `POST /v1/chat/completions` passthrough to Ollama, streaming (SSE with keep-alive comments) and non-streaming, OpenAI response shape with consistent `id`/`model` and `X-Model-Used`; upstream failures mapped to 502/503/504 OpenAI-style errors.

@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.3 key lookup (Redis cache, Postgres fallback, 401 paths). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T2.4 admin auth and tenant/key/policy routes. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -18,7 +18,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | --- | --- | --- | --- | --- |
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
-| 2 Tenants and limits | In progress | 2026-12-10 | | T2.1, T2.2 done |
+| 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.3 done |
 | 3 Guardrails | Not started | | | |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
@@ -47,6 +47,15 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T2.3)
+- `auth/lookup.py` `Authenticator`: exactly one `Authorization: Bearer <key>` header, `is_well_formed` before any store call, HMAC, Redis `apikey:{hash}` (300 s, `auth/key_cache.py`, pydantic-validated, invalid value deleted), Postgres fallback (`auth/key_directory.py` → `db/repo.py`) with write-back; revocations cached, unknown keys not. One fixed 401 for every rejection. Redis down → Postgres; Postgres down → cached keys only; uncheckable key → 503 + `Retry-After` 5 s.
+- Wiring: `api/auth.py` `require_principal` as the `/v1` router dependency (moves into the orchestrator with T4.4); `request.state.principal`; tenant_id/key_id bound to the log context and unbound per request in `RequestIdMiddleware` (a test runs two requests in one context; it fails without the unbind). Lifespan builds the Redis client (0.5 s timeouts) and the Postgres engine (2 s connect/command, pool 5+5) and fails closed (`StartupConfigError`) without `API_KEY_PEPPER` or `DATABASE_URL`. `create_app(authenticator=...)` for tests; `tests/fakes/auth.py` has in-memory stores and a test key; existing API tests now send it.
+- Tests: 57 new unit (lookup paths, header strictness, shared-prefix keys, outages, Redis cache with fakeredis, unreachable Postgres within the connect timeout, API 401/503 shapes, OpenAI SDK `AuthenticationError`, log context) → 391 unit; integration 35 (+8 on real Redis 7 + Postgres 16). Coverage `auth/` + `db/` 97%. e2e (real Ollama, in-memory key stores) 3 passed in 4.5 min.
+- Reviews: tenant-isolation and PII auditors PASS (no critical/high). Applied: write-back is `SET NX` (a lookup racing a revocation can no longer re-cache the key as active; integration race test), tenant-spoofing test (body `tenant_id`/`user`, `X-Tenant-Id` ignored), `REDIS_URL` is now a `SecretStr`, malformed `REDIS_URL`/`DATABASE_URL` fail startup with fixed text and a cut exception chain, the log sanitizer redacts any `sk-` value.
+- Follow-ups for **T2.4**: revoke writes a revoked `apikey:{hash}` record (overwrite, not NX) after the Postgres commit instead of deleting it, and returns 503 if Redis cannot be written; tenant/key deletion (if ever added) writes revoked records for all its keys. **Phase 10**: unknown-key floods reach Postgres (unknown keys are not cached): per-IP limit at Cloudflare or before auth, and/or a semaphore below the pool size for directory lookups.
+- Not in T2.3 (no task owns it yet): loading the policy (design step 3: suspended tenant → 403, missing policy fails closed) and `last_used_at` updates (at most once a minute). Suggest folding both into T2.6/T2.8, which need the policy anyway.
+- Note: malformed JSON and oversized bodies are still rejected (400/413) before auth, because FastAPI reads the body before router dependencies; harmless, but auth-before-parse arrives with the orchestrator.
 
 ### 2026-12-10 (T2.2)
 - `gateway/auth/keys.py` (pure): `generate_key(pepper)` → `IssuedKey(plaintext, prefix, key_hash)`; `sk-` + 32 bytes from `secrets.token_bytes` as fixed-width base62 (43 chars, 46 in all); `hash_key` = HMAC-SHA256 hex with the pepper; `display_prefix` = first 8 chars; `is_well_formed` rejects malformed bearer tokens before hashing. Plaintext hidden from `repr`.

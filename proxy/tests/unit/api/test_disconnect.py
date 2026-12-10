@@ -17,6 +17,7 @@ from gateway.api.schemas import ChatCompletionRequest
 from gateway.config import Settings
 from gateway.main import create_app
 from gateway.providers.base import ChatResult
+from tests.fakes.auth import AUTH_HEADERS, make_authenticator
 from tests.unit.api.fake_provider import FakeProvider, Sleep, chunk
 from tests.unit.api.log_helpers import events_of
 
@@ -76,7 +77,7 @@ async def run(
     provider: FakeProvider, client: Client, spec_version: str = "2.3"
 ) -> list[dict[str, Any]]:
     """Run one request; returns its logs (captured after create_app reconfigures structlog)."""
-    app = create_app(settings(), provider=provider)
+    app = create_app(settings(), provider=provider, authenticator=make_authenticator())
     scope = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": spec_version},
@@ -87,7 +88,11 @@ async def run(
         "raw_path": b"/v1/chat/completions",
         "query_string": b"",
         "root_path": "",
-        "headers": [(b"content-type", b"application/json"), (b"host", b"gw")],
+        "headers": [
+            (b"content-type", b"application/json"),
+            (b"host", b"gw"),
+            (b"authorization", AUTH_HEADERS["Authorization"].encode()),
+        ],
         "client": ("127.0.0.1", 1),
         "server": ("gw", 80),
         "state": {},

@@ -65,6 +65,7 @@ SAFE_FIELDS = frozenset(
 SAFE_EVENT = re.compile(r"[a-z][a-z0-9_.]*")
 SAFE_VALUE = re.compile(r"[A-Za-z0-9_.:/{}\-]{1,128}")
 REDACTED = "<redacted>"
+API_KEY_MARKER = "sk-"  # gateway.auth.keys.KEY_PREFIX; logs.py stays import-free of auth
 SAFE_STDLIB_MESSAGES = frozenset(
     {
         "Started server process [%d]",
@@ -121,7 +122,8 @@ def sanitize(_logger: Any, _method: str, event: MutableMapping[str, Any]) -> dic
 
 def _safe_value(value: Any) -> bool:
     if isinstance(value, str):
-        return SAFE_VALUE.fullmatch(value) is not None
+        # API keys (and their display prefixes) match SAFE_VALUE; never let one through.
+        return SAFE_VALUE.fullmatch(value) is not None and API_KEY_MARKER not in value
     return isinstance(value, SCALARS)
 
 

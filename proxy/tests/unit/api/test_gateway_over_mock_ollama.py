@@ -15,6 +15,7 @@ from openai import AsyncOpenAI
 import gateway.api.chat as chat_module
 from gateway.config import Settings
 from gateway.main import create_app
+from tests.fakes.auth import AUTH_HEADERS, TEST_KEY, make_authenticator
 from tests.fakes.mock_ollama import MockOllama, Script, serve_app
 
 RELEASE_DEADLINE_S = 1.0
@@ -32,7 +33,9 @@ async def gateway_url(mock: MockOllama) -> AsyncIterator[str]:
         settings = Settings(  # type: ignore[call-arg]
             _env_file=None, ollama_base_url=ollama_url, primary_model="mock-primary"
         )
-        async with serve_app(create_app(settings), lifespan="on") as url:
+        async with serve_app(
+            create_app(settings, authenticator=make_authenticator()), lifespan="on"
+        ) as url:
             yield url
 
 
@@ -40,7 +43,7 @@ async def test_openai_sdk_streams_through_gateway_and_mock(
     mock: MockOllama, gateway_url: str
 ) -> None:
     mock.script = Script(chunks=("Hel", "lo", "!"), chunk_delay_s=0.01, usage=(7, 3))
-    sdk = AsyncOpenAI(base_url=f"{gateway_url}/v1", api_key="k")
+    sdk = AsyncOpenAI(base_url=f"{gateway_url}/v1", api_key=TEST_KEY)
 
     stream = await sdk.chat.completions.create(
         model="default", messages=MESSAGES, stream=True, stream_options={"include_usage": True}
@@ -62,7 +65,7 @@ async def test_client_disconnect_mid_stream_closes_the_upstream_within_a_second(
     mock.script = Script(chunks=("tok",) * 200, chunk_delay_s=0.05)
     body = {"model": "default", "messages": MESSAGES, "stream": True}
 
-    async with httpx.AsyncClient(base_url=gateway_url) as client:
+    async with httpx.AsyncClient(base_url=gateway_url, headers=AUTH_HEADERS) as client:
         async with client.stream("POST", "/v1/chat/completions", json=body) as response:
             async for line in response.aiter_lines():
                 if line.startswith("data: "):
@@ -78,7 +81,7 @@ async def test_client_disconnect_before_first_token_closes_the_upstream_within_a
     mock.script = Script(first_delay_s=30)
     body = {"model": "default", "messages": MESSAGES, "stream": True}
 
-    async with httpx.AsyncClient(base_url=gateway_url, timeout=0.3) as client:
+    async with httpx.AsyncClient(base_url=gateway_url, timeout=0.3, headers=AUTH_HEADERS) as client:
         with pytest.raises(httpx.ReadTimeout):
             await client.post("/v1/chat/completions", json=body)
 
@@ -90,7 +93,7 @@ async def test_upstream_failures_reach_the_client_as_openai_errors(
 ) -> None:
     mock.script = Script(failure="overloaded_503")
 
-    async with httpx.AsyncClient(base_url=gateway_url) as client:
+    async with httpx.AsyncClient(base_url=gateway_url, headers=AUTH_HEADERS) as client:
         response = await client.post(
             "/v1/chat/completions", json={"model": "default", "messages": MESSAGES}
         )

@@ -22,6 +22,7 @@ KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPT
 OTHER_METHOD = "OTHER"  # the method is a client-chosen token
 MS_PER_S = 1000
 
+PRINCIPAL_LOG_FIELDS = ("tenant_id", "key_id")
 logger = structlog.get_logger(__name__)
 
 
@@ -86,3 +87,5 @@ class RequestIdMiddleware:
                     status=status,
                     duration_ms=round((time.perf_counter() - started) * MS_PER_S, 1),
                 )
+                # Bound by auth (api/auth.py); never let them outlive this request's context.
+                structlog.contextvars.unbind_contextvars(*PRINCIPAL_LOG_FIELDS)

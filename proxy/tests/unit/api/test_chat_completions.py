@@ -19,6 +19,7 @@ from gateway.providers.base import (
     ProviderTimeoutError,
     Usage,
 )
+from tests.fakes.auth import AUTH_HEADERS, TEST_KEY, make_authenticator
 from tests.unit.api.fake_provider import HAPPY, FakeProvider, Sleep, chunk, usage_chunk
 from tests.unit.api.log_helpers import events_of
 
@@ -49,7 +50,10 @@ def data_events(text: str) -> list[Any]:
 
 
 def post(provider: FakeProvider, **overrides: Any) -> httpx.Response:
-    with TestClient(create_app(settings(), provider=provider)) as client:
+    with TestClient(
+        headers=AUTH_HEADERS,
+        app=create_app(settings(), provider=provider, authenticator=make_authenticator()),
+    ) as client:
         return client.post("/v1/chat/completions", json=body(**overrides))
 
 
@@ -57,7 +61,10 @@ def post_capturing_logs(
     provider: FakeProvider, **overrides: Any
 ) -> tuple[httpx.Response, list[dict[str, Any]]]:
     """Build the app first: create_app reconfigures structlog, which would undo capture_logs."""
-    with TestClient(create_app(settings(), provider=provider)) as client:
+    with TestClient(
+        headers=AUTH_HEADERS,
+        app=create_app(settings(), provider=provider, authenticator=make_authenticator()),
+    ) as client:
         with structlog.testing.capture_logs() as logs:
             response = client.post("/v1/chat/completions", json=body(**overrides))
     return response, logs
@@ -218,10 +225,12 @@ async def test_openai_sdk_streams_and_completes_through_the_gateway() -> None:
         script=[chunk("Hel"), chunk("lo", finish="stop"), usage_chunk()],
         result=ChatResult("x", "m", "Hello", "stop", Usage(9, 2)),
     )
-    app = create_app(settings(), provider=provider)
+    app = create_app(settings(), provider=provider, authenticator=make_authenticator())
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://gw") as http:
-        sdk = AsyncOpenAI(base_url="http://gw/v1", api_key="k", http_client=http)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://gw", headers=AUTH_HEADERS
+    ) as http:
+        sdk = AsyncOpenAI(base_url="http://gw/v1", api_key=TEST_KEY, http_client=http)
         messages: Any = [{"role": "user", "content": PROMPT}]
 
         completion = await sdk.chat.completions.create(model="default", messages=messages)
@@ -237,7 +246,12 @@ async def test_openai_sdk_streams_and_completes_through_the_gateway() -> None:
 
 def test_stream_bug_before_first_chunk_is_a_500_not_an_upstream_error() -> None:
     with TestClient(
-        create_app(settings(), provider=FakeProvider(script=[ValueError(PROMPT)])),
+        headers=AUTH_HEADERS,
+        app=create_app(
+            settings(),
+            provider=FakeProvider(script=[ValueError(PROMPT)]),
+            authenticator=make_authenticator(),
+        ),
         raise_server_exceptions=False,
     ) as client:
         response = client.post("/v1/chat/completions", json=body(stream=True))
@@ -248,8 +262,12 @@ def test_stream_bug_before_first_chunk_is_a_500_not_an_upstream_error() -> None:
 
 
 async def test_missing_provider_is_a_500() -> None:
-    transport = httpx.ASGITransport(app=create_app(settings()))  # lifespan never runs
-    async with httpx.AsyncClient(transport=transport, base_url="http://gw") as http:
+    transport = httpx.ASGITransport(
+        app=create_app(settings(), authenticator=make_authenticator())
+    )  # lifespan never runs
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://gw", headers=AUTH_HEADERS
+    ) as http:
         response = await http.post("/v1/chat/completions", json=body())
 
     assert response.status_code == 500

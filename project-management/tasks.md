@@ -34,7 +34,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 
 - [x] T2.1 SQLAlchemy models for 4 tables; first Alembic migration; `migrate` Compose service
 - [x] T2.2 Key generation (`sk-` + 32 bytes base62), HMAC-SHA256 with pepper, prefix
-- [ ] T2.3 Key lookup: Redis `apikey:{hash}` 300 s, Postgres fallback; 401 paths
+- [x] T2.3 Key lookup: Redis `apikey:{hash}` 300 s, Postgres fallback; 401 paths
 - [ ] T2.4 Admin auth (constant-time) and tenant/key/policy routes; revocation deletes Redis entry
 - [ ] T2.5 `scripts/seed.py`, `scripts/create_key.py`
 - [ ] T2.6 `token_bucket.lua` (bucket + budget) with EVALSHA / NOSCRIPT reload

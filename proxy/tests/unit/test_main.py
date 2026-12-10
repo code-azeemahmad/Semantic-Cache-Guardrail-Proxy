@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 import gateway.main as main
 from gateway.api.errors import UpstreamError
+from gateway.auth.lookup import Authenticator
 from gateway.config import Settings
 from gateway.main import (
     CONNECT_TIMEOUT_S,
@@ -15,10 +16,69 @@ from gateway.main import (
     create_app,
     get_http_client,
 )
+from tests.fakes.auth import TEST_PEPPER
+
+
+@pytest.mark.parametrize(
+    ("missing", "variable"),
+    [("api_key_pepper", "API_KEY_PEPPER"), ("database_url", "DATABASE_URL")],
+)
+def test_startup_fails_closed_without_auth_secrets(missing: str, variable: str) -> None:
+    app = create_app(make_settings(**{missing: None}))
+
+    with pytest.raises(main.StartupConfigError, match=f"^{variable} is not set$"):
+        with TestClient(app):
+            pass
+
+
+@pytest.mark.parametrize(
+    ("setting", "value", "variable"),
+    [
+        ("redis_url", "redis://:S3C#SENTINELPW@h:6379/0", "REDIS_URL"),
+        ("database_url", "postgresql+asyncpg://u:SENTINELPW@h:notaport/db", "DATABASE_URL"),
+    ],
+)
+def test_malformed_store_urls_fail_startup_with_fixed_text(
+    setting: str, value: str, variable: str
+) -> None:
+    app = create_app(make_settings(**{setting: value}))
+
+    with pytest.raises(main.StartupConfigError) as excinfo:
+        with TestClient(app):
+            pass
+    assert str(excinfo.value) == f"{variable} is invalid"
+    assert excinfo.value.__suppress_context__ and excinfo.value.__cause__ is None
+
+
+def test_redis_url_is_a_secret() -> None:
+    settings = make_settings(redis_url="redis://:SENTINELPW@h:6379/0")
+    assert "SENTINELPW" not in repr(settings)
+
+
+def test_lifespan_builds_the_real_authenticator_and_redis_timeouts() -> None:
+    app = create_app(make_settings())
+
+    with TestClient(app):
+        assert isinstance(app.state.authenticator, Authenticator)
+
+
+def test_redis_client_has_short_timeouts() -> None:
+    redis = main.build_redis_client(make_settings())
+    kwargs = redis.connection_pool.connection_kwargs
+    assert kwargs["socket_timeout"] == main.REDIS_TIMEOUT_S
+    assert kwargs["socket_connect_timeout"] == main.REDIS_TIMEOUT_S
+    assert kwargs["decode_responses"] is True
+
+
+# The real lifespan builds Redis and Postgres clients lazily: no server is contacted here.
+LIFESPAN_SECRETS: dict[str, Any] = {
+    "api_key_pepper": TEST_PEPPER,
+    "database_url": "postgresql+asyncpg://u:p@127.0.0.1:1/db",
+}
 
 
 def make_settings(**overrides: Any) -> Settings:
-    return Settings(_env_file=None, **overrides)  # type: ignore[call-arg]
+    return Settings(_env_file=None, **{**LIFESPAN_SECRETS, **overrides})  # type: ignore[call-arg]
 
 
 def test_healthz_returns_200_ok() -> None:

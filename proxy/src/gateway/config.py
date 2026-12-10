@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     verifier_model: str = "qwen2.5:0.5b"
 
     # Stores
-    redis_url: str = "redis://localhost:6379/0"
+    redis_url: SecretStr = SecretStr("redis://localhost:6379/0")  # may hold a password
     qdrant_url: str = "http://localhost:6333"
     database_url: SecretStr | None = None
 

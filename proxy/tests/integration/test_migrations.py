@@ -6,56 +6,19 @@ a clean downgrade to base, and no drift between the ORM models and the migration
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Iterator
-from pathlib import Path
 
 import pytest
 from alembic import command
-from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from gateway.auth.keys import generate_key
+from tests.integration.conftest import alembic_config, new_tenant
 
 pytestmark = pytest.mark.integration
 
-POSTGRES_IMAGE = "postgres:16.16"  # same tag as deploy/compose.yaml
-ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
 TABLES = {"tenants", "api_keys", "policies", "requests"}
-
-
-@pytest.fixture(scope="module")
-def database_url() -> Iterator[str]:
-    try:
-        from testcontainers.community.postgres import PostgresContainer
-
-        container = PostgresContainer(POSTGRES_IMAGE, driver="asyncpg")
-        container.start()
-    except Exception as exc:  # noqa: BLE001 - any Docker failure means "cannot run here"
-        pytest.skip(f"Docker/Postgres unavailable: {type(exc).__name__}")
-    try:
-        yield container.get_connection_url()
-    finally:
-        container.stop()
-
-
-def alembic_config(url: str) -> Config:
-    cfg = Config(str(ALEMBIC_INI))
-    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
-    return cfg
-
-
-@pytest.fixture
-async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
-    cfg = alembic_config(database_url)
-    await asyncio.to_thread(command.upgrade, cfg, "head")
-    eng = create_async_engine(database_url)
-    try:
-        yield eng
-    finally:
-        await eng.dispose()
-        await asyncio.to_thread(command.downgrade, cfg, "base")
 
 
 async def table_names(eng: AsyncEngine) -> set[str]:
@@ -64,17 +27,6 @@ async def table_names(eng: AsyncEngine) -> set[str]:
             text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
         )
         return {r[0] for r in rows}
-
-
-async def new_tenant(eng: AsyncEngine, name: str = "acme") -> uuid.UUID:
-    async with eng.begin() as conn:
-        tenant_id: uuid.UUID = (
-            await conn.execute(
-                text("INSERT INTO tenants (name) VALUES (:n) RETURNING id"), {"n": name}
-            )
-        ).scalar_one()
-        await conn.execute(text("INSERT INTO policies (tenant_id) VALUES (:t)"), {"t": tenant_id})
-    return tenant_id
 
 
 async def test_upgrade_creates_the_four_tables(engine: AsyncEngine) -> None:

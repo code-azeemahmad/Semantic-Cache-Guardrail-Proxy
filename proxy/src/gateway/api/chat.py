@@ -14,10 +14,11 @@ from typing import Any, Literal
 
 import anyio
 import structlog
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
+from gateway.api.auth import require_principal
 from gateway.api.errors import (
     GatewayError,
     OverloadedError,
@@ -46,7 +47,8 @@ from gateway.providers.base import (
 )
 from gateway.providers.models import listed_models, resolve_model
 
-router = APIRouter(prefix="/v1")
+# Every /v1 route needs a valid client key (401 otherwise).
+router = APIRouter(prefix="/v1", dependencies=[Depends(require_principal)])
 logger = structlog.get_logger(__name__)
 
 MODEL_OWNER = "gateway"

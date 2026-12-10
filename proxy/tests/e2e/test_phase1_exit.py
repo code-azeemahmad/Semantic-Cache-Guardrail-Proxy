@@ -18,6 +18,7 @@ from openai import AsyncOpenAI
 
 from gateway.config import Settings
 from gateway.main import create_app
+from tests.fakes.auth import TEST_KEY, make_authenticator
 from tests.fakes.mock_ollama import serve_app
 
 pytestmark = pytest.mark.e2e
@@ -46,8 +47,10 @@ def settings() -> Settings:
 
 @pytest.fixture
 async def sdk(settings: Settings) -> AsyncIterator[AsyncOpenAI]:
-    async with serve_app(create_app(settings), lifespan="on") as url:
-        yield AsyncOpenAI(base_url=f"{url}/v1", api_key="unused-until-phase-2", timeout=120)
+    # In-memory key stores: this exit test is about the model path, not Redis/Postgres.
+    app = create_app(settings, authenticator=make_authenticator())
+    async with serve_app(app, lifespan="on") as url:
+        yield AsyncOpenAI(base_url=f"{url}/v1", api_key=TEST_KEY, timeout=120)
 
 
 async def test_sdk_streams_from_real_ollama(sdk: AsyncOpenAI, settings: Settings) -> None:
