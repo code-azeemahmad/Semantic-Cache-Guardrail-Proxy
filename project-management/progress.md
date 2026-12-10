@@ -7,10 +7,10 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 4: Exact-match cache L1 |
-| Next task | T4.2 `pipeline/eligibility.py` pure `(eligible, reason)`; unit tests per rule. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T4.3 `cache/exact.py` with TTL and namespace; `cache/replay.py` (SSE + JSON). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
-| Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010) |
+| Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible, or should the gateway pin one for cacheable requests? (decide before T4.4) |
 
 ## Phase tracker
 
@@ -20,7 +20,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
-| 4 L1 cache | In progress | 2026-12-10 | | T4.1 done; ADR-014 |
+| 4 L1 cache | In progress | 2026-12-10 | | T4.1–T4.2 done; ADR-014 |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
@@ -50,6 +50,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T4.2)
+- `pipeline/eligibility.py` (pure, no clock needed): `check_eligibility(request, policy, guard_result) -> Eligibility(eligible, reason)`, frozen, unpacks as a pair, rejects inconsistent pairs. `IneligibleReason` (StrEnum, fixed labels): `bypass`, `cache_disabled`, `multi_turn`, `unsupported_param`, `temperature`, `pii`, `guard_timeout`, `guard_flag`, checked in that order. Not wired in yet (T4.4).
+- Choices (design.md section 3): extra fields other than `user` and `n` (top level) or any extra on a message → `unsupported_param` (the ADR-014 follow-up); `cache=refresh` is eligible; `pii_mode=off` with a clean result is eligible (ADR-005 exempts off). **Unset `temperature` is ineligible**: the relay leaves it out and Ollama samples at its default (~0.8), so it is not "≤ 0.3". Consequence for T4.4/T4.6 and the Phase 8 eval: clients and eval scripts must send `temperature` explicitly to hit the cache. Owner may prefer the gateway to pin a temperature for eligible requests instead (would change what reaches Ollama: decide before T4.4).
+- 43 unit tests, `eligibility.py` coverage 100%: each rule alone, eight multi-turn shapes, the temperature boundary (0.3 eligible, 0.31 not) and the per-tenant limit, six answer-changing/unknown fields, message extras, PII flag/redact, timeout, injection/banned/length flags, precedence (bypass first; PII before timeout and injection), inputs unchanged. Full suite 957 passed; ruff, mypy --strict clean.
 
 ### 2026-12-10 (T4.1)
 - `cache/keys.py` (pure): `normalize_text`, `cache_key(request, model) -> CacheKey(digest, system_hash, params_hash)`, `exact_key(tenant, ns, digest)` (validates ns ≥ 1 and a 64-hex digest), `point_id` (UUIDv5 under a pinned namespace). Not wired in yet (T4.4).
