@@ -11,6 +11,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - All logs are JSON, including uvicorn's and libraries' own lines; no access-log lines with client IPs or query strings (a `request_completed` line per request instead).
 
 ### Added
+- Postgres schema (tenants, API keys, per-tenant policies with documented defaults and CHECK constraints, append-only request log) with the first Alembic migration; `make migrate`, and `make up` now applies migrations through a one-off `migrate` Compose service built from the new `proxy/Dockerfile`.
 - Client disconnects (while waiting for the first token, mid-stream, or during a non-streaming request) now cancel the upstream model call within a second.
 - `POST /v1/chat/completions` passthrough to Ollama, streaming (SSE with keep-alive comments) and non-streaming, OpenAI response shape with consistent `id`/`model` and `X-Model-Used`; upstream failures mapped to 502/503/504 OpenAI-style errors.
 - Project documentation set: CLAUDE.md, README, PRD, requirements, architecture, design, API, data design, security, tech stack, testing, evaluation, roadmap, implementation plan, coding standards, folder structure, dev environment, deployment, failure modes, runbook, ADR-001 to ADR-008, task list and progress tracker.

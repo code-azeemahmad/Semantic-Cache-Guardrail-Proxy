@@ -68,6 +68,9 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | pytest / pytest-asyncio / pytest-cov / respx | 9.2.0 / 1.5.0 / 7.1.0 / 0.23.1 | 2026-12-10 |
 | openai (dev, API-contract tests) | 3.66.0 | 2026-12-10 |
 | pre-commit | 4.7.0 (`uv tool`); hooks ruff-pre-commit v0.17.6, gitleaks v8.30.1 | 2026-12-10 |
+| SQLAlchemy[asyncio] / asyncpg / Alembic | 2.1.10 / 0.32.0 / 1.20.1 | 2026-12-10 |
+| testcontainers[postgres] (dev) | 4.15.0 (use `testcontainers.community.postgres`) | 2026-12-10 |
+| Proxy image base | `python:3.12.16-slim`, `ghcr.io/astral-sh/uv:0.13.13` | 2026-12-10 |
 | Redis image | `redis:7.4.12` | 2026-12-10 |
 | Qdrant image | `qdrant/qdrant:v1.20.3` | 2026-12-10 |
 | Postgres image | `postgres:16.16` | 2026-12-10 |

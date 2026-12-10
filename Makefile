@@ -7,6 +7,7 @@ COMPOSE := docker compose --env-file .env -f deploy/compose.yaml
 up:
 	@test -f .env || { echo "Missing .env: copy .env.example to .env and fill in values."; exit 1; }
 	$(COMPOSE) up -d --wait
+	$(COMPOSE) --profile migrate run --rm --build migrate
 
 down:
 	$(COMPOSE) down
@@ -29,8 +30,10 @@ test-int:
 test-e2e:
 	$(UV) pytest -m e2e proxy/tests/e2e
 
+# Applies migrations from WSL using DATABASE_URL in .env (postgresql+asyncpg://...@localhost:5432/...).
 migrate:
-	@echo "not yet implemented (Phase 2: Alembic)"; exit 1
+	$(UV) alembic -c proxy/alembic.ini upgrade head
+
 obs-up:
 	@echo "not yet implemented (Phase 7: observability)"; exit 1
 eval:

@@ -10,8 +10,8 @@ PostgreSQL holds four tables, Redis holds counters, the exact cache and the key 
 | --- | --- | --- |
 | id | uuid PK | |
 | name | text unique | |
-| status | text | `active` or `suspended` |
-| cache_ns | integer default 1 | Increment to flush the tenant's cache |
+| status | text default `active` | CHECK `active` or `suspended` |
+| cache_ns | integer default 1 | CHECK ≥ 1. Flush only ever increments it (`SET cache_ns = cache_ns + 1`), never sets a value |
 | created_at | timestamptz | |
 
 ### api_keys
@@ -20,7 +20,7 @@ PostgreSQL holds four tables, Redis holds counters, the exact cache and the key 
 | --- | --- | --- |
 | id | uuid PK | |
 | tenant_id | uuid FK → tenants, ON DELETE CASCADE, indexed | |
-| key_hash | char(64) unique | HMAC-SHA256 hex |
+| key_hash | char(64) unique | HMAC-SHA256 hex; CHECK lowercase `^[0-9a-f]{64}$` (a raw key can never fit) |
 | prefix | varchar(12) | 8-char display prefix |
 | name | text | |
 | created_at | timestamptz | |
@@ -29,7 +29,7 @@ PostgreSQL holds four tables, Redis holds counters, the exact cache and the key 
 
 ### policies
 
-One row per tenant (PK/FK `tenant_id`). Modes that weaken protection (`off`) must be explicit, never defaults.
+One row per tenant (PK/FK `tenant_id`, ON DELETE CASCADE). All defaults are server defaults, so a bare `INSERT INTO policies (tenant_id)` gets them. Modes that weaken protection (`off`) must be explicit, never defaults. Positive CHECKs on `rpm`, `burst`, `daily_token_budget`, `max_prompt_tokens` and both TTLs; `verify_band` and `max_cache_temperature` ≥ 0.
 
 | Column | Default | Constraint / notes |
 | --- | --- | --- |
@@ -37,8 +37,8 @@ One row per tenant (PK/FK `tenant_id`). Modes that weaken protection (`off`) mus
 | burst | 10 | Bucket capacity |
 | daily_token_budget | 200000 | |
 | max_prompt_tokens | 3000 | Fits `OLLAMA_CONTEXT_LENGTH=4096` with room for the answer |
-| pii_mode | `redact` | off, flag, redact, block |
-| injection_mode | `flag` | off, flag, block |
+| pii_mode | `redact` | CHECK off, flag, redact, block |
+| injection_mode | `flag` | CHECK off, flag, block |
 | banned_patterns | `{}` text[] | |
 | cache_enabled | true | |
 | semantic_enabled | true | |
@@ -47,7 +47,7 @@ One row per tenant (PK/FK `tenant_id`). Modes that weaken protection (`off`) mus
 | max_cache_temperature | 0.3 | |
 | exact_ttl_seconds | 3600 | **DA-2** (plan had a single `cache_ttl_seconds` 86400) |
 | semantic_ttl_seconds | 86400 | **DA-2** |
-| output_mode | `streaming` | **DA-3**: streaming, buffered |
+| output_mode | `streaming` | **DA-3**: CHECK streaming, buffered |
 | updated_at | timestamptz | |
 
 ### requests (append-only log)
@@ -70,13 +70,16 @@ One row per tenant (PK/FK `tenant_id`). Modes that weaken protection (`off`) mus
 | guardrail_flags | jsonb (categories and actions only, never matched text) |
 | error_code | text null |
 
+No foreign keys: the append-only log outlives the tenants and keys it names. CHECK constraints on `cache_status` and `outcome` (value sets above); `guardrail_flags` defaults to `{}` and must be a JSON object (CHECK).
+
 Indexes: `(tenant_id, created_at DESC)` for the log view; `(created_at)` for pruning; partial `(tenant_id, created_at) WHERE outcome <> 'ok'`. The scheduler deletes rows older than 30 days.
 
 ### Migrations (Alembic)
 
-- One migration per change; autogenerate, then hand-review.
+- Models: `proxy/src/gateway/db/models.py` (allowed values as module constants). Config: `proxy/alembic.ini`; env: `proxy/migrations/env.py` (async, URL from `DATABASE_URL`, never logged); versions: `proxy/migrations/versions/NNNN_<slug>.py` (`0001_initial_schema.py` creates the four tables). Constraint names follow a fixed naming convention (`ck_`, `uq_`, `fk_`, `pk_`, `ix_`).
+- One migration per change: `cd proxy && uv run alembic revision --autogenerate --rev-id NNNN -m "..."`, then hand-review. The integration test runs `alembic check` so models and migrations cannot drift.
 - **Never edit an applied migration**; write a new one. Every migration has a working downgrade.
-- Migrations run as the one-off `migrate` Compose service (`alembic upgrade head`) before the proxy starts.
+- Migrations run as the one-off `migrate` Compose service (`alembic upgrade head`, image built from `proxy/Dockerfile`, Compose profile `migrate`) before the proxy starts; `make up` runs it after the stores are healthy, `make migrate` runs the same from WSL against `DATABASE_URL`.
 - UUID primary keys where listed.
 
 ## 2. Redis 7

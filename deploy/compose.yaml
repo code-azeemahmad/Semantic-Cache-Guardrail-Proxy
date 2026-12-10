@@ -1,4 +1,5 @@
-# Dev stores for the gateway. Ollama runs on the Windows host (ADR-002), not here.
+# Dev stores for the gateway, plus the one-off `migrate` job. Ollama runs as a systemd
+# service inside WSL2 (CPU; see docs/dev-environment.md), not here.
 # Run from the repo root: docker compose --env-file .env -f deploy/compose.yaml up -d --wait
 name: semantic-gateway
 
@@ -57,6 +58,21 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # One-off job: applies Alembic migrations, then exits. `make up` runs it after the stores
+  # are healthy; the proxy service (Phase 10) will depend on it completing successfully.
+  migrate:
+    build: ../proxy
+    image: semantic-gateway/proxy:dev
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    restart: "no"
+    profiles: ["migrate"]
 
 volumes:
   redis-data:

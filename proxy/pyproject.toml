@@ -4,10 +4,13 @@ version = "0.1.0"
 description = "OpenAI-compatible gateway with semantic cache, guardrails and circuit breaker in front of local Ollama"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic==1.20.1",
     "anyio==4.16.0",
+    "asyncpg==0.32.0",
     "fastapi==0.166.0",
     "httpx==0.29.0",
     "pydantic-settings==2.16.4",
+    "sqlalchemy[asyncio]==2.1.10",
     "structlog==26.1.0",
     "uvicorn[standard]==0.56.0",
 ]
@@ -36,7 +39,10 @@ mypy_path = "src"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-markers = ["e2e: needs a real Ollama on the host"]
+markers = [
+    "e2e: needs a real Ollama on the host",
+    "integration: needs Docker (testcontainers)",
+]
 
 [dependency-groups]
 dev = [
@@ -47,4 +53,5 @@ dev = [
     "pytest-cov==7.1.0",
     "respx==0.23.1",
     "ruff==0.17.6",
+    "testcontainers[postgres]==4.15.0",
 ]
