@@ -7,9 +7,9 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 0: Foundation (in progress) |
-| Next task | T0.3 (verify) |
+| Next task | T0.4 (Windows side) and T0.5 |
 | Last release | none |
-| Blockers | `make` and the Docker daemon not visible from the Claude Code shell (needed for T0.3 verification and T0.5) |
+| Blockers | `make` not on the Claude Code shell's PATH (needed from T0.5); real `.env` not yet in the repo root |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
 
 ## Phase tracker
@@ -42,10 +42,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 ## Log
 
-### 2026-12-10 (T0.3, in progress)
+### 2026-12-10 (T0.3)
 - `deploy/compose.yaml` written: `redis:7.4.12`, `qdrant/qdrant:v1.20.3`, `postgres:16.16` (tags looked up on Docker Hub), ports on 127.0.0.1, named volumes, memory limits 600m/1g/512m, healthchecks. Postgres user/password/db come from `.env` via `${VAR:?}` (approved; names added to dev-environment §7; `.env.example` gets them in T0.5).
 - `docker compose config -q` passes with dummy vars and fails with a clear message without them.
-- **Not yet verified:** `up -d --wait` and healthchecks. The Docker daemon is not reachable from this shell (`/var/run/docker.sock` missing; Docker Desktop WSL integration for this distro is probably off). Blocker added below.
+- Verified in a throwaway project (`-p scg-verify`, dummy Postgres vars passed inline; the real `.env` was not present in the repo root): `up -d --wait` brings redis 7.4.12, qdrant 1.20.3 (reports version 1.20.3, `/readyz` ready) and postgres 16.16 to `healthy`; `redis-cli ping` returns PONG with appendonly yes; `select version()` reports 16.16; ports bound to 127.0.0.1 only; memory limits 600 MiB / 1 GiB / 512 MiB applied; missing `POSTGRES_PASSWORD` fails with a clear message.
+- Containers and the three throwaway volumes (`scg-verify_*`) removed with the owner's OK.
 
 ### 2026-12-10 (T0.2)
 - `proxy/` created with `uv init --package`; `src/gateway/` layout, tool config (ruff `E,F,I,B,UP,ASYNC,S`, mypy strict, pytest asyncio auto + `e2e` marker) in `pyproject.toml`. Pins in docs/tech-stack.md §4, versions looked up on PyPI.
