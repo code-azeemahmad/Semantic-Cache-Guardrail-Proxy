@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.3 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
+| Next task | T1.4 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
 | Last release | none |
 | Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -44,6 +44,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.3)
+- `providers/base.py`: runtime-checkable `ModelProvider` protocol (`stream_chat`, `chat`, `health_check`), frozen `ChatResult`/`Usage`, and provider errors with `counts_as_failure` per design §6 (connection, timeout, 5xx except 503 count; 4xx and 503 do not).
+- `providers/ollama.py`: `build_payload` always sends `stream: true` + `include_usage`, the real model name, and only known sampling fields (drops `cache` and unknown extras); SSE parsing skips comments, ends at `[DONE]`, raises on invalid JSON, non-object events, mid-stream `error` events and a stream that ends without `[DONE]`; `chat()` accumulates content, finish_reason, usage; `health_check()` via `/api/tags` (2 s), never raises. Upstream bodies never copied into errors. respx API checked (Context7).
+- Tests first: 22 new with respx. 85 unit tests pass, 100% on providers; ruff, mypy clean.
 
 ### 2026-12-10 (T1.2)
 - `api/schemas.py`: `ChatCompletionRequest` / `ChatMessage` with the api.md rules (non-empty messages, roles, text-only content, temperature 0–2, top_p 0–1, max_tokens 1–4096, ≤ 4 stop strings, `cache` mode); harmless extra fields kept; tools/functions/logprobs/audio/images/`n > 1` rejected with "not supported".
