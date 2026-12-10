@@ -1,13 +1,15 @@
 """The single GatewayError hierarchy and its OpenAI-shaped handlers (docs/api.md section 4).
 
 Messages are written by the gateway, never copied from client input, so they cannot leak
-prompts or PII. Clients never see stack traces.
+prompts or PII. Unexpected exceptions are caught by `CatchAllMiddleware` so that neither the
+client nor the server log (uvicorn prints tracebacks with `str(exc)`) ever sees their text.
 """
 
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = structlog.get_logger(__name__)
 
@@ -115,17 +117,53 @@ async def _handle_gateway_error(request: Request, exc: Exception) -> JSONRespons
 async def _handle_validation_error(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, RequestValidationError):  # registered for it only
         raise exc
+    # Never log `exc` or `str(exc)`: RequestValidationError renders the offending input values.
     return error_response(request, InvalidRequestError(_validation_message(exc)))
 
 
-async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
-    logger.error(
-        "unhandled_exception", error_class=type(exc).__name__, request_id=_request_id(request)
-    )
-    return error_response(request, GatewayError("internal error"))
+class CatchAllMiddleware:
+    """Turn any unhandled exception into a 500 and log only its class name.
+
+    Starlette's own server-error handler always re-raises, after which uvicorn logs the full
+    traceback and message; this middleware sits inside it, so nothing escapes the app.
+    Never log `exc` itself or `str(exc)`: exception text can carry prompts or answers.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = finished = False
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal started, finished
+            if message["type"] == "http.response.start":
+                started = True
+            elif message["type"] == "http.response.body" and not message.get("more_body"):
+                finished = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracking_send)
+        except Exception as exc:
+            request = Request(scope)
+            logger.error(
+                "unhandled_exception",
+                error_class=type(exc).__name__,
+                request_id=_request_id(request),
+                response_started=started,
+            )
+            if not started:
+                response = error_response(request, GatewayError("internal error"))
+                await response(scope, receive, send)
+            elif not finished:  # headers are out: the status cannot change, so end the body
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
 
 
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(GatewayError, _handle_gateway_error)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
-    app.add_exception_handler(Exception, _handle_unexpected)
+    app.add_middleware(CatchAllMiddleware)

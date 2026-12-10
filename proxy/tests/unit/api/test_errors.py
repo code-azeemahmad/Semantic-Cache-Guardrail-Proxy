@@ -1,8 +1,12 @@
+from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 from gateway.api.errors import (
     AuthenticationError,
@@ -149,3 +153,65 @@ def test_unexpected_exception_is_500_without_stack_trace() -> None:
     assert payload["code"] == "internal_error"
     assert "secret internals" not in response.text
     assert "Traceback" not in response.text
+
+
+PII_MARKER = "jane@example.com 555-12-3456"
+
+
+def raw_asgi_app_raising(error: Exception) -> FastAPI:
+    app = FastAPI()
+    install_error_handlers(app)
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise error
+
+    return app
+
+
+async def test_unexpected_exception_never_reaches_the_server_log() -> None:
+    # Raw ASGI (not TestClient): an exception escaping the app is what uvicorn logs
+    # with a full traceback, so nothing may escape.
+    app = raw_asgi_app_raising(RuntimeError(f"failed on {PII_MARKER}"))
+    transport = httpx.ASGITransport(app=app)
+
+    with capture_logs() as logs:
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            response = await client.get("/boom")
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert PII_MARKER not in response.text
+    assert logs == [
+        {
+            "event": "unhandled_exception",
+            "log_level": "error",
+            "error_class": "RuntimeError",
+            "request_id": None,
+            "response_started": False,
+        }
+    ]
+
+
+async def test_exception_after_stream_started_is_contained_and_logged_by_class_only() -> None:
+    app = FastAPI()
+    install_error_handlers(app)
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"data: first\n\n"
+        raise ValueError(f"mid-stream {PII_MARKER}")
+
+    @app.get("/stream")
+    async def stream() -> StreamingResponse:
+        return StreamingResponse(chunks(), media_type="text/event-stream")
+
+    transport = httpx.ASGITransport(app=app)
+    with capture_logs() as logs:
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            response = await client.get("/stream")
+
+    assert response.status_code == 200  # headers were already sent
+    assert PII_MARKER not in response.text
+    assert logs[0]["error_class"] == "ValueError"
+    assert logs[0]["response_started"] is True
+    assert all(PII_MARKER not in str(entry) for entry in logs)

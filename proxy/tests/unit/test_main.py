@@ -116,3 +116,7 @@ def test_create_app_installs_the_openai_error_handlers() -> None:
 
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "upstream_error"
+
+
+def test_debug_mode_is_off_so_tracebacks_never_reach_clients() -> None:
+    assert create_app(make_settings()).debug is False

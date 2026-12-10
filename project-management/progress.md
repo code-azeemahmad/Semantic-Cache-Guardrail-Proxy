@@ -45,6 +45,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 ## Log
 
+### 2026-12-10 (PII audit of T1.2: fix)
+- `pii-privacy-auditor` on b01d810: client responses clean, but **HIGH**: unexpected exceptions escaped the app (Starlette's `ServerErrorMiddleware` always re-raises), so uvicorn would log the full traceback and `str(exc)`, which can hold prompt/answer text. The unit test missed it because `TestClient(raise_server_exceptions=False)` swallows the re-raise.
+- Fix (test first, raw ASGI via `httpx.ASGITransport` with a PII marker): `CatchAllMiddleware` inside the server-error layer returns the OpenAI 500, logs only class name, `request_id` and `response_started`, and cleanly ends a stream that already started. Comment added: never log `RequestValidationError` (it renders input values). Test that `app.debug` is off (debug mode would send tracebacks to clients).
+- MEDIUM/LOW audit items tracked as T1.2a. 88 unit tests pass.
+
 ### 2026-12-10 (T1.3)
 - `providers/base.py`: runtime-checkable `ModelProvider` protocol (`stream_chat`, `chat`, `health_check`), frozen `ChatResult`/`Usage`, and provider errors with `counts_as_failure` per design §6 (connection, timeout, 5xx except 503 count; 4xx and 503 do not).
 - `providers/ollama.py`: `build_payload` always sends `stream: true` + `include_usage`, the real model name, and only known sampling fields (drops `cache` and unknown extras); SSE parsing skips comments, ends at `[DONE]`, raises on invalid JSON, non-object events, mid-stream `error` events and a stream that ends without `[DONE]`; `chat()` accumulates content, finish_reason, usage; `health_check()` via `/api/tags` (2 s), never raises. Upstream bodies never copied into errors. respx API checked (Context7).
