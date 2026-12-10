@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.2 key generation and hashing. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T2.3 key lookup (Redis cache, Postgres fallback, 401 paths). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -18,7 +18,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | --- | --- | --- | --- | --- |
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
-| 2 Tenants and limits | In progress | 2026-12-10 | | T2.1 done |
+| 2 Tenants and limits | In progress | 2026-12-10 | | T2.1, T2.2 done |
 | 3 Guardrails | Not started | | | |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
@@ -47,6 +47,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T2.2)
+- `gateway/auth/keys.py` (pure): `generate_key(pepper)` → `IssuedKey(plaintext, prefix, key_hash)`; `sk-` + 32 bytes from `secrets.token_bytes` as fixed-width base62 (43 chars, 46 in all); `hash_key` = HMAC-SHA256 hex with the pepper; `display_prefix` = first 8 chars; `is_well_formed` rejects malformed bearer tokens before hashing. Plaintext hidden from `repr`.
+- `API_KEY_PEPPER` must be ≥ 32 chars (checked in config and in `keys.py`); settings now use `hide_input_in_errors`, because pydantic echoed the rejected value in the error (caught by the new test).
+- Migration `0002_api_key_prefix_format` (hand-written; autogenerate misses CHECKs): `prefix ~ '^sk-[0-9A-Za-z]{5}$'`. Closes the T2.1 review's prefix follow-up.
+- Tests: 33 new unit (format, base62 vectors, HMAC vector, uniqueness over 1000, repr hiding, pepper checks, malformed tokens refused) → 328 unit; integration 27 (a generated key passes the DB checks; bad prefixes rejected; downgrade covers 0002).
+- Reviews: tenant-isolation and PII auditors PASS (no critical/high). Applied: `hash_key` refuses malformed tokens with fixed text (an exception could otherwise carry a raw token).
+- Follow-ups for **T2.3**: require `API_KEY_PEPPER` at startup (fail closed, never default it); parse `Authorization: Bearer <token>` strictly and check `is_well_formed` before any Redis/Postgres call; look up by `key_hash` only (never prefix; test two keys sharing a prefix in different tenants); tenant only from the validated `apikey:{hash}` value; Postgres fallback checks `revoked_at`; one fixed 401 text for malformed/unknown/revoked; log `key_id` only; pepper read via `get_secret_value()` at the call site. **T2.4**: return the plaintext only in the creation response (never `asdict`/serialize `IssuedKey`); no route moves a key to another tenant; any key-row change deletes `apikey:{hash}`.
 
 ### 2026-12-10 (T2.1)
 - Phase 2 started by the owner with the ADR superseding ADR-002 still open.

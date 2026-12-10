@@ -10,11 +10,18 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+MIN_PEPPER_LENGTH = 32  # API_KEY_PEPPER; HMAC keys shorter than this weaken key hashes
+
 
 class Settings(BaseSettings):
     # env_ignore_empty: a blank NAME= line (as in a copied .env.example) keeps the default.
+    # hide_input_in_errors: a rejected value (e.g. a short pepper) is never echoed in errors.
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", env_ignore_empty=True, extra="ignore"
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,
+        extra="ignore",
+        hide_input_in_errors=True,
     )
 
     env: Literal["dev", "prod"] = "dev"
@@ -54,6 +61,14 @@ class Settings(BaseSettings):
     @classmethod
     def upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
+
+    @field_validator("api_key_pepper")
+    @classmethod
+    def pepper_is_long_enough(cls, value: SecretStr | None) -> SecretStr | None:
+        # Fixed message: never echo the value. Same minimum as gateway.auth.keys.
+        if value is not None and len(value.get_secret_value()) < MIN_PEPPER_LENGTH:
+            raise ValueError(f"must be at least {MIN_PEPPER_LENGTH} characters")
+        return value
 
     @model_validator(mode="after")
     def force_prompt_logging_off_in_prod(self) -> Self:

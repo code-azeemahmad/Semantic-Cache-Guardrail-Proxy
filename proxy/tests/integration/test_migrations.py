@@ -16,6 +16,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from gateway.auth.keys import generate_key
+
 pytestmark = pytest.mark.integration
 
 POSTGRES_IMAGE = "postgres:16.16"  # same tag as deploy/compose.yaml
@@ -193,15 +195,30 @@ async def test_deleting_a_tenant_cascades_to_keys_and_policy(engine: AsyncEngine
     assert (keys, policies) == (0, 0)
 
 
-async def add_key(eng: AsyncEngine, tenant_id: uuid.UUID, key_hash: str) -> None:
+async def add_key(
+    eng: AsyncEngine, tenant_id: uuid.UUID, key_hash: str, prefix: str = "sk-abcde"
+) -> None:
     async with eng.begin() as conn:
         await conn.execute(
             text(
-                "INSERT INTO api_keys (tenant_id, key_hash, prefix, name)"
-                " VALUES (:t, :h, 'sk-abcde', 'ci')"
+                "INSERT INTO api_keys (tenant_id, key_hash, prefix, name) VALUES (:t, :h, :p, 'ci')"
             ),
-            {"t": tenant_id, "h": key_hash},
+            {"t": tenant_id, "h": key_hash, "p": prefix},
         )
+
+
+async def test_a_generated_key_satisfies_the_api_keys_checks(engine: AsyncEngine) -> None:
+    issued = generate_key("p" * 32)
+    await add_key(engine, await new_tenant(engine), issued.key_hash, issued.prefix)
+
+
+@pytest.mark.parametrize("bad_prefix", ["sk-abcdef", "sk-abcd", "sk-ab_de", "pk-abcde", ""])
+async def test_prefix_must_be_the_8_char_display_prefix(
+    engine: AsyncEngine, bad_prefix: str
+) -> None:
+    tenant_id = await new_tenant(engine)
+    with pytest.raises(IntegrityError):
+        await add_key(engine, tenant_id, "d" * 64, bad_prefix)
 
 
 async def test_deleting_one_tenant_leaves_other_tenants_untouched(engine: AsyncEngine) -> None:

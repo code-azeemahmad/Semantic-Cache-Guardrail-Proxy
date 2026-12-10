@@ -17,7 +17,7 @@ The gateway adds privacy and safety **controls**. It reduces risk; it does not g
 
 ## 2. Authentication and keys
 
-- Client keys: `sk-` + 32 random bytes (base62). Shown once on creation. Stored as HMAC-SHA256 hex with `API_KEY_PEPPER`. 8-character prefix kept for identification. Never log a raw key.
+- Client keys: `sk-` + 32 random bytes (`secrets.token_bytes`) as fixed-width base62, 43 chars, so every key is 46 chars (`gateway/auth/keys.py`). Shown once on creation. Stored as HMAC-SHA256 lowercase hex with `API_KEY_PEPPER` (at least 32 chars, checked at startup; generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`). The display prefix is the first 8 chars (`sk-` + 5 random chars): for identification only, not unique, never used for lookup. Tokens that are not well-formed are rejected before hashing. Never log a raw key; `IssuedKey` hides it from `repr`, and settings validation errors never echo input values.
 - **Rotating the pepper invalidates every key.** Document this in the runbook; rotation means re-issuing all keys.
 - Revocation: `DELETE /admin/keys/{id}` sets `revoked_at` and deletes `apikey:{hash}` so it takes effect immediately.
 - Admin: `ADMIN_TOKEN` compared with `hmac.compare_digest`. Admin routes, `/metrics` and `/readyz` are blocked on the public hostname by a Cloudflare rule.

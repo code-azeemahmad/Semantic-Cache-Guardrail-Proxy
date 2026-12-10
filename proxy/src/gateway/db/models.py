@@ -89,7 +89,11 @@ class Tenant(Base):
 class ApiKey(Base):
     __tablename__ = "api_keys"
     # Lowercase hex only: two spellings of one digest must not both pass the UNIQUE check.
-    __table_args__ = (CheckConstraint("key_hash ~ '^[0-9a-f]{64}$'", name="key_hash_hex"),)
+    __table_args__ = (
+        CheckConstraint("key_hash ~ '^[0-9a-f]{64}$'", name="key_hash_hex"),
+        # Display prefix only: "sk-" + 5 base62 chars (gateway.auth.keys.PREFIX_LENGTH).
+        CheckConstraint("prefix ~ '^sk-[0-9A-Za-z]{5}$'", name="prefix_format"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid, primary_key=True, server_default=func.gen_random_uuid()

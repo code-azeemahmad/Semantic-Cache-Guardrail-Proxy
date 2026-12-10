@@ -33,7 +33,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 ## Phase 2: Tenants, keys, rate limits, budgets (2 d)
 
 - [x] T2.1 SQLAlchemy models for 4 tables; first Alembic migration; `migrate` Compose service
-- [ ] T2.2 Key generation (`sk-` + 32 bytes base62), HMAC-SHA256 with pepper, prefix
+- [x] T2.2 Key generation (`sk-` + 32 bytes base62), HMAC-SHA256 with pepper, prefix
 - [ ] T2.3 Key lookup: Redis `apikey:{hash}` 300 s, Postgres fallback; 401 paths
 - [ ] T2.4 Admin auth (constant-time) and tenant/key/policy routes; revocation deletes Redis entry
 - [ ] T2.5 `scripts/seed.py`, `scripts/create_key.py`

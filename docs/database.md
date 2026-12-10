@@ -21,7 +21,7 @@ PostgreSQL holds four tables, Redis holds counters, the exact cache and the key 
 | id | uuid PK | |
 | tenant_id | uuid FK → tenants, ON DELETE CASCADE, indexed | |
 | key_hash | char(64) unique | HMAC-SHA256 hex; CHECK lowercase `^[0-9a-f]{64}$` (a raw key can never fit) |
-| prefix | varchar(12) | 8-char display prefix |
+| prefix | varchar(12) | 8-char display prefix, CHECK `^sk-[0-9A-Za-z]{5}$` (migration 0002); not unique, never a lookup key |
 | name | text | |
 | created_at | timestamptz | |
 | last_used_at | timestamptz | Updated at most once per minute |

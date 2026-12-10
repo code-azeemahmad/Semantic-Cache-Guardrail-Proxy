@@ -75,6 +75,10 @@ def test_key_hash_must_be_lowercase_hex() -> None:
     assert "key_hash ~ '^[0-9a-f]{64}$'" in check_texts("api_keys")
 
 
+def test_prefix_is_the_8_char_display_prefix_only() -> None:
+    assert "prefix ~ '^sk-[0-9A-Za-z]{5}$'" in check_texts("api_keys")
+
+
 def test_api_keys_columns() -> None:
     assert column_types("api_keys") == {
         "id": "UUID",
