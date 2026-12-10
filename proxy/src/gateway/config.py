@@ -10,7 +10,10 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-MIN_PEPPER_LENGTH = 32  # API_KEY_PEPPER; HMAC keys shorter than this weaken key hashes
+MIN_SECRET_LENGTH = (
+    32  # API_KEY_PEPPER and ADMIN_TOKEN; shorter ones are guessable or weak HMAC keys
+)
+MIN_PEPPER_LENGTH = MIN_SECRET_LENGTH
 
 
 class Settings(BaseSettings):
@@ -62,12 +65,12 @@ class Settings(BaseSettings):
     def upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
 
-    @field_validator("api_key_pepper")
+    @field_validator("api_key_pepper", "admin_token")
     @classmethod
-    def pepper_is_long_enough(cls, value: SecretStr | None) -> SecretStr | None:
+    def secret_is_long_enough(cls, value: SecretStr | None) -> SecretStr | None:
         # Fixed message: never echo the value. Same minimum as gateway.auth.keys.
-        if value is not None and len(value.get_secret_value()) < MIN_PEPPER_LENGTH:
-            raise ValueError(f"must be at least {MIN_PEPPER_LENGTH} characters")
+        if value is not None and len(value.get_secret_value()) < MIN_SECRET_LENGTH:
+            raise ValueError(f"must be at least {MIN_SECRET_LENGTH} characters")
         return value
 
     @model_validator(mode="after")

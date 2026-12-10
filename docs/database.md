@@ -91,7 +91,7 @@ Indexes: `(tenant_id, created_at DESC)` for the log view; `(created_at)` for pru
 | `rl:{tenant}` | hash | 2x refill time | `tokens`, `ts` (ms) |
 | `budget:{tenant}:{yyyymmdd}` | integer | 48 h | Tokens used today (reserved + reconciled) |
 | `exact:{tenant}:{ns}:{sha256}` | JSON string | `exact_ttl_seconds` | `{answer, model, usage, created_at}` |
-| `apikey:{hash}` | JSON string | 300 s | `{tenant_id, key_id, revoked}` (`KeyRecord`, extra fields rejected; an invalid value is deleted and treated as a miss). Written on a Postgres hit, including revoked keys; never for unknown keys |
+| `apikey:{hash}` | JSON string | 300 s | `{tenant_id, key_id, revoked}` (`KeyRecord`, extra fields rejected; an invalid value is deleted and treated as a miss). Written on a Postgres hit with SET NX, including revoked keys; never for unknown keys. The revoke route overwrites it with a revoked record (no NX) |
 
 Every key includes the tenant (the key cache is keyed by hash, which maps to exactly one tenant). Redis JSON values are validated with Pydantic models on read. Key hashing rules: [design.md §4](design.md#4-cache-keys).
 

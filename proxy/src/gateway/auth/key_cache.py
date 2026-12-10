@@ -40,3 +40,14 @@ class RedisKeyCache:
             await self._redis.set(cache_key(key_hash), record.model_dump_json(), ex=ttl_s, nx=True)
         except (RedisError, OSError) as exc:
             raise StoreUnavailableError from exc
+
+    async def store_revoked(self, key_hash: str, record: KeyRecord, ttl_s: int) -> None:
+        """Overwrite with a revoked record (revoke route, after the Postgres commit).
+
+        Unlike put(), this replaces whatever is there, so a cached active entry dies now.
+        """
+        revoked = record.model_copy(update={"revoked": True})
+        try:
+            await self._redis.set(cache_key(key_hash), revoked.model_dump_json(), ex=ttl_s)
+        except (RedisError, OSError) as exc:
+            raise StoreUnavailableError from exc

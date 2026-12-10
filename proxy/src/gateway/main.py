@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from redis.asyncio import Redis
 from sqlalchemy.exc import ArgumentError
 
+from gateway.api.admin import router as admin_router
 from gateway.api.chat import router as v1_router
 from gateway.api.errors import install_error_handlers
 from gateway.api.request_id import RequestIdMiddleware
@@ -93,10 +94,12 @@ def create_app(
                 except (ArgumentError, ValueError):
                     raise StartupConfigError("DATABASE_URL is invalid") from None
                 stack.push_async_callback(engine.dispose)
+                app.state.redis = redis
+                app.state.sessions = build_sessionmaker(engine)
                 app.state.authenticator = Authenticator(
                     pepper=pepper,
                     cache=RedisKeyCache(redis),
-                    directory=PostgresKeyDirectory(build_sessionmaker(engine)),
+                    directory=PostgresKeyDirectory(app.state.sessions),
                 )
             app.state.http_client = build_http_client(resolved)
             stack.push_async_callback(app.state.http_client.aclose)
@@ -113,6 +116,7 @@ def create_app(
     install_error_handlers(app)
     app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)
+    app.include_router(admin_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

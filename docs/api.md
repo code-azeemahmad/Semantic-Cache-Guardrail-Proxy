@@ -50,16 +50,16 @@ Streaming responses also set `Cache-Control: no-cache` and `X-Accel-Buffering: n
 
 ## 2. Admin endpoints
 
-`Authorization: Bearer <ADMIN_TOKEN>`, compared in constant time. Never routed through the public tunnel.
+`Authorization: Bearer <ADMIN_TOKEN>` (≥ 32 chars), compared in constant time (`api/admin.py`). Without `ADMIN_TOKEN` every admin call is 401. Request bodies reject unknown fields. Never routed through the public tunnel. Unknown IDs are 404 `not_found`. Every admin response has `Cache-Control: no-store`.
 
 | Method | Route | Purpose | Phase |
 | --- | --- | --- | --- |
-| POST | `/admin/tenants` | Create tenant and its default policy | 2 |
-| GET | `/admin/tenants` | List tenants with today's usage | 2 |
-| PATCH | `/admin/tenants/{id}` | Change status (`active` / `suspended`) | 2 |
-| POST | `/admin/tenants/{id}/keys` | Create key; returns the full key **once** | 2 |
-| DELETE | `/admin/keys/{key_id}` | Revoke key and delete its Redis `apikey:` entry (immediate effect) | 2 |
-| GET / PUT | `/admin/tenants/{id}/policy` | Read or replace policy (validated ranges) | 2 |
+| POST | `/admin/tenants` | Create tenant and its default policy in one transaction (`{name}`: lowercase `^[a-z0-9][a-z0-9_-]{0,62}$`). 201; duplicate name 409 `conflict` | 2 |
+| GET | `/admin/tenants` | List tenants (up to 1000, oldest first) with `tokens_today` from the UTC-day budget counter; `null` if Redis is down | 2 |
+| PATCH | `/admin/tenants/{id}` | Change status (`{status}`: `active` / `suspended`). **Stored only: `/v1` does not enforce suspension until policy loading (design step 3) lands** | 2 |
+| POST | `/admin/tenants/{id}/keys` | Create key (`{name}`, 1–100 chars); 201 with the full key in `key`, returned **once** (never stored, logged or shown again) | 2 |
+| DELETE | `/admin/keys/{key_id}` | Revoke key: sets `revoked_at` once (idempotent), then overwrites its Redis `apikey:` entry with a revoked record (immediate effect, wins over cache write-backs). after 3 quick attempts, 503 + `Retry-After` if Redis cannot be written: retry (until then a cached key may stay valid up to 300 s) | 2 |
+| GET / PUT | `/admin/tenants/{id}/policy` | Read or replace the whole policy; every field required. Ranges: rpm 1–100000, burst 1–10000, daily_token_budget 1–10⁹, max_prompt_tokens 1–32768, similarity_threshold 0.5–1.0, verify_band 0–0.5, max_cache_temperature 0–2, TTLs 1 s–30 days, modes as in database.md; banned_patterns ≤ 50 valid regexes of 1–200 chars | 2 |
 | POST | `/admin/tenants/{id}/cache/flush` | Increment `cache_ns` | 4 |
 | GET | `/admin/requests` | Query log, keyset pagination, max 200 per page | 7 |
 | GET | `/admin/stats` | Hit rate, p50/p95 latency by cache status, guardrail counts | 7 |
@@ -87,6 +87,7 @@ One `GatewayError` hierarchy, one handler, OpenAI's shape. No stack traces to cl
 | --- | --- | --- |
 | 400 | `invalid_request`, `prompt_too_long`, `model_not_allowed` | Validation failures (body validation and malformed JSON are 400, not FastAPI's default 422). The message is `<field path>: <reason>` with a fixed reason per error kind (`is required`, `must not be empty`, `is out of range`, `has the wrong type`, `has an unsupported value`, ...), e.g. `messages.0.role: has an unsupported value`; never the input value or pydantic's own text |
 | 401 | `invalid_api_key` | Missing, malformed, unknown or revoked key, or more than one `Authorization` header; one fixed message for all, checked before body validation |
+| 409 | `conflict` | Admin: a tenant with this name already exists |
 | 403 | `blocked_by_guardrail`, `tenant_suspended` | Policy block: `request blocked by guardrail: <category>` with category `pii`, `prompt_injection` or `banned_pattern`, never the matched text |
 | 404 | `not_found` | Unknown route (`invalid_request_error`). Any other framework 4xx becomes 400 `invalid_request` |
 | 405 | `method_not_allowed` | Wrong method for a route, with `Allow` (`invalid_request_error`) |

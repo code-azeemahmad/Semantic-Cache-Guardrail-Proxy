@@ -56,6 +56,26 @@ async def test_put_never_overwrites_an_existing_entry(redis: fakeredis.FakeAsync
     assert await cache.get(HASH) == revoked
 
 
+async def test_store_revoked_overwrites_an_active_entry(redis: fakeredis.FakeAsyncRedis) -> None:
+    """The revoke route must win over a cached active record (no NX here)."""
+    cache = RedisKeyCache(redis)
+    await cache.put(HASH, RECORD, 300)
+
+    await cache.store_revoked(HASH, RECORD, 300)
+
+    stored = await cache.get(HASH)
+    assert stored is not None and stored.revoked and stored.tenant_id == RECORD.tenant_id
+    assert 295 <= await redis.ttl(f"apikey:{HASH}") <= 300
+
+
+async def test_store_revoked_outage_raises(
+    server: fakeredis.FakeServer, redis: fakeredis.FakeAsyncRedis
+) -> None:
+    server.connected = False
+    with pytest.raises(StoreUnavailableError):
+        await RedisKeyCache(redis).store_revoked(HASH, RECORD, 300)
+
+
 async def test_missing_is_none(redis: fakeredis.FakeAsyncRedis) -> None:
     assert await RedisKeyCache(redis).get(HASH) is None
 

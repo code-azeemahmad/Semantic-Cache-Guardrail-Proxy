@@ -16,7 +16,14 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from gateway.api.schemas import FIELD_NAMES, MAX_STOP_SEQUENCES, VALIDATOR_MESSAGES
+from gateway.api.admin_schemas import ADMIN_FIELD_NAMES
+from gateway.api.admin_schemas import VALIDATOR_MESSAGES as ADMIN_VALIDATOR_MESSAGES
+from gateway.api.schemas import FIELD_NAMES as CHAT_FIELD_NAMES
+from gateway.api.schemas import MAX_STOP_SEQUENCES
+from gateway.api.schemas import VALIDATOR_MESSAGES as CHAT_VALIDATOR_MESSAGES
+
+FIELD_NAMES = CHAT_FIELD_NAMES | ADMIN_FIELD_NAMES
+VALIDATOR_MESSAGES = CHAT_VALIDATOR_MESSAGES | ADMIN_VALIDATOR_MESSAGES
 
 HTTP_SERVER_ERROR = 500
 
@@ -94,6 +101,11 @@ class TenantSuspendedError(GatewayError):
     default_message = "tenant is suspended"
 
 
+class ConflictError(GatewayError):
+    status_code, error_type, code = 409, "invalid_request_error", "conflict"
+    default_message = "already exists"
+
+
 class RequestTooLargeError(GatewayError):
     status_code, error_type, code = 413, "invalid_request_error", "request_too_large"
     default_message = "request body is too large"
@@ -163,6 +175,8 @@ TYPE_REASONS = {
     "less_than": "is out of range",
     "less_than_equal": "is out of range",
     "literal_error": "has an unsupported value",
+    "string_too_long": "is too long",
+    "string_pattern_mismatch": "has an unsupported format",
     **dict.fromkeys(
         [
             "bool_parsing",

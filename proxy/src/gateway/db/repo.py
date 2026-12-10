@@ -1,13 +1,16 @@
-"""Queries. Functions take a session and return plain values, never ORM objects."""
+"""Queries. Functions take a session. Lookups on the request path return plain values; admin
+functions return ORM rows loaded with expire_on_commit=False (read-only to callers)."""
 
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from gateway.db.models import ApiKey
+from gateway.db.models import ApiKey, Policy, Tenant
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,3 +32,121 @@ async def find_api_key_by_hash(session: AsyncSession, key_hash: str) -> ApiKeyRo
     if row is None:
         return None
     return ApiKeyRow(key_id=row.id, tenant_id=row.tenant_id, revoked_at=row.revoked_at)
+
+
+# ---------- admin (docs/api.md section 2) ----------
+
+
+TENANT_NAME_CONSTRAINT = "uq_tenants_name"
+
+
+class DuplicateNameError(Exception):
+    """A tenant with this name already exists."""
+
+
+async def create_tenant_with_policy(session: AsyncSession, name: str) -> Tenant:
+    """Tenant and its default policy in one transaction: a tenant never exists without one."""
+    tenant = Tenant(name=name)
+    session.add(tenant)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        if TENANT_NAME_CONSTRAINT in str(exc.orig):  # constraint name only, never values
+            raise DuplicateNameError from None
+        raise
+    session.add(Policy(tenant_id=tenant.id))
+    await session.commit()
+    await session.refresh(tenant)
+    return tenant
+
+
+async def list_tenants(session: AsyncSession, limit: int) -> list[Tenant]:
+    rows = await session.scalars(select(Tenant).order_by(Tenant.created_at, Tenant.id).limit(limit))
+    return list(rows)
+
+
+async def set_tenant_status(
+    session: AsyncSession, tenant_id: uuid.UUID, status: str
+) -> Tenant | None:
+    tenant = await session.get(Tenant, tenant_id)
+    if tenant is None:
+        return None
+    tenant.status = status
+    await session.commit()
+    await session.refresh(tenant)
+    return tenant
+
+
+async def create_api_key(
+    session: AsyncSession, tenant_id: uuid.UUID, name: str, key_hash: str, prefix: str
+) -> ApiKey | None:
+    """None if the tenant does not exist (checked under the same transaction)."""
+    if await session.get(Tenant, tenant_id) is None:
+        return None
+    key = ApiKey(tenant_id=tenant_id, name=name, key_hash=key_hash, prefix=prefix)
+    session.add(key)
+    await session.commit()
+    await session.refresh(key)
+    return key
+
+
+@dataclass(frozen=True, slots=True)
+class RevokedKey:
+    key_id: uuid.UUID
+    tenant_id: uuid.UUID
+    key_hash: str
+    name: str
+    prefix: str
+    created_at: datetime
+    revoked_at: datetime
+
+
+async def revoke_api_key(session: AsyncSession, key_id: uuid.UUID) -> RevokedKey | None:
+    """Set revoked_at once (idempotent: a second call keeps the first time)."""
+    row = (
+        await session.execute(
+            update(ApiKey)
+            .where(ApiKey.id == key_id)
+            .values(revoked_at=func.coalesce(ApiKey.revoked_at, func.now()))
+            .returning(
+                ApiKey.id,
+                ApiKey.tenant_id,
+                ApiKey.key_hash,
+                ApiKey.name,
+                ApiKey.prefix,
+                ApiKey.created_at,
+                ApiKey.revoked_at,
+            )
+        )
+    ).one_or_none()
+    await session.commit()
+    if row is None:
+        return None
+    return RevokedKey(
+        key_id=row.id,
+        tenant_id=row.tenant_id,
+        key_hash=row.key_hash,
+        name=row.name,
+        prefix=row.prefix,
+        created_at=row.created_at,
+        revoked_at=row.revoked_at,
+    )
+
+
+async def get_policy(session: AsyncSession, tenant_id: uuid.UUID) -> Policy | None:
+    return await session.get(Policy, tenant_id)
+
+
+async def replace_policy(
+    session: AsyncSession, tenant_id: uuid.UUID, values: dict[str, Any]
+) -> Policy | None:
+    policy = await session.get(Policy, tenant_id)
+    if policy is None:
+        return None
+    for field, value in values.items():
+        setattr(policy, field, value)
+    policy.updated_at = func.now()
+    await session.commit()
+    await session.refresh(policy)
+    return policy

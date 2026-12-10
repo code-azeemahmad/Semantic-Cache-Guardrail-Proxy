@@ -48,18 +48,18 @@ def test_env_var_overrides_default(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_secrets_are_masked_in_repr(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ADMIN_TOKEN", "super-secret-token")
+    monkeypatch.setenv("ADMIN_TOKEN", "super-secret-token-0123456789abcdef")
     monkeypatch.setenv("API_KEY_PEPPER", "super-secret-pepper-0123456789abcdef")
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:hunter2@db/x")
 
     settings = make()
 
     text = repr(settings) + str(settings)
-    assert "super-secret-token" not in text
+    assert "super-secret-token-0123456789abcdef" not in text
     assert "super-secret-pepper" not in text
     assert "hunter2" not in text
     assert settings.admin_token is not None
-    assert settings.admin_token.get_secret_value() == "super-secret-token"
+    assert settings.admin_token.get_secret_value() == "super-secret-token-0123456789abcdef"
 
 
 def test_secrets_default_to_none_until_their_phase() -> None:
@@ -77,6 +77,18 @@ def test_short_pepper_is_rejected_without_echoing_it(monkeypatch: pytest.MonkeyP
 
     assert "at least 32 characters" in str(excinfo.value)
     assert "tooshort-pepper" not in str(excinfo.value)
+
+
+def test_short_admin_token_is_rejected_without_echoing_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ADMIN_TOKEN", "tooshort-admin")
+
+    with pytest.raises(ValidationError) as excinfo:
+        make()
+
+    assert "at least 32 characters" in str(excinfo.value)
+    assert "tooshort-admin" not in str(excinfo.value)
 
 
 def test_prod_forces_prompt_logging_off(monkeypatch: pytest.MonkeyPatch) -> None:

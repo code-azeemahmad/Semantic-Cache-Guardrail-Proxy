@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.4 admin auth and tenant/key/policy routes. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T2.5 `scripts/seed.py`, `scripts/create_key.py`. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -18,7 +18,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | --- | --- | --- | --- | --- |
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
-| 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.3 done |
+| 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.4 done |
 | 3 Guardrails | Not started | | | |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
@@ -47,6 +47,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T2.4)
+- `api/admin.py` + `api/admin_schemas.py`: `require_admin` (`hmac.compare_digest`, always compared, unset token closes admin), tenants (create with policy in one transaction, list with `tokens_today` via one MGET of `budget:{tenant}:{yyyymmdd}`, status patch), keys (plaintext only in the 201 body), revocation (Postgres `revoked_at` once, then `RedisKeyCache.store_revoked` overwrite; 503 if Redis fails, idempotent retry), policy GET/PUT with ranges and compiled, bounded `banned_patterns`. `ConflictError` 409; validation reasons for pattern/too-long; admin field names in error paths. `ADMIN_TOKEN` ≥ 32 chars. `ratelimit/keys.py` holds `budget_key`/`utc_day` for T2.6.
+- Closes T2.1/T2.3 review follow-ups: tenant + policy atomic, lowercase tenant names, banned patterns capped and validated, revocation wins races (overwrite vs SET NX write-back), revoke with Redis down fails loudly.
+- Tests: 54 new unit (schemas, admin token, every admin route needs it, constant-time compare spy, token never logged) → 447 unit; integration 48 (+13 admin through the real lifespan: key shown once, revocation immediate for a cached key, idempotent, Redis down during revoke → 503 then retry, 404s, policy round trip, fixed 400 texts, usage listing, no plaintext/token in logs).
+- Reviews: PII auditor PASS; tenant-isolation PASS for this scope with one High: suspension is stored but not enforced on `/v1` (pre-existing gap, policy loading unassigned; `api.md` now says so). Applied: pathological regexes (`a{4294967296}`) are a 400 not a 500, `Cache-Control: no-store` on all admin responses, 409 only for the `uq_tenants_name` constraint, 3 in-process attempts before a revoke returns 503 (message says the key may stay valid up to 300 s), two-tenant admin test (revoke/policy stay in their tenant), wider log scan (tenant name, banned patterns, key hash, rejected input never logged or echoed).
+- Follow-ups: **T3.4** run banned patterns with linear-time matching (`google-re2`, or `regex` with a timeout) before wiring them in: `(a+)+$` compiles fine and would block the single worker for every tenant. **Policy loading** (design step 3): owner decision pending on enforcement latency (30 s in-process cache vs. immediate via a Redis tenant-state entry overwritten by PATCH/PUT).
+- Suspension is stored but not yet enforced: that needs policy loading (design step 3), still unassigned (see T2.3 notes).
 
 ### 2026-12-10 (T2.3)
 - `auth/lookup.py` `Authenticator`: exactly one `Authorization: Bearer <key>` header, `is_well_formed` before any store call, HMAC, Redis `apikey:{hash}` (300 s, `auth/key_cache.py`, pydantic-validated, invalid value deleted), Postgres fallback (`auth/key_directory.py` → `db/repo.py`) with write-back; revocations cached, unknown keys not. One fixed 401 for every rejection. Redis down → Postgres; Postgres down → cached keys only; uncheckable key → 503 + `Retry-After` 5 s.

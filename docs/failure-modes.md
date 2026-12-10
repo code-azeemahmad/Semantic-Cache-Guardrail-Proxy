@@ -8,6 +8,7 @@ What the gateway does when something breaks, and the measured results of the dri
 | --- | --- | --- | --- | --- |
 | FM-1 | Qdrant down or slow (> `L2_TIMEOUT_MS`) | Skip L2 (fail open), count the error | Normal answer, `X-Cache: BYPASS` | AT-2 |
 | FM-2 | Redis down | Degraded: conservative in-memory limiter, skip L1 and budgets, key lookup from Postgres (`key_cache_unavailable` logged; 0.5 s Redis timeout) | Normal answer, warning logged | AT-10; key lookup: `tests/integration/test_auth_stores.py` |
+| FM-2b | Redis down or slow during key revocation | `revoked_at` is committed; the Redis overwrite is tried 3 times, then 503 + `Retry-After` saying the key may stay valid up to 300 s until a retry succeeds; the call is idempotent | Admin retries | `tests/integration/test_admin_api.py` |
 | FM-3 | Postgres down | Auth from Redis key cache only (2 s connect/command timeout); a key not in the cache cannot be checked → 503 + `Retry-After` (never 401); Redis and Postgres both down → 503. Log queue buffers up to 10,000 rows then drops oldest | Normal answer for known keys | Phase 7 exit; key lookup: `tests/integration/test_auth_stores.py` |
 | FM-4 | Primary model fails or times out | Breaker counts it; once open, route to fallback | Answer from fallback, `X-Model-Used` | AT-1 |
 | FM-5 | Both models fail | Both breakers open | 503 + `Retry-After` | integration |
