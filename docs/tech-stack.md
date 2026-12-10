@@ -66,9 +66,9 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | ruff / mypy | 0.17.6 / 2.4.1 | 2026-12-10 |
 | pytest / pytest-asyncio / pytest-cov / respx | 9.2.0 / 1.5.0 / 7.1.0 / 0.23.1 | 2026-12-10 |
 | pre-commit | 4.7.0 (`uv tool`) | 2026-12-10 |
-| Redis image | 7.x | |
-| Qdrant image | 1.1x (≥ 1.11) | |
-| Postgres image | 16.x | |
+| Redis image | `redis:7.4.12` | 2026-12-10 |
+| Qdrant image | `qdrant/qdrant:v1.20.3` | 2026-12-10 |
+| Postgres image | `postgres:16.16` | 2026-12-10 |
 | Prometheus / Grafana images | | |
 | cloudflared image | | |
 
