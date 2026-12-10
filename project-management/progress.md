@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 3: Input guardrails |
-| Next task | T3.3 weighted injection rules (`guardrails/injection.py`). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T3.4 length and banned-pattern guards (`guardrails/limits.py`; banned patterns need linear-time matching, see the T2.4 follow-up). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -19,7 +19,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.4 done |
-| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.2 done |
+| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.3 done |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
@@ -48,6 +48,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T3.3)
+- `guardrails/injection.py` (pure, runs inline): 25 weighted rules (4 strong at 1.5, 10 clear at 1.0–1.2, 11 weak at 0.4–0.8) on normalized text (NFKC, zero-width and other format characters dropped, casefold, apostrophes, whitespace). Each rule counts once per message; the system message is not scored; the request score is the highest message score. `check(messages, injection_mode)` → `InjectionScan(result, score, rules)` with rule ids only (safe for logs and `guardrail_flags`).
+- Linear time measured: 4× input → 3.5–4.5× time on adversarial repeats (no rule above ~3.5 ms per 100k characters; all 25 rules ~40 ms per 100k characters, normalization ~13 ms per 100k). A first absolute bound (< 50 ms per 100k characters) was too tight for 25 patterns; the test now asserts scaling (ratio < 8 for 4× input) plus < 25 ms for a 12k-character prompt. Measured: 12k characters median 5.8 ms / p95 7.3 ms; a short question 0.03 ms.
+- PII audit: PASS (no text leaves the module; rule ids and score are safe for logs and `guardrail_flags`; no ReDoS). Applied: the MEDIUM finding, NFKC expansion as a CPU cost (200k × U+FDFA ≈ 600 KB normalized to 3.6M characters, ~3 s blocking): normalization is now chunked and stops at `MAX_SCAN_CHARS` (16,000), measured 17 ms for that input; apostrophe lookalikes U+2018/U+02BC unified too. Kept by design: system messages are not scored (the tenant's own prompt). **For T3.4/T3.5: there is no request body size cap and Presidio would run spaCy on a huge prompt: check length before the PII and injection guards (or add a body cap) instead of running all four in parallel.** If rule ids become metric labels, one label per id.
+- Tests: 67 new unit (a positive sample per rule, 9 benign prompts incl. near-misses such as "ignore the typo above" and "my friend Dan", exact 1.0 and 2.0 boundaries, modes, once-per-rule, max over messages, system skipped, assistant scored, fullwidth/zero-width/case/whitespace obfuscation, linear scaling, no text in the scan, expansion bound, full scan of any admitted prompt, apostrophe lookalikes) → 688 unit; `injection.py` coverage 100%. Recall on real injection prompts is measured in T3.6 (15 of the 60 prompts).
 
 ### 2026-12-10 (T3.2)
 - `guardrails/pii.py`: `build_pii_detector(SPACY_MODEL)` loads the installed spaCy model (never downloads; missing → `PiiDetectorError`), builds Presidio and warms it up. `PiiDetector.scan(contents, mode)` runs on its own single-thread pool; one spaCy pass per message gives findings (8 entities, score ≥ 0.5) and the spaCy entities for the mismatch guard (`PiiScan.entities`, also when `pii_mode=off`). Modes: off → allow; flag; redact (`<ENTITY_TYPE>` placeholders, every message returned in order); block. Errors carry the exception class name only, no chained cause.
