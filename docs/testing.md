@@ -30,6 +30,9 @@ Coverage target: 80% on `cache/`, `ratelimit/`, `providers/`, `guardrails/` (pyt
 
 Built in Phase 1. Supports scripted chunks, per-chunk delays, error injection (500, overloaded 503, malformed JSON, timeout before first token, mid-stream drop), and an **open-stream counter** so disconnect tests can assert upstream streams drop to 0 within 1 s. Implements `/v1/chat/completions` (streaming with usage chunk) and `/api/embed`.
 
+- `MockOllama` holds a `Script` (`chunks`, `first_delay_s`, `chunk_delay_s`, `failure` = `http_500` / `overloaded_503` / `malformed_json` / `truncate` (no `[DONE]`) / `drop` (connection aborted), `finish_reason`, `usage`); a timeout before the first token is `first_delay_s` above the client's read timeout. It records the payloads it received (`chat_requests`, `embed_requests`), serves `/api/tags` for health checks, and returns deterministic unit vectors from `/api/embed`.
+- It runs on a real loopback socket (`async with mock.serve() as url`, uvicorn in-process on a free port), because httpx's `ASGITransport` buffers whole responses and never delivers a disconnect. `serve_app(app, lifespan="on")` runs the gateway the same way, so `tests/unit/api/test_gateway_over_mock_ollama.py` drives OpenAI SDK → gateway → real `OllamaProvider` → mock over TCP, including real client hang-ups (`await mock.wait_until_no_open_streams(1.0)`). Both are in-process and need no Docker, so they run with the unit tests.
+
 ## 4. Phase exit tests (from the plan)
 
 | Phase | Test |

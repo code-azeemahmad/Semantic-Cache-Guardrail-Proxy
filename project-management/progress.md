@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.8 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
+| Next task | T1.9 exit, blocked on T1.0 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
 | Last release | none |
 | Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -44,6 +44,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.8)
+- `proxy/tests/fakes/mock_ollama.py`: scriptable mock of Ollama's `/v1/chat/completions` (always streamed, usage chunk, `[DONE]`), `/api/embed` (deterministic unit vectors, 768-d) and `/api/tags`. Failure injection: 500, overloaded 503, malformed JSON, truncated stream, aborted connection; delays before the first token and between chunks; open-stream counter that stays correct on disconnects (counted in the response's own `finally`).
+- Served on a real loopback socket by in-process uvicorn (`serve_app`), since httpx's `ASGITransport` buffers responses and cannot show streaming or disconnects.
+- 15 new tests: every injected failure reaches the real `OllamaProvider` as the right typed error (503 not a breaker failure; delay past the read timeout = timeout); OpenAI SDK → gateway → mock over TCP, streaming and non-streaming, one id and the real model on every chunk; real client hang-ups mid-stream and before the first token leave 0 open upstream streams within 1 s (the Phase 1 exit check against the mock); 503 → OpenAI error with Retry-After. 181 unit tests pass in ~10 s; disconnect and mock tests stable over 10 repeated runs.
+- T1.9 still needs the same SDK run against real Ollama, which waits on T1.0 (Windows GPU Ollama; on WSL CPU a one-token answer takes ~25 s, over `TTFT_TIMEOUT_S`).
 
 ### 2026-12-10 (T1.7)
 - `api/relay.py`: `Relay` owns the first-chunk task and the provider generator; `release()` cancels/closes both inside an `anyio` shielded scope and is idempotent. `RelayResponse` (a `StreamingResponse`) releases after the response ends for any reason, including a generator parked at `yield` and a body that never started (Starlette 1.10 closes neither).
