@@ -113,6 +113,20 @@ def test_pathological_patterns_are_a_validation_error_not_a_crash(pattern: str) 
         PolicyIn.model_validate({**DEFAULT_POLICY, "banned_patterns": ["a{4294967296}"]})
 
 
+@pytest.mark.parametrize("pattern", ["(?=x)y", "(?<!x)y", r"(a)\1", "x{1001}"])
+def test_patterns_re2_cannot_run_are_rejected(pattern: str) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        PolicyIn.model_validate({**DEFAULT_POLICY, "banned_patterns": [pattern]})
+    [error] = excinfo.value.errors()
+    assert str(error["ctx"]["error"]) == PATTERN_INVALID
+
+
+def test_backtracking_prone_but_valid_patterns_are_accepted() -> None:
+    policy = PolicyIn.model_validate({**DEFAULT_POLICY, "banned_patterns": ["(a+)+$", "(?i)acme"]})
+
+    assert policy.banned_patterns == ["(a+)+$", "(?i)acme"]
+
+
 def test_banned_patterns_are_bounded() -> None:
     with pytest.raises(ValidationError):
         PolicyIn.model_validate(

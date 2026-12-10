@@ -49,7 +49,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T3.1 `GuardResult` and action ordering (`guardrails/base.py`)
 - [x] T3.2 Presidio analyzer at startup, entity list, 0.5 threshold, placeholders, thread pool; return spaCy entities
 - [x] T3.3 ~25 weighted injection rules; flag > 1.0, block > 2.0 per policy
-- [ ] T3.4 Length and banned-pattern guards; 403 names category only
+- [x] T3.4 Length and banned-pattern guards; 403 names category only
 - [ ] T3.5 Runner: `asyncio.gather`, 300 ms timeout (timeout = flag + non-cacheable); apply redaction
 - [ ] T3.6 60-prompt table test (DA-7); PII recall ≥ 90% emails/phones/cards
 - [ ] T3.7 PII-never-logged test (captured log scan)

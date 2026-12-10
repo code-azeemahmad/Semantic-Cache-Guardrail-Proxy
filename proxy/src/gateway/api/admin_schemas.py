@@ -4,12 +4,13 @@ Requests forbid unknown fields. Validator messages are fixed text (listed in
 VALIDATOR_MESSAGES) so a 400 never echoes input, e.g. a rejected regex.
 """
 
-import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from gateway.guardrails.limits import BannedPatternError, compile_pattern
 
 TENANT_NAME_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,62}$"  # lowercase: "Acme" vs "acme" cannot both exist
 MAX_KEY_NAME = 100
@@ -65,10 +66,10 @@ class PolicyIn(_Request):
     @field_validator("banned_patterns")
     @classmethod
     def patterns_compile(cls, patterns: list[str]) -> list[str]:
-        for pattern in patterns:
+        for pattern in patterns:  # must run under RE2 (linear time), see guardrails/limits.py
             try:
-                re.compile(pattern)
-            except (re.error, OverflowError, RecursionError):  # e.g. a{4294967296}
+                compile_pattern(pattern)
+            except BannedPatternError:
                 raise ValueError(PATTERN_INVALID) from None
         return patterns
 

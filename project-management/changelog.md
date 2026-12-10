@@ -11,6 +11,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - All logs are JSON, including uvicorn's and libraries' own lines; no access-log lines with client IPs or query strings (a `request_completed` line per request instead).
 
 ### Added
+- Tenant `banned_patterns` must now also compile under RE2: patterns with lookaround or backreferences are rejected by the admin API (400). They run in linear time, so a pattern like `(a+)+$` can no longer stall the gateway.
 - `SPACY_MODEL` setting (default `en_core_web_md`) for PII detection; the model is installed with the proxy's dependencies and never downloaded at startup.
 - Per-tenant rate limits and daily token budgets on `/v1/chat/completions`: over the limit → 429 `rate_limited`, budget spent → 429 `budget_exceeded`, both with `Retry-After`; `X-RateLimit-Remaining` on success. Budgets are charged with real usage after each call. If Redis is down, tenants get half their usual limits and budgets are paused until it recovers.
 - `scripts/seed.py` (create the `demo` tenant, or another with `--name`; safe to rerun) and `scripts/create_key.py --tenant <name>` (prints a new key once, alone on stdout).

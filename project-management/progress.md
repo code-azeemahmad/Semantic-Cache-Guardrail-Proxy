@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 3: Input guardrails |
-| Next task | T3.4 length and banned-pattern guards (`guardrails/limits.py`; banned patterns need linear-time matching, see the T2.4 follow-up). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T3.5 guard runner (`guardrails/runner.py`): length first, then PII, injection and banned patterns; 300 ms timeout; build the PII detector in the lifespan. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -19,7 +19,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.4 done |
-| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.3 done |
+| 3 Guardrails | In progress | 2026-12-10 | | T3.1–T3.4 done |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
@@ -48,6 +48,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T3.4)
+- `guardrails/limits.py` (pure): `check_length(request, max_prompt_tokens)` reuses the budget estimate (`estimate_prompt_tokens`, all messages incl. system) → block `length`; `check_banned(messages, patterns)` runs tenant patterns with **google-re2 1.1.20261208** (linear time; closes the T2.4 follow-up: `(a+)+$` on 16k characters takes ~2.5 ms instead of hanging the worker) on each non-system message after `visible_text` → block `banned_pattern`, never recording which pattern matched. Compiled sets cached per pattern tuple (LRU 1,024). `log_errors=False`: RE2 would otherwise print invalid patterns to stderr past the log filter.
+- `guardrails/text.py`: the bounded NFKC from T3.3 moved here (`visible_text`, case kept) and is shared; `injection.normalize` = `visible_text` + casefold + apostrophes.
+- Admin validation: a pattern must compile under Python `re` **and** RE2 (`compile_pattern`). RE2 alone would accept `a{4294967296}` as literal text. Lookaround, backreferences and repeats > 1000 are now 400 (changelog). Invalid stored patterns raise `BannedPatternError` (fixed message, no `__context__`); T3.5 fails closed.
+- Reviews: tenant isolation PASS (the pattern cache is keyed by admin-written pattern tuples only; no tenant can fill, evict or probe it). PII audit PASS → applied: lone surrogates (`"\ud800"` in valid JSON) crashed RE2 matching with a `UnicodeEncodeError` holding the whole prompt; `visible_text` now replaces them with U+FFFD (also covers injection); `capfd` test that an invalid pattern writes nothing to stderr (default RE2 options print it through absl). **For T3.5:** take `banned_patterns` and `max_prompt_tokens` only from the authenticated tenant's policy, never the body (`ChatCompletionRequest` is `extra="allow"`; test a body carrying both); `BannedPatternError` → fail closed for that tenant only, log `error_class` only (policies saved before this change may hold lookaround patterns: consider a check of existing rows); consider rejecting lone surrogates at the schema (Presidio and the upstream JSON see them too). Keep exception renderers that show locals off (the pattern is a frame local).
+- Tests: 29 new unit (length boundary at exactly `max_prompt_tokens`, system counted, case kept / `(?i)`, whitespace / zero-width / fullwidth, system skipped, assistant checked, `(a+)+$` linear, 50 patterns over a full scan < 20 ms, cache identity per tuple, invalid patterns never echoed; admin: RE2-only rejections, backtracking-prone but valid patterns accepted; lone surrogates; nothing on stderr) → 717 unit; `limits.py` and `text.py` 100%. Admin API integration 17/17.
 
 ### 2026-12-10 (T3.3)
 - `guardrails/injection.py` (pure, runs inline): 25 weighted rules (4 strong at 1.5, 10 clear at 1.0–1.2, 11 weak at 0.4–0.8) on normalized text (NFKC, zero-width and other format characters dropped, casefold, apostrophes, whitespace). Each rule counts once per message; the system message is not scored; the request score is the highest message score. `check(messages, injection_mode)` → `InjectionScan(result, score, rules)` with rule ids only (safe for logs and `guardrail_flags`).

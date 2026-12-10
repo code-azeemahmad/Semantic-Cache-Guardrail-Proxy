@@ -29,6 +29,7 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | qdrant-client (`AsyncQdrantClient`) | L2 cache (`query_points`) | MVP |
 | SQLAlchemy 2.0 async, asyncpg, Alembic | Postgres access and migrations | MVP |
 | presidio-analyzer, presidio-anonymizer 2.2.366, spaCy 3.8 `en_core_web_md` (`SPACY_MODEL`) | PII detection/redaction, NER for mismatch guard | MVP |
+| google-re2 | Tenant banned patterns in linear time (no ReDoS on the single worker) | MVP |
 | prometheus-client, structlog | Metrics and JSON logs | MVP (metrics wired in Phase 7) |
 | Redis 7, Qdrant ≥ 1.11, PostgreSQL 16 | Stores (Docker, pinned tags) | MVP |
 | Prometheus, Grafana | Metrics storage, dashboard, alerts | V1 (see DA-1 / OD-1) |

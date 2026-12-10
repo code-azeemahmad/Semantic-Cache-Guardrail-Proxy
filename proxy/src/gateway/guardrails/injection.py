@@ -11,7 +11,6 @@ never matched text.
 """
 
 import re
-import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -19,14 +18,10 @@ from typing import Final
 from gateway.api.admin_schemas import InjectionMode
 from gateway.api.schemas import ChatMessage
 from gateway.guardrails.base import ALLOW, GuardAction, GuardCategory, GuardResult
+from gateway.guardrails.text import MAX_SCAN_CHARS, visible_text
 
 FLAG_ABOVE: Final = 1.0
 BLOCK_ABOVE: Final = 2.0
-_WHITESPACE: Final = re.compile(r"\s+")
-# Scanned characters per message, after normalization. Above the ~12,000 characters of the
-# default max_prompt_tokens (3000), so every prompt the length guard admits is scanned whole.
-MAX_SCAN_CHARS: Final = 16_000
-_NORMALIZE_CHUNK: Final = 1_024  # a chunk boundary can split a combining sequence: harmless
 _APOSTROPHES: Final = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bc": "'"})
 
 
@@ -159,23 +154,9 @@ class InjectionScan:
 
 
 def normalize(text: str) -> str:
-    """NFKC, drop format characters (zero-width etc.), casefold, unify apostrophes, one space.
-
-    At most `MAX_SCAN_CHARS` characters come out. NFKC runs chunk by chunk and stops once
-    enough text exists, because one character can expand to 18 (U+FDFA): without the bound a
-    600 KB body would cost seconds of CPU on the single worker.
-    """
-    pieces: list[str] = []
-    produced = 0
-    for start in range(0, len(text), _NORMALIZE_CHUNK):
-        folded = unicodedata.normalize("NFKC", text[start : start + _NORMALIZE_CHUNK])
-        visible = "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
-        piece = _WHITESPACE.sub(" ", visible.casefold().translate(_APOSTROPHES))
-        pieces.append(piece)
-        produced += len(piece)
-        if produced >= MAX_SCAN_CHARS:
-            break
-    return _WHITESPACE.sub(" ", "".join(pieces)).strip()[:MAX_SCAN_CHARS]
+    """`visible_text` (bounded NFKC, no format characters, one space), casefolded, apostrophe
+    lookalikes unified. At most `MAX_SCAN_CHARS` characters."""
+    return visible_text(text).casefold().translate(_APOSTROPHES)[:MAX_SCAN_CHARS]
 
 
 def score(text: str) -> tuple[float, tuple[str, ...]]:
