@@ -45,6 +45,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 ## Log
 
+### 2026-12-10 (T1.0, Windows GPU check)
+- With the owner's OK, Claude ran the Windows side from WSL: `setx` OLLAMA_CONTEXT_LENGTH 8192, NUM_PARALLEL 2, MAX_LOADED_MODELS 3, KEEP_ALIVE 30m, MAX_QUEUE 64 (user scope, saved) and started the Ollama tray app. Its server could not bind 127.0.0.1:11434 (held by `wslrelay`, forwarding the WSL CPU Ollama). The owner's `sudo systemctl disable --now ollama` and `wsl --shutdown` did not take effect in this instance after three attempts (VM boot still 07:14:13, service active/enabled, networking `nat`; only distros: Ubuntu, docker-desktop).
+- Workaround tested: Windows `ollama serve` (0.31.1) bound to the WSL adapter `172.26.192.1:11435` is reachable from WSL without a firewall rule. But it found **no NVIDIA GPU**: `inference compute` = CPU only, `total_vram="0 B"`, Intel UHD dropped as integrated. Windows lists no NVIDIA device at all (none present or hidden, no `nvidia-smi`); machine is Lenovo 21KG with Intel UHD Graphics, 7.5 GB RAM (838 MB free at the time). The test server was stopped.
+- Consequence: on this machine there is no GPU for Ollama, so ADR-002's premise (RTX 5060, 8 GB VRAM) does not hold here. Owner decision needed (see T1.0).
+
 ### 2026-12-10 (T1.2a)
 - `api/errors.py` (from the PII audit of T1.2): every `GatewayError` class has a fixed `default_message` (call sites now use them); `GuardrailBlockedError` accepts only a `GuardrailCategory` (`pii`, `prompt_injection`, `banned_pattern`) and refuses text; `TenantSuspendedError` is its own 403 class.
 - Validation messages: `<field path>: <reason>`, the reason from a table keyed by pydantic's error type (unknown → `is invalid`), never pydantic's `msg`; our own validator messages are named constants in `schemas.py` and only those are shown; the path keeps schema field names and indexes and stops at anything else; fixed messages for `stop`, malformed JSON and non-object bodies.
