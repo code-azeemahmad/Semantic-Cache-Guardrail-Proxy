@@ -38,6 +38,8 @@ The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subag
 - PII requests are **never cached** in the MVP ([ADR-005](decisions/ADR-005-never-cache-pii.md)): the answer can echo PII even when the prompt was redacted.
 - Output check scans answers for PII; a hit makes the response non-cacheable.
 - No prompt or answer text in logs unless `LOG_PROMPTS=true`, which production forces off. `guardrail_flags` stores categories only.
+- Log filter (`gateway/logs.py`, on whenever `LOG_PROMPTS` is off): only allowlisted keys with scalar values survive (`SAFE_FIELDS`; names of dropped keys go to `dropped_fields`); exceptions become `error_class` (no message, no traceback); events must be snake_case constants (`invalid_event` otherwise); standard-library logs (uvicorn, asyncio, httpx, later Presidio/redis/qdrant) pass the same filter and keep their message only for uvicorn's lifecycle loggers. Add a key to `SAFE_FIELDS` only if its values can never carry user text.
+- No client IPs or query strings in logs: uvicorn's access log is off (`--no-access-log`, and the logger is disabled anyway); WebSockets are off (`--ws none`, the gateway has no WebSocket routes, and uvicorn would log the handshake's address and query); uvicorn messages are kept only for fixed lifecycle templates; `request_completed` records method, route template (never the raw path), status, duration and request ID.
 - Guardrail block messages name the category, never the matched text.
 - English-only detection. Locally relevant formats (e.g. Pakistani phone numbers, CNIC) need custom recognizers **and tests** before support is claimed (open decision OD-5).
 - Test (AT-4): Redis, Qdrant, Postgres and captured logs contain no raw PII values.

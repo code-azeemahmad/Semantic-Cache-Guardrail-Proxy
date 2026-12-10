@@ -12,7 +12,7 @@ down:
 	$(COMPOSE) down
 
 dev:
-	$(UV) uvicorn gateway.main:app --reload --port 8000
+	$(UV) uvicorn gateway.main:app --reload --port 8000 --no-access-log --ws none
 
 lint:
 	$(UV) ruff format --check . && $(UV) ruff check .

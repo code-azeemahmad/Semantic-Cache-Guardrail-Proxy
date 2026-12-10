@@ -51,12 +51,36 @@ def test_every_response_gets_a_fresh_uuid_request_id() -> None:
     assert first != second
 
 
-def test_valid_incoming_uuid_is_kept() -> None:
+def test_incoming_uuid_never_becomes_the_request_id() -> None:
+    # Retries reuse client IDs, and a tenant could replay another tenant's ID: the
+    # gateway's request_id (unique in the request log) is always its own.
     incoming = str(uuid.uuid4())
     with TestClient(app_with_probes()) as client:
-        response = client.get("/healthz", headers={"X-Request-Id": incoming})
+        first = client.get("/healthz", headers={"X-Request-Id": incoming})
+        retry = client.get("/healthz", headers={"X-Request-Id": incoming})
 
-    assert response.headers["x-request-id"] == incoming
+    ids = {first.headers["x-request-id"], retry.headers["x-request-id"], incoming}
+    assert len(ids) == 3 and all(is_uuid(i) for i in ids)
+
+
+def test_valid_incoming_uuid_is_logged_as_client_request_id() -> None:
+    incoming = str(uuid.uuid4()).upper()
+    stream = io.StringIO()
+    with TestClient(app_with_probes(stream)) as client:
+        rid = client.get("/probe-log", headers={"X-Request-Id": incoming}).headers["x-request-id"]
+
+    records = [json.loads(line) for line in stream.getvalue().splitlines()]
+    inside = next(r for r in records if r["event"] == "inside_request")
+    assert inside["request_id"] == rid
+    assert inside["client_request_id"] == incoming.lower()  # normalised form
+
+
+def test_invalid_incoming_id_is_not_logged() -> None:
+    stream = io.StringIO()
+    with TestClient(app_with_probes(stream)) as client:
+        client.get("/probe-log", headers={"X-Request-Id": "evil\nforged log line"})
+
+    assert "evil" not in stream.getvalue() and "client_request_id" not in stream.getvalue()
 
 
 def test_invalid_incoming_id_is_replaced() -> None:
@@ -94,3 +118,33 @@ def test_logs_inside_a_request_carry_its_id_and_do_not_leak_to_the_next() -> Non
     after = next(r for r in records if r["event"] == "after_request")
     assert inside["request_id"] == rid
     assert "request_id" not in after
+
+
+# ---------- access log (T1.5a) ----------
+
+
+def test_access_line_has_method_path_status_duration_and_no_query_or_client() -> None:
+    app = create_app(Settings(_env_file=None))  # type: ignore[call-arg]
+    stream = io.StringIO()
+    configure_logging(Settings(_env_file=None), stream=stream)  # type: ignore[call-arg]
+    with TestClient(app) as client:
+        response = client.get("/healthz?api_key=jane@example.com")
+
+    lines = [json.loads(raw) for raw in stream.getvalue().splitlines()]
+    [line] = [entry for entry in lines if entry["event"] == "request_completed"]
+    assert line["method"] == "GET" and line["path"] == "/healthz" and line["status"] == 200
+    assert isinstance(line["duration_ms"], float) and line["duration_ms"] >= 0
+    assert line["request_id"] == response.headers["x-request-id"]
+    assert "jane@example.com" not in stream.getvalue() and "client" not in line
+
+
+def test_access_line_maps_unknown_methods_to_other() -> None:
+    app = create_app(Settings(_env_file=None))  # type: ignore[call-arg]
+    stream = io.StringIO()
+    configure_logging(Settings(_env_file=None), stream=stream)  # type: ignore[call-arg]
+    with TestClient(app) as client:
+        client.request("JANEATEXAMPLE", "/healthz")
+
+    lines = [json.loads(raw) for raw in stream.getvalue().splitlines()]
+    [line] = [entry for entry in lines if entry["event"] == "request_completed"]
+    assert line["method"] == "OTHER" and "JANE" not in stream.getvalue()

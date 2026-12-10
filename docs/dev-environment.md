@@ -64,7 +64,7 @@ All names in `.env.example` (values only in `.env`): `ENV`, `OLLAMA_BASE_URL`, `
 | Target | Does |
 | --- | --- |
 | `make up` / `make down` | Start/stop Redis, Qdrant, Postgres, then `migrate` (from Phase 2) |
-| `make dev` | `uv run uvicorn gateway.main:app --reload` on :8000 |
+| `make dev` | `uv run uvicorn gateway.main:app --reload --no-access-log --ws none` on :8000 |
 | `make migrate` | `alembic upgrade head` |
 | `make lint` / `make typecheck` | ruff format check + ruff check / mypy --strict |
 | `make test` / `make test-int` / `make test-e2e` | Unit / integration / e2e (real Ollama) |

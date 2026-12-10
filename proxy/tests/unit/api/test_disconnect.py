@@ -18,6 +18,7 @@ from gateway.config import Settings
 from gateway.main import create_app
 from gateway.providers.base import ChatResult
 from tests.unit.api.fake_provider import FakeProvider, Sleep, chunk
+from tests.unit.api.log_helpers import events_of
 
 RELEASE_DEADLINE_S = 1.0  # T1.9 exit: 0 open upstream streams within 1 s of a disconnect
 STALL = Sleep(30)  # upstream that would hold the stream open far past the deadline
@@ -133,7 +134,7 @@ async def test_disconnect_before_the_response_starts_closes_the_upstream_within_
 
     assert provider.closed
     assert client.status in (None, chat_module.CLIENT_CLOSED_REQUEST)
-    assert [entry["event"] for entry in logs] == ["client_disconnected"]
+    assert events_of(logs) == ["client_disconnected"]
 
 
 async def test_disconnect_during_a_non_stream_request_cancels_the_upstream_call() -> None:
@@ -143,7 +144,7 @@ async def test_disconnect_during_a_non_stream_request_cancels_the_upstream_call(
     logs = await run(provider, client)
 
     assert provider.chat_cancelled
-    assert [entry["event"] for entry in logs] == ["client_disconnected"]
+    assert events_of(logs) == ["client_disconnected"]
 
 
 async def test_non_stream_without_disconnect_still_returns_the_answer() -> None:
@@ -173,8 +174,8 @@ async def test_disconnect_is_logged_once_and_completion_is_not() -> None:
     disconnected = await run(FakeProvider(script=[chunk("Hel"), STALL]), Client(disconnect_after=1))
     completed = await run(FakeProvider(script=[chunk("Hel", finish="stop")]), Client(99))
 
-    assert [entry["event"] for entry in disconnected] == ["client_disconnected"]
-    assert completed == []
+    assert events_of(disconnected) == ["client_disconnected"]
+    assert events_of(completed) == []
 
 
 async def test_cancelling_the_first_chunk_wait_releases_the_upstream() -> None:
@@ -233,7 +234,7 @@ async def test_non_stream_waits_on_when_the_watch_ends_without_a_disconnect() ->
     logs = await run(provider, client)
 
     assert client.status == 200 and "Hello" in client.text()
-    assert logs == []
+    assert events_of(logs) == []
 
 
 @pytest.mark.usefixtures("fast_keepalive")
@@ -250,4 +251,4 @@ async def test_spec_2_4_server_reporting_disconnect_via_send_is_handled_quietly(
     logs = await run(provider, client, spec_version="2.4")
 
     assert provider.closed
-    assert [entry["event"] for entry in logs] == ["client_disconnected"]
+    assert events_of(logs) == ["client_disconnected"]

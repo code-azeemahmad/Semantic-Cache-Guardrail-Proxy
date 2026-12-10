@@ -31,7 +31,8 @@
 
 ## 5. Logging and metrics
 
-- structlog JSON; always bind `request_id` and `tenant_id`.
+- structlog JSON; always bind `request_id` and `tenant_id` (with `bound_contextvars`, so they unbind at the end of the request).
+- Events are snake_case constants (`log.info("client_disconnected", status=499)`), never f-strings or %-args. Pass exceptions as `exc_info=exc` or use `log.exception`; only the class name is written. New field names must be added to `SAFE_FIELDS` in `gateway/logs.py` or they are dropped.
 - No prompt or answer text unless `LOG_PROMPTS=true` (dev only; forced off in prod). Never log raw keys or PII.
 - Metric labels: only bounded values (tenant, status, cache, layer, model, type, action, reason). Never request IDs, keys or prompts.
 

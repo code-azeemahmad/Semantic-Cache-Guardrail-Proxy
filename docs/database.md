@@ -56,6 +56,7 @@ One row per tenant (PK/FK `tenant_id`). Modes that weaken protection (`off`) mus
 | --- | --- |
 | id | bigint identity PK |
 | request_id | uuid unique |
+| client_request_id | uuid null, not unique. The client's `X-Request-Id` if it was a valid UUID (correlation only; retries repeat it) |
 | tenant_id, api_key_id | uuid |
 | created_at | timestamptz |
 | model_requested, model_used | `model_used` null on cache hit |

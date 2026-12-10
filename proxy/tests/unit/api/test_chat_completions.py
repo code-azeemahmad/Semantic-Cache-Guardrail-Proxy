@@ -20,6 +20,7 @@ from gateway.providers.base import (
     Usage,
 )
 from tests.unit.api.fake_provider import HAPPY, FakeProvider, Sleep, chunk, usage_chunk
+from tests.unit.api.log_helpers import events_of
 
 PROMPT = "What is semantic caching?"
 
@@ -285,7 +286,7 @@ def test_bug_mid_stream_ends_with_internal_error_event() -> None:
     assert parsed[-1]["error"]["code"] == "internal_error"
     assert parsed[-1]["error"]["request_id"] == response.headers["x-request-id"]
     assert "[DONE]" not in parsed
-    assert [entry["event"] for entry in logs] == ["stream_internal_error"]
+    assert events_of(logs) == ["stream_internal_error"]
     assert PROMPT not in response.text and PROMPT not in str(logs)
     assert provider.closed
 

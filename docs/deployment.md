@@ -12,7 +12,7 @@ Deploy on the PC that already runs the models; expose it through a free Cloudfla
 
 ## 2. Containers
 
-- One proxy image, three commands: `uvicorn gateway.main:app --workers 1`, `python -m gateway.scheduler.run`, `alembic upgrade head`.
+- One proxy image, three commands: `uvicorn gateway.main:app --workers 1 --no-access-log --ws none`, `python -m gateway.scheduler.run`, `alembic upgrade head`.
 - Multi-stage build on `python:3.12-slim`, `uv sync --frozen --no-dev`, spaCy model baked in, non-root user. Expect ~1.2 GB.
 - Healthchecks on every service; `depends_on: condition: service_healthy`. Pin image versions.
 - Limits (starting point): Redis 600 MB, Qdrant 1 GB, Postgres 512 MB, proxy 1.5 GB.
