@@ -32,7 +32,7 @@ Before starting: Ollama running on Windows, `ollama ps` shows 100% GPU.
 | Breaker open > 2 min | `ollama ps`, Ollama logs, `breaker_state` panel | Check `journalctl -u ollama` for OOM; `sudo systemctl restart ollama`; verify the model name |
 | 5xx rate > 5% for 5 min | `/readyz`, `requests_total{status}` by code, structlog by `request_id` | 503 = capacity/both breakers; 502/504 = Ollama behavior |
 | Queue at max for 2 min | `queue_depth`, `queue_wait_seconds`, tenant traffic | Lower tenant `rpm`/`burst`; check CPU load; `OLLAMA_NUM_PARALLEL` is 1 by design (RAM) |
-| Redis degraded mode on | `$DC ps redis`, Redis logs, memory | Restart Redis; proxy recovers without restart |
+| Redis degraded mode on | `$DC ps redis`, Redis logs, memory; `ratelimit_degraded` in proxy logs | Restart Redis; proxy recovers without restart (`ratelimit_recovered` within 5 s of Redis answering). Meanwhile tenants get half their burst and rate, and daily budgets are not enforced |
 
 ## 4. Common incidents
 

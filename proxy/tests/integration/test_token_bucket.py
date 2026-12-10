@@ -3,6 +3,7 @@ and reserves budget tokens, or changes nothing; EVALSHA with NOSCRIPT reload. Th
 behaviour table: first request, burst, refill, rejection, concurrency, expiration (T2.7)."""
 
 import asyncio
+import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -11,6 +12,8 @@ import pytest
 from redis.asyncio import Redis
 
 from gateway.auth.tenant_state import TenantPolicy
+from gateway.ratelimit.degraded import InMemoryRateLimiter
+from gateway.ratelimit.gate import RateLimitGate
 from gateway.ratelimit.keys import budget_key, rate_key, utc_day
 from gateway.ratelimit.limiter import (
     BUDGET_TTL_S,
@@ -357,3 +360,31 @@ async def test_parallel_reconciles_keep_the_counter_exact(redis: Redis) -> None:
     )
 
     assert await redis.get(budget()) == str(sum(range(20)))
+
+
+# ---------- T2.9 degraded mode ----------
+
+
+async def test_gate_degrades_on_a_dead_redis_without_paying_the_timeout_each_time() -> None:
+    dead = Redis.from_url("redis://127.0.0.1:1/0", socket_connect_timeout=0.5)
+    gate = RateLimitGate(RedisRateLimiter(dead), InMemoryRateLimiter())
+    try:
+        roomy = POLICY.model_copy(update={"burst": 10})  # degraded capacity 5
+        first = await gate.admit(TENANT, roomy, now_ms=NOW_MS, reserve=100)
+        started = time.perf_counter()
+        second = await gate.admit(TENANT, roomy, now_ms=NOW_MS + 100, reserve=100)
+        elapsed = time.perf_counter() - started
+    finally:
+        await dead.aclose()
+
+    assert gate.degraded and first.reservation is None and second.allowed
+    assert elapsed < 0.05  # in memory until the next probe
+
+
+async def test_gate_uses_redis_when_it_is_up(redis: Redis) -> None:
+    gate = RateLimitGate(RedisRateLimiter(redis), InMemoryRateLimiter())
+    decision = await gate.admit(TENANT, POLICY, now_ms=NOW_MS, reserve=100)
+
+    await gate.settle(decision, actual=40)
+
+    assert not gate.degraded and await redis.get(budget()) == "40"
