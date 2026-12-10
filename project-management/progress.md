@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.5 `scripts/seed.py`, `scripts/create_key.py`. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T2.6 `token_bucket.lua` (bucket + budget) with EVALSHA / NOSCRIPT reload. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -47,6 +47,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T2.5)
+- `scripts/seed.py` and `scripts/create_key.py` are thin wrappers over `gateway/provisioning.py` (same repo functions and name rules as the admin API). Seed is idempotent and safe against a concurrent seed (the unique name decides). `create_key` prints the plaintext key alone on stdout, once; the key ID, prefix and a "shown once" note go to stderr. Names are validated before any database call; every error is fixed text (exception text can hold the database URL and password). No Redis write needed: new tenants and keys have no cache entry. `repo.find_tenant_by_name` added.
+- Tests: 17 unit (missing/invalid config, bad names → exit 2, unreachable or unusual database URLs → fixed text without the password, unprintable key, repr) → 474 unit; integration 62 (+7: concurrent seeds, tenant without policy, seed once and reports existing, `--name`, the printed key hashes to the stored row and resolves to its tenant through the key directory, unknown tenant → exit 1 and no row, both scripts run as files from env vars only).
+- Docs: runbook (script usage, stdout/stderr, exit codes; fixed the stale "revoke deletes `apikey:`" line, it overwrites since T2.4), dev-environment, folder-structure.
+- Reviews: tenant-isolation PASS, PII auditor PASS. Applied: any driver/URL failure (no async driver for `postgresql://`, `?sslmode=` rejected by asyncpg, port out of range) ends in fixed text instead of a traceback; `NewKey.plaintext` hidden from repr; a key that cannot be printed (closed pipe, full disk) is reported by ID for revocation; `create_api_key` re-checks the tenant in the database (`populate_existing`); seed refuses an existing tenant without a policy; concurrent seeds create one tenant and one policy (test); the script subprocess test checks stderr for the URL, pepper, key and tracebacks.
 
 ### 2026-12-10 (T2.4b)
 - `auth/tenant_state.py` (`TenantPolicy`, `TenantState`, 300 s TTL), `auth/tenant_store.py` (`RedisTenantCache` on `tenant:{id}`, `PostgresTenantDirectory` → `repo.find_tenant_state`, one join of tenant status and policy row). `Authenticator` now resolves key → tenant state on every request through one shared `auth/read_through.py` (cache, Postgres fallback, SET NX write-back, outage logging); `Principal` carries the tenant's `policy`. Revoked or unknown keys never touch the tenant stores. Suspended → 403 `tenant_suspended`; missing tenant or policy → 401 (fails closed, nothing cached); state uncheckable → 503.

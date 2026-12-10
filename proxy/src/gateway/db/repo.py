@@ -84,6 +84,10 @@ async def create_tenant_with_policy(session: AsyncSession, name: str) -> Tenant:
     return tenant
 
 
+async def find_tenant_by_name(session: AsyncSession, name: str) -> Tenant | None:
+    return await session.scalar(select(Tenant).where(Tenant.name == name))
+
+
 async def list_tenants(session: AsyncSession, limit: int) -> list[Tenant]:
     rows = await session.scalars(select(Tenant).order_by(Tenant.created_at, Tenant.id).limit(limit))
     return list(rows)
@@ -105,7 +109,8 @@ async def create_api_key(
     session: AsyncSession, tenant_id: uuid.UUID, name: str, key_hash: str, prefix: str
 ) -> ApiKey | None:
     """None if the tenant does not exist (checked under the same transaction)."""
-    if await session.get(Tenant, tenant_id) is None:
+    # populate_existing: always ask the database, never a copy already in this session
+    if await session.get(Tenant, tenant_id, populate_existing=True) is None:
         return None
     key = ApiKey(tenant_id=tenant_id, name=name, key_hash=key_hash, prefix=prefix)
     session.add(key)

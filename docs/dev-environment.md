@@ -64,7 +64,7 @@ All names in `.env.example` (values only in `.env`): `ENV`, `OLLAMA_BASE_URL`, `
 | Target | Does |
 | --- | --- |
 | `make up` / `make down` | Start/stop Redis, Qdrant, Postgres, then run the one-off `migrate` job (builds the proxy image) |
-| `make dev` | `uv run uvicorn gateway.main:app --reload --no-access-log --ws none` on :8000. Needs `API_KEY_PEPPER` and `DATABASE_URL` in `.env` (startup fails closed without them) and Redis/Postgres up (`make up`) for requests to authenticate |
+| `make dev` | `uv run uvicorn gateway.main:app --reload --no-access-log --ws none` on :8000. First tenant and key: `scripts/seed.py`, `scripts/create_key.py --tenant demo` ([runbook](runbook.md) section 2). Needs `API_KEY_PEPPER` and `DATABASE_URL` in `.env` (startup fails closed without them) and Redis/Postgres up (`make up`) for requests to authenticate |
 | `make migrate` | `alembic upgrade head` from WSL; needs `DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@localhost:5432/DB` in `.env` (inside Compose, `migrate` builds its URL from `POSTGRES_*`; keep the password URL-safe) |
 | `make lint` / `make typecheck` | ruff format check + ruff check / mypy --strict |
 | `make test` / `make test-int` / `make test-e2e` | Unit / integration / e2e (real Ollama) |

@@ -18,9 +18,9 @@ Before starting: Ollama running on Windows, `ollama ps` shows 100% GPU.
 
 | Task | How |
 | --- | --- |
-| Create tenant | `POST /admin/tenants` (creates default policy) |
-| Create key | `POST /admin/tenants/{id}/keys` or `scripts/create_key.py`; the full key is shown **once** |
-| Revoke key | `DELETE /admin/keys/{key_id}` (also deletes `apikey:{hash}`; immediate) |
+| Create tenant | `POST /admin/tenants` (creates default policy), or `uv run --project proxy python scripts/seed.py [--name demo]` (idempotent: reports an existing tenant) |
+| Create key | `POST /admin/tenants/{id}/keys`, or `uv run --project proxy python scripts/create_key.py --tenant demo [--name cli]`: the key alone on stdout (`KEY=$(...)` works), details on stderr; the full key is shown **once**. Scripts read `DATABASE_URL`/`API_KEY_PEPPER` from the environment or `./.env` (run from the repo root); exit 0 ok, 1 failure, 2 bad arguments |
+| Revoke key | `DELETE /admin/keys/{key_id}` (overwrites `apikey:{hash}` with a revoked record; immediate) |
 | Suspend tenant | `PATCH /admin/tenants/{id}` `{"status": "suspended"}` |
 | Change policy | `PUT /admin/tenants/{id}/policy` (validated ranges) |
 | Flush tenant cache | `POST /admin/tenants/{id}/cache/flush` (increments `cache_ns`; old entries expire by TTL) |
