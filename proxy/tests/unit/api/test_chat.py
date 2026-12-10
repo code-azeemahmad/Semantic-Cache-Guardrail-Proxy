@@ -9,6 +9,7 @@ from gateway.api.chat import router
 from gateway.config import Settings
 from gateway.main import create_app
 from tests.fakes.auth import AUTH_HEADERS, TEST_KEY, make_authenticator
+from tests.fakes.ratelimit import make_rate_gate
 
 
 def client(**overrides: Any) -> TestClient:
@@ -16,7 +17,11 @@ def client(**overrides: Any) -> TestClient:
     base.update(overrides)
     return TestClient(
         headers=AUTH_HEADERS,
-        app=create_app(Settings(_env_file=None, **base), authenticator=make_authenticator()),
+        app=create_app(
+            Settings(_env_file=None, **base),
+            authenticator=make_authenticator(),
+            rate_gate=make_rate_gate(),
+        ),
     )  # type: ignore[call-arg]
 
 
@@ -43,7 +48,9 @@ def test_list_models_never_exposes_the_fallback() -> None:
 
 async def test_openai_sdk_parses_the_model_list() -> None:
     app = create_app(
-        Settings(_env_file=None, primary_model="primary-x"), authenticator=make_authenticator()
+        Settings(_env_file=None, primary_model="primary-x"),
+        authenticator=make_authenticator(),
+        rate_gate=make_rate_gate(),
     )  # type: ignore[call-arg]
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(

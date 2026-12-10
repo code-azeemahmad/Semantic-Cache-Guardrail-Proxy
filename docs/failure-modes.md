@@ -7,14 +7,14 @@ What the gateway does when something breaks, and the measured results of the dri
 | # | Failure | Behavior | Client sees | Test |
 | --- | --- | --- | --- | --- |
 | FM-1 | Qdrant down or slow (> `L2_TIMEOUT_MS`) | Skip L2 (fail open), count the error | Normal answer, `X-Cache: BYPASS` | AT-2 |
-| FM-2 | Redis down | Degraded: in-memory limiter at half of each tenant's `burst` and `rpm` (Redis re-probed at most every 5 s; `ratelimit_degraded` / `ratelimit_recovered` logged once per transition), skip L1 and budgets, key and tenant state lookup from Postgres (`key_cache_unavailable` / `tenant_cache_unavailable` logged; 0.5 s Redis timeout) | Normal answer, warning logged | AT-10; key lookup: `tests/integration/test_auth_stores.py` |
+| FM-2 | Redis down | Degraded: in-memory limiter at half of each tenant's `burst` and `rpm` (Redis re-probed at most every 5 s; `ratelimit_degraded` / `ratelimit_recovered` logged once per transition), skip L1 and budgets, key and tenant state lookup from Postgres (`key_cache_unavailable` / `tenant_cache_unavailable` logged; 0.5 s Redis timeout). Requests admitted before Redis failed still try to settle their budget (≤ 0.5 s each); on failure `budget_reconcile_failed` is logged and the reservation stays charged until that day's counter expires; degraded admissions reserve nothing | Normal answer, warning logged | AT-10; key lookup: `tests/integration/test_auth_stores.py` |
 | FM-2b | Redis down or slow during key revocation, tenant status change or policy replacement | The Postgres change is committed; the Redis overwrite (`apikey:` or `tenant:`) is tried 3 times, then 503 + `Retry-After` saying the old state may apply up to 300 s until a retry succeeds; the calls are idempotent | Admin retries | `tests/integration/test_admin_api.py` |
 | FM-3 | Postgres down | Auth from the Redis key and tenant caches only (2 s connect/command timeout); a key or tenant state not in the cache cannot be checked → 503 + `Retry-After` (never 401); Redis and Postgres both down → 503. Log queue buffers up to 10,000 rows then drops oldest | Normal answer for known keys | Phase 7 exit; key lookup: `tests/integration/test_auth_stores.py` |
 | FM-4 | Primary model fails or times out | Breaker counts it; once open, route to fallback | Answer from fallback, `X-Model-Used` | AT-1 |
 | FM-5 | Both models fail | Both breakers open | 503 + `Retry-After` | integration |
 | FM-6 | Ollama's own queue full (its overloaded 503) | Overload, **not** a breaker failure | 503 + `Retry-After` | integration |
 | FM-7 | Proxy queue full / queue timeout | Shed before calling Ollama | 429 or 503 + `Retry-After` within 1 s | AT-6 |
-| FM-8 | Client disconnects (mid-stream, while waiting for the first token, or during a non-stream call) | Cancel upstream and close the httpx stream within 1 s, log `client_disconnected`, never cache | n/a (no response; `client_disconnected` logged) | AT-5 (until then: unit tests in `proxy/tests/unit/api/test_disconnect.py`) |
+| FM-8 | Client disconnects (mid-stream, while waiting for the first token, or during a non-stream call) | Cancel upstream and close the httpx stream within 1 s, log `client_disconnected`, never cache. Budget: a disconnect during a non-stream call or before the first chunk charges the prompt estimate; mid-stream, the prompt estimate + relayed chars / 4. Settlement runs after the upstream is closed, so it never counts against the 1 s close | n/a (no response; `client_disconnected` logged) | AT-5 (until then: unit tests in `proxy/tests/unit/api/test_disconnect.py`) |
 | FM-9 | Embedding model fails | Skip L2 | Normal answer | integration |
 | FM-10 | Presidio unavailable / guard timeout | Follow policy; fail closed for strict PII modes; timeout = flag + non-cacheable | 503 or block, or normal answer uncached | integration |
 | FM-11 | Error after streaming started (upstream failure, or a gateway bug → `internal_error`) | Final `data: {"error": ...}` event, no `[DONE]`, close; logged by error class only | Partial stream + error event | integration |
@@ -51,6 +51,6 @@ Fill in during Phase 9 (date, commit, hardware, numbers, Grafana screenshot path
 | AT-5 Interrupted stream | | | | upstream closed in __ ms | |
 | AT-6 Overload | | | | max latency __ s; shed __% | |
 | AT-7 Latency | | | | L1 __/__ ms, L2 __/__ ms, MISS __/__ ms | |
-| AT-8 Rate limit | | | | 10/50 over __ runs | |
+| AT-8 Rate limit | 2026-12-10 | T2.10 | pass | 10/50 over 20 of 20 runs (HTTP, real Redis 7 + Postgres 16, fake model) | `tests/integration/test_phase2_exit.py` |
 | AT-9 Near-miss | | | | wrong-hit __% at __ | |
 | AT-10 Redis stopped | | | | recovered in __ s | |

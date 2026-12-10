@@ -3,7 +3,6 @@ and reserves budget tokens, or changes nothing; EVALSHA with NOSCRIPT reload. Th
 behaviour table: first request, burst, refill, rejection, concurrency, expiration (T2.7)."""
 
 import asyncio
-import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -366,19 +365,28 @@ async def test_parallel_reconciles_keep_the_counter_exact(redis: Redis) -> None:
 
 
 async def test_gate_degrades_on_a_dead_redis_without_paying_the_timeout_each_time() -> None:
+    """Counted, not timed: a wall-clock bound is flaky on a loaded machine."""
     dead = Redis.from_url("redis://127.0.0.1:1/0", socket_connect_timeout=0.5)
-    gate = RateLimitGate(RedisRateLimiter(dead), InMemoryRateLimiter())
+    calls = 0
+
+    class Counting(RedisRateLimiter):
+        async def acquire(
+            self, tenant_id: uuid.UUID, policy: TenantPolicy, *, now_ms: int, reserve: int
+        ) -> Decision:
+            nonlocal calls
+            calls += 1
+            return await super().acquire(tenant_id, policy, now_ms=now_ms, reserve=reserve)
+
+    gate = RateLimitGate(Counting(dead), InMemoryRateLimiter())
+    roomy = POLICY.model_copy(update={"burst": 10})  # degraded capacity 5
     try:
-        roomy = POLICY.model_copy(update={"burst": 10})  # degraded capacity 5
         first = await gate.admit(TENANT, roomy, now_ms=NOW_MS, reserve=100)
-        started = time.perf_counter()
         second = await gate.admit(TENANT, roomy, now_ms=NOW_MS + 100, reserve=100)
-        elapsed = time.perf_counter() - started
     finally:
         await dead.aclose()
 
     assert gate.degraded and first.reservation is None and second.allowed
-    assert elapsed < 0.05  # in memory until the next probe
+    assert calls == 1  # the second call stayed in memory until the next probe
 
 
 async def test_gate_uses_redis_when_it_is_up(redis: Redis) -> None:

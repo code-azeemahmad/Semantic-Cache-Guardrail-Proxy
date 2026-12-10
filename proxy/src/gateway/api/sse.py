@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from gateway.api.schemas import ChatCompletionRequest
-from gateway.providers.base import ChatChunk
+from gateway.providers.base import ChatChunk, Usage
 
 KEEPALIVE = ": keep-alive\n\n"
 DONE = "data: [DONE]\n\n"
@@ -25,3 +25,25 @@ def is_usage_only(chunk: ChatChunk) -> bool:
 
 def wants_usage(request: ChatCompletionRequest) -> bool:
     return bool((request.stream_options or {}).get("include_usage"))
+
+
+def chunk_text(chunk: ChatChunk) -> str:
+    """The content delta of a chunk ("" if none)."""
+    choices = chunk.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return ""
+    content = (choices[0].get("delta") or {}).get("content")
+    return content if isinstance(content, str) else ""
+
+
+def chunk_usage(chunk: ChatChunk) -> Usage | None:
+    """The usage a chunk reports, if it reports a well-formed one."""
+    usage = chunk.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    if not isinstance(prompt, int) or not isinstance(completion, int):
+        return None
+    if prompt < 0 or completion < 0:
+        return None
+    return Usage(prompt_tokens=prompt, completion_tokens=completion)

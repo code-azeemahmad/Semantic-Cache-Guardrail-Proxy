@@ -20,6 +20,7 @@ from gateway.providers.base import (
     Usage,
 )
 from tests.fakes.auth import AUTH_HEADERS, TEST_KEY, make_authenticator
+from tests.fakes.ratelimit import make_rate_gate
 from tests.unit.api.fake_provider import HAPPY, FakeProvider, Sleep, chunk, usage_chunk
 from tests.unit.api.log_helpers import events_of
 
@@ -52,7 +53,12 @@ def data_events(text: str) -> list[Any]:
 def post(provider: FakeProvider, **overrides: Any) -> httpx.Response:
     with TestClient(
         headers=AUTH_HEADERS,
-        app=create_app(settings(), provider=provider, authenticator=make_authenticator()),
+        app=create_app(
+            settings(),
+            provider=provider,
+            authenticator=make_authenticator(),
+            rate_gate=make_rate_gate(),
+        ),
     ) as client:
         return client.post("/v1/chat/completions", json=body(**overrides))
 
@@ -63,7 +69,12 @@ def post_capturing_logs(
     """Build the app first: create_app reconfigures structlog, which would undo capture_logs."""
     with TestClient(
         headers=AUTH_HEADERS,
-        app=create_app(settings(), provider=provider, authenticator=make_authenticator()),
+        app=create_app(
+            settings(),
+            provider=provider,
+            authenticator=make_authenticator(),
+            rate_gate=make_rate_gate(),
+        ),
     ) as client:
         with structlog.testing.capture_logs() as logs:
             response = client.post("/v1/chat/completions", json=body(**overrides))
@@ -225,7 +236,12 @@ async def test_openai_sdk_streams_and_completes_through_the_gateway() -> None:
         script=[chunk("Hel"), chunk("lo", finish="stop"), usage_chunk()],
         result=ChatResult("x", "m", "Hello", "stop", Usage(9, 2)),
     )
-    app = create_app(settings(), provider=provider, authenticator=make_authenticator())
+    app = create_app(
+        settings(),
+        provider=provider,
+        authenticator=make_authenticator(),
+        rate_gate=make_rate_gate(),
+    )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
         transport=transport, base_url="http://gw", headers=AUTH_HEADERS
@@ -251,6 +267,7 @@ def test_stream_bug_before_first_chunk_is_a_500_not_an_upstream_error() -> None:
             settings(),
             provider=FakeProvider(script=[ValueError(PROMPT)]),
             authenticator=make_authenticator(),
+            rate_gate=make_rate_gate(),
         ),
         raise_server_exceptions=False,
     ) as client:
@@ -263,7 +280,7 @@ def test_stream_bug_before_first_chunk_is_a_500_not_an_upstream_error() -> None:
 
 async def test_missing_provider_is_a_500() -> None:
     transport = httpx.ASGITransport(
-        app=create_app(settings(), authenticator=make_authenticator())
+        app=create_app(settings(), authenticator=make_authenticator(), rate_gate=make_rate_gate())
     )  # lifespan never runs
     async with httpx.AsyncClient(
         transport=transport, base_url="http://gw", headers=AUTH_HEADERS

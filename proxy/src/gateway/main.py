@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
+import structlog
 from fastapi import FastAPI, Request
 from redis.asyncio import Redis
 from sqlalchemy.exc import ArgumentError
@@ -26,10 +27,16 @@ from gateway.db.session import build_engine, build_sessionmaker
 from gateway.logs import configure_logging
 from gateway.providers.base import ModelProvider
 from gateway.providers.ollama import OllamaProvider
+from gateway.ratelimit.degraded import InMemoryRateLimiter
+from gateway.ratelimit.gate import RateLimitGate
+from gateway.ratelimit.limiter import LimiterUnavailableError, RedisRateLimiter
 
 CONNECT_TIMEOUT_S = 2.0  # docs/design.md section 7: connect 2 s, read 120 s, pool 20
 MAX_UPSTREAM_CONNECTIONS = 20
 REDIS_TIMEOUT_S = 0.5  # a slow Redis must not stall auth; FM-2 falls back to Postgres
+
+
+logger = structlog.get_logger(__name__)
 
 
 class StartupConfigError(RuntimeError):
@@ -63,6 +70,17 @@ def required_secrets(settings: Settings) -> tuple[str, str]:
     return settings.api_key_pepper.get_secret_value(), settings.database_url.get_secret_value()
 
 
+async def build_rate_gate(redis: "Redis") -> RateLimitGate:
+    """Redis limiter (script preloaded) with the in-memory fallback. A Redis outage at
+    startup is not fatal: the gate starts degraded and recovers on its own (ADR-006)."""
+    limiter = RedisRateLimiter(redis)
+    try:
+        await limiter.load()
+    except LimiterUnavailableError:
+        logger.warning("ratelimit_script_load_failed")
+    return RateLimitGate(limiter, InMemoryRateLimiter())
+
+
 def get_http_client(request: Request) -> httpx.AsyncClient:
     """Return the shared client; fails loudly if the lifespan did not run."""
     client = getattr(request.app.state, "http_client", None)
@@ -75,8 +93,11 @@ def create_app(
     settings: Settings | None = None,
     provider: ModelProvider | None = None,
     authenticator: Authenticator | None = None,
+    rate_gate: RateLimitGate | None = None,
 ) -> FastAPI:
-    """Build the app; `provider` and `authenticator` replace the real ones (tests, fakes)."""
+    """Build the app; `provider`, `authenticator` and `rate_gate` replace the real ones
+    (tests, fakes). Without an injected authenticator the lifespan builds Redis, Postgres,
+    the authenticator and (unless injected) the rate gate."""
     resolved = settings if settings is not None else get_settings()
     configure_logging(resolved)
 
@@ -104,6 +125,8 @@ def create_app(
                     tenant_cache=RedisTenantCache(redis),
                     tenant_directory=PostgresTenantDirectory(app.state.sessions),
                 )
+                if rate_gate is None:
+                    app.state.rate_gate = await build_rate_gate(redis)
             app.state.http_client = build_http_client(resolved)
             stack.push_async_callback(app.state.http_client.aclose)
             if provider is None:
@@ -116,6 +139,8 @@ def create_app(
         app.state.provider = provider  # injected providers need no lifespan (tests, fakes)
     if authenticator is not None:
         app.state.authenticator = authenticator
+    if rate_gate is not None:
+        app.state.rate_gate = rate_gate
     install_error_handlers(app)
     app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)

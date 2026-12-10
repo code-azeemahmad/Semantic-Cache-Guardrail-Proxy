@@ -17,6 +17,7 @@ from gateway.config import Settings
 from gateway.main import create_app
 from tests.fakes.auth import AUTH_HEADERS, TEST_KEY, make_authenticator
 from tests.fakes.mock_ollama import MockOllama, Script, serve_app
+from tests.fakes.ratelimit import make_rate_gate
 
 RELEASE_DEADLINE_S = 1.0
 MESSAGES: Any = [{"role": "user", "content": "hi"}]
@@ -34,7 +35,8 @@ async def gateway_url(mock: MockOllama) -> AsyncIterator[str]:
             _env_file=None, ollama_base_url=ollama_url, primary_model="mock-primary"
         )
         async with serve_app(
-            create_app(settings, authenticator=make_authenticator()), lifespan="on"
+            create_app(settings, authenticator=make_authenticator(), rate_gate=make_rate_gate()),
+            lifespan="on",
         ) as url:
             yield url
 

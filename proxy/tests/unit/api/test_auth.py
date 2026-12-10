@@ -22,6 +22,7 @@ from tests.fakes.auth import (
     InMemoryKeyDirectory,
     make_authenticator,
 )
+from tests.fakes.ratelimit import make_rate_gate
 from tests.unit.api.fake_provider import FakeProvider, chunk, usage_chunk
 
 BODY = {"model": "default", "messages": [{"role": "user", "content": "hi"}]}
@@ -36,7 +37,10 @@ def app_client(
         result=ChatResult("x", "primary-x", "ok", "stop", Usage(1, 1)),
     )
     app = create_app(
-        settings, provider=provider, authenticator=make_authenticator(cache, directory)
+        settings,
+        provider=provider,
+        authenticator=make_authenticator(cache, directory),
+        rate_gate=make_rate_gate(),
     )
     return TestClient(app)
 
@@ -119,7 +123,7 @@ def test_stores_down_is_503_with_retry_after() -> None:
 
 async def test_openai_sdk_raises_authentication_error_on_401() -> None:
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
-    app = create_app(settings, authenticator=make_authenticator())
+    app = create_app(settings, authenticator=make_authenticator(), rate_gate=make_rate_gate())
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://gw"
     ) as http:

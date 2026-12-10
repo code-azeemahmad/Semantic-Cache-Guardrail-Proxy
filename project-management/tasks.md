@@ -42,7 +42,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T2.7 Lua tests: first request, burst, refill, rejection, concurrency, expiration
 - [x] T2.8 Token estimation, reservation, reconciliation (`ratelimit/tokens.py`)
 - [x] T2.9 Degraded in-memory limiter on Redis errors; 429 with `Retry-After`
-- [ ] T2.10 **(exit)** 50 parallel / burst 10 → exactly 10 successes over 20 runs; revocation immediate
+- [x] T2.10 **(exit)** 50 parallel / burst 10 → exactly 10 successes over 20 runs; revocation immediate
 
 ## Phase 3: Input guardrails (1.5 d)
 

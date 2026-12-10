@@ -13,11 +13,12 @@ from gateway.logs import configure_logging
 from gateway.main import create_app
 from tests.fakes.auth import TEST_ADMIN_TOKEN as ADMIN_TOKEN
 from tests.fakes.auth import TEST_KEY, make_authenticator
+from tests.fakes.ratelimit import make_rate_gate
 
 
 def client(admin_token: str | None = ADMIN_TOKEN) -> TestClient:
     settings = Settings(_env_file=None, admin_token=admin_token)  # type: ignore[call-arg]
-    app = create_app(settings, authenticator=make_authenticator())
+    app = create_app(settings, authenticator=make_authenticator(), rate_gate=make_rate_gate())
 
     @app.get("/admin-probe", dependencies=[Depends(admin.require_admin)])
     async def probe() -> dict[str, str]:

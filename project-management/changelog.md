@@ -11,6 +11,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - All logs are JSON, including uvicorn's and libraries' own lines; no access-log lines with client IPs or query strings (a `request_completed` line per request instead).
 
 ### Added
+- Per-tenant rate limits and daily token budgets on `/v1/chat/completions`: over the limit → 429 `rate_limited`, budget spent → 429 `budget_exceeded`, both with `Retry-After`; `X-RateLimit-Remaining` on success. Budgets are charged with real usage after each call. If Redis is down, tenants get half their usual limits and budgets are paused until it recovers.
 - `scripts/seed.py` (create the `demo` tenant, or another with `--name`; safe to rerun) and `scripts/create_key.py --tenant <name>` (prints a new key once, alone on stdout).
 - Tenant suspension and policy changes take effect on the next `/v1` request: suspended tenants get 403 `tenant_suspended`; keys of a tenant without a policy are rejected (401).
 - Admin API behind `ADMIN_TOKEN`: create/list/suspend tenants (with today's token usage), issue keys (shown once), revoke keys with immediate effect, read and replace per-tenant policies with validated ranges.

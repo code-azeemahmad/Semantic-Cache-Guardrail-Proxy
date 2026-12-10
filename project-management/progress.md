@@ -6,8 +6,8 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 2: Tenants, keys, rate limits, budgets |
-| Next task | T2.10 **(exit)** 50 parallel / burst 10 → exactly 10 successes over 20 runs; revocation immediate (wire `RateLimitGate` into `/v1/chat/completions`). Owner: ADR superseding ADR-002 (still open) |
+| Current phase | Phase 3: Input guardrails (Phase 2 exit passed 2026-12-10) |
+| Next task | T3.1 `GuardResult` and action ordering (`guardrails/base.py`). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -47,6 +47,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T2.10, Phase 2 exit)
+- `/v1/chat/completions` now runs design steps 4 and 14: after request validation (model check), `RateLimitGate.admit(tenant from the key, policy, reserve_for(body))`; 429 `rate_limited` / `budget_exceeded` + `Retry-After` before the model is called; `X-RateLimit-Remaining` on success. A `Budget` settles exactly once, shielded from cancellation: reported usage; failure before output → 0; client gone mid-call → prompt estimate; streams settle in `RelayResponse` `on_finish` from what the relay saw (usage chunk, else relayed chars). `Relay` counts usage and relayed characters (`sse.chunk_text` / `chunk_usage`). The lifespan builds the gate and preloads the Lua script (Redis down at startup → starts degraded, `ratelimit_script_load_failed`). `create_app(rate_gate=)` for tests (`tests/fakes/ratelimit.py`).
+- **Exit (AT-8): 50 parallel HTTP requests, burst 10 → exactly 10 × 200 and 40 × 429 `rate_limited` with `Retry-After`, 20 of 20 runs** (real lifespan, Redis 7, Postgres 16, fake model; ~1 s per run). Budget counter equals reported usage (3 × 11 = 33, also in `GET /admin/tenants`), budget exhaustion → 429 `budget_exceeded`, revocation and suspension immediate for cached keys (401 / 403).
+- Reliability review PASS (no blocking). Applied: any settlement error (not only Redis outages) is logged by class name and never fails an answered request, and a failing `on_finish` cannot skip relay cleanup or the disconnect log; malformed upstream usage falls back to the estimate instead of leaving the reservation unsettled; a non-stream timeout charges the prompt estimate (the model worked) instead of 0; a stream whose first chunk arrived counts as produced even if the client never read it; `Relay` built inside the settling `try`. FM-2 and FM-8 rows now state the budget effect. Verified by the reviewer: Redis failures inside the shielded settle are bounded by the 0.5 s socket timeouts (~1 s worst case with a NOSCRIPT reload).
+- Tests: 22 new unit (reservation size, settle per path incl. stream mid-failure, bugs, timeout, malformed usage, settlement failures with no text in logs, all three disconnect paths, slow settlement only after the upstream is closed, 429 codes and Retry-After, model not called when limited, invalid request takes nothing, Redis down → degraded) → 544 unit; +4 integration exit → 115 integration; e2e vs real Ollama (gemma2:2b) 3/3 in 4 min 57 s.
+- Flake: one full integration run (133 s, ~410 MiB free with Ollama resident) had 1 failure that 3 reruns did not reproduce and the summary did not name. Most likely the T2.9 test that bounded a degraded call at < 50 ms wall time; it now counts Redis calls instead. Watch for repeats.
 
 ### 2026-12-10 (T2.9)
 - `ratelimit/degraded.py` `InMemoryRateLimiter`: per-tenant bucket with the Lua script's rules at **half** the policy's `burst` and `rpm` (min 1; "conservative" in ADR-006 made concrete), no budgets (nothing reserved), LRU bound of 10,000 tenants.

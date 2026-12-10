@@ -12,7 +12,7 @@ release short; the process is exiting then and the sockets close with it.
 """
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any
 
 import anyio
@@ -24,7 +24,7 @@ from starlette.types import Message, Receive, Scope, Send
 from gateway.api import sse
 from gateway.api.errors import GatewayError, error_body
 from gateway.api.schemas import ChatCompletionRequest
-from gateway.providers.base import ChatChunk, ProviderError
+from gateway.providers.base import ChatChunk, ProviderError, Usage
 
 logger = structlog.get_logger(__name__)
 
@@ -44,6 +44,21 @@ class Relay:
         # Mark the exception retrieved so asyncio never logs it (its text may hold prompt data).
         self.first.add_done_callback(retrieve_exception)
         self.finished = False  # the final event ([DONE] or an error event) was produced
+        # What the client received, for budget settlement (design step 14).
+        self.usage: Usage | None = None
+        self.text_chars = 0
+        self.produced = False  # at least one upstream chunk arrived
+
+    def first_arrived(self) -> bool:
+        """True if the first upstream read returned a chunk."""
+        return self.first.done() and not self.first.cancelled() and self.first.exception() is None
+
+    def _account(self, chunk: ChatChunk) -> None:
+        self.produced = True
+        self.text_chars += len(sse.chunk_text(chunk))
+        usage = sse.chunk_usage(chunk)
+        if usage is not None:
+            self.usage = usage
 
     async def wait_first(
         self, timeout_s: float, disconnected: "asyncio.Future[bool] | None" = None
@@ -94,6 +109,7 @@ class Relay:
             except StopAsyncIteration:
                 chunk = None
             while chunk is not None:
+                self._account(chunk)
                 event = render(chunk)
                 if event:
                     yield event
@@ -126,13 +142,18 @@ class RelayResponse(StreamingResponse):
     """SSE response that always releases its relay, however the response ends."""
 
     def __init__(
-        self, relay: Relay, events: AsyncGenerator[str], headers: Mapping[str, str]
+        self,
+        relay: Relay,
+        events: AsyncGenerator[str],
+        headers: Mapping[str, str],
+        on_finish: Callable[[Relay], Awaitable[None]] | None = None,
     ) -> None:
         super().__init__(
             events, media_type="text/event-stream", headers={**STREAM_HEADERS, **headers}
         )
         self._relay = relay
         self._events = events
+        self._on_finish = on_finish
         self._client_gone = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -150,6 +171,11 @@ class RelayResponse(StreamingResponse):
             with anyio.CancelScope(shield=True):
                 await self._events.aclose()  # runs the relay's finally if it is parked at yield
                 await self._relay.release()  # covers a body that never started
+                if self._on_finish is not None:
+                    try:
+                        await self._on_finish(self._relay)  # e.g. settle the token budget
+                    except Exception as exc:  # never skip the disconnect log or leak text
+                        logger.error("relay_finish_failed", error_class=type(exc).__name__)
             if self._client_gone and not self._relay.finished:
                 logger.info("client_disconnected", status=CLIENT_CLOSED_REQUEST)
 

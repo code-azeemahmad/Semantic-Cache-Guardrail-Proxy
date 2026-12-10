@@ -46,6 +46,9 @@ from gateway.providers.base import (
     ProviderTimeoutError,
 )
 from gateway.providers.models import listed_models, resolve_model
+from gateway.ratelimit.gate import RateLimitGate
+from gateway.ratelimit.limiter import Decision
+from gateway.ratelimit.tokens import actual_tokens, estimate_prompt_tokens, reserve_for
 
 # Every /v1 route needs a valid client key (401 otherwise).
 router = APIRouter(prefix="/v1", dependencies=[Depends(require_principal)])
@@ -81,6 +84,58 @@ def _provider(request: Request) -> ModelProvider:
     if not isinstance(provider, ModelProvider):
         raise RuntimeError("model provider missing: the app lifespan has not started")
     return provider
+
+
+def _rate_gate(request: Request) -> RateLimitGate:
+    gate = getattr(request.app.state, "rate_gate", None)
+    if not isinstance(gate, RateLimitGate):
+        raise RuntimeError("rate limiter missing: the app lifespan has not started")
+    return gate
+
+
+def _now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+class Budget:
+    """One admitted request's reservation, settled exactly once (design step 14)."""
+
+    def __init__(self, gate: RateLimitGate, decision: Decision, prompt_estimate: int) -> None:
+        self._gate = gate
+        self._decision = decision
+        self._prompt_estimate = prompt_estimate
+        self._settled = False
+
+    async def settle(self, actual: int) -> None:
+        if self._settled:
+            return
+        self._settled = True
+        with anyio.CancelScope(shield=True):  # a disconnect must not skip the refund
+            await self._gate.settle(self._decision, actual)
+
+    async def settle_result(self, result: ChatResult) -> None:
+        try:
+            actual = actual_tokens(result.usage, self._prompt_estimate, len(result.content))
+        except ValueError:  # malformed upstream usage (e.g. negative): estimate instead
+            actual = actual_tokens(None, self._prompt_estimate, len(result.content))
+        await self.settle(actual)
+
+    async def settle_relay(self, relay: Relay) -> None:
+        """A stream whose first chunk arrived was produced, even if the client never read it."""
+        produced = relay.produced or relay.first_arrived()
+        await self.settle(
+            actual_tokens(relay.usage, self._prompt_estimate, relay.text_chars, produced=produced)
+        )
+
+    async def settle_failure(self, exc: BaseException) -> None:
+        """A failed call: a timeout means the model worked on the prompt (charge that);
+        anything else (refused connection, overload, bug, cancellation) produced nothing."""
+        timed_out = isinstance(exc, UpstreamTimeoutError)
+        await self.settle(self._prompt_estimate if timed_out else 0)
+
+    async def settle_cancelled(self) -> None:
+        """The client left during the call: the model read the prompt; charge that."""
+        await self.settle(self._prompt_estimate)
 
 
 def to_gateway_error(exc: ProviderError) -> GatewayError:
@@ -157,24 +212,33 @@ async def _stream_response(
     completion_id: str,
     request_id: str | None,
     headers: dict[str, str],
+    budget: Budget,
 ) -> Response:
-    relay = Relay(provider.stream_chat(body, model), to_gateway_error)
-    watcher = watch_disconnect(request.receive)
+    handed_over = False
     try:
-        client_gone = await relay.wait_first(KEEPALIVE_INTERVAL_S, watcher)
+        relay = Relay(provider.stream_chat(body, model), to_gateway_error)
+        watcher = watch_disconnect(request.receive)
+        try:
+            client_gone = await relay.wait_first(KEEPALIVE_INTERVAL_S, watcher)
+        finally:
+            watcher.cancel()
+        if client_gone:
+            await relay.release()
+            await budget.settle_cancelled()
+            return _client_closed()
+        error = relay.early_error()
+        if error is not None:
+            await relay.release()
+            if isinstance(error, ProviderError):
+                raise to_gateway_error(error) from error
+            raise error  # a bug, not an upstream failure: the catch-all returns 500
+        events = relay.events(body, completion_id, model, request_id, KEEPALIVE_INTERVAL_S)
+        response = RelayResponse(relay, events, headers, on_finish=budget.settle_relay)
+        handed_over = True  # from here the response settles when the stream ends
+        return response
     finally:
-        watcher.cancel()
-    if client_gone:
-        await relay.release()
-        return _client_closed()
-    error = relay.early_error()
-    if error is not None:
-        await relay.release()
-        if isinstance(error, ProviderError):
-            raise to_gateway_error(error) from error
-        raise error  # a bug, not an upstream failure: the catch-all returns 500
-    events = relay.events(body, completion_id, model, request_id, KEEPALIVE_INTERVAL_S)
-    return RelayResponse(relay, events, headers)
+        if not handed_over:
+            await budget.settle(0)  # nothing reached the client (no-op if already settled)
 
 
 @router.get("/models")
@@ -185,16 +249,28 @@ async def list_models(request: Request) -> ModelList:
 
 @router.post("/chat/completions", response_model=None)
 async def create_chat_completion(request: Request, body: ChatCompletionRequest) -> Response:
-    route = resolve_model(body.model, _settings(request))
+    route = resolve_model(body.model, _settings(request))  # invalid requests take no tokens
     provider = _provider(request)
+    principal = request.state.principal  # set by require_principal: the only tenant source
+    gate = _rate_gate(request)
+    decision = await gate.admit(
+        principal.tenant_id, principal.policy, now_ms=_now_ms(), reserve=reserve_for(body)
+    )  # 429 here: the model is never called
+    budget = Budget(gate, decision, estimate_prompt_tokens(body))
     request_id = getattr(request.state, "request_id", None)
     completion_id = "chatcmpl-" + (request_id or str(uuid.uuid4())).replace("-", "")
-    headers = {"X-Model-Used": route.primary}
+    headers = {"X-Model-Used": route.primary, "X-RateLimit-Remaining": str(decision.remaining)}
     if body.stream:
         return await _stream_response(
-            request, provider, body, route.primary, completion_id, request_id, headers
+            request, provider, body, route.primary, completion_id, request_id, headers, budget
         )
-    result = await _complete(request, provider, body, route.primary)
+    try:
+        result = await _complete(request, provider, body, route.primary)
+    except BaseException as exc:
+        await budget.settle_failure(exc)
+        raise
     if result is None:
+        await budget.settle_cancelled()
         return _client_closed()
+    await budget.settle_result(result)
     return JSONResponse(_completion_json(result, completion_id, route.primary), headers=headers)

@@ -13,10 +13,13 @@ from gateway.config import Settings
 from gateway.logs import configure_logging
 from gateway.main import create_app
 from tests.fakes.auth import AUTH_HEADERS, make_authenticator
+from tests.fakes.ratelimit import make_rate_gate
 
 
 def app_with_probes(stream: io.StringIO | None = None) -> Any:
-    app = create_app(Settings(_env_file=None), authenticator=make_authenticator())  # type: ignore[call-arg]
+    app = create_app(
+        Settings(_env_file=None), authenticator=make_authenticator(), rate_gate=make_rate_gate()
+    )  # type: ignore[call-arg]
     if stream is not None:
         configure_logging(Settings(_env_file=None), stream=stream)  # type: ignore[call-arg]
 
@@ -128,7 +131,9 @@ def test_logs_inside_a_request_carry_its_id_and_do_not_leak_to_the_next() -> Non
 
 
 def test_access_line_has_method_path_status_duration_and_no_query_or_client() -> None:
-    app = create_app(Settings(_env_file=None), authenticator=make_authenticator())  # type: ignore[call-arg]
+    app = create_app(
+        Settings(_env_file=None), authenticator=make_authenticator(), rate_gate=make_rate_gate()
+    )  # type: ignore[call-arg]
     stream = io.StringIO()
     configure_logging(Settings(_env_file=None), stream=stream)  # type: ignore[call-arg]
     with TestClient(headers=AUTH_HEADERS, app=app) as client:
@@ -143,7 +148,9 @@ def test_access_line_has_method_path_status_duration_and_no_query_or_client() ->
 
 
 def test_access_line_maps_unknown_methods_to_other() -> None:
-    app = create_app(Settings(_env_file=None), authenticator=make_authenticator())  # type: ignore[call-arg]
+    app = create_app(
+        Settings(_env_file=None), authenticator=make_authenticator(), rate_gate=make_rate_gate()
+    )  # type: ignore[call-arg]
     stream = io.StringIO()
     configure_logging(Settings(_env_file=None), stream=stream)  # type: ignore[call-arg]
     with TestClient(headers=AUTH_HEADERS, app=app) as client:

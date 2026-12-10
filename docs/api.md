@@ -44,7 +44,7 @@ The response body is the standard OpenAI shape (JSON or SSE chunks ending with `
 | `X-Cache-Similarity` | Cosine score (L2 hits only) |
 | `X-Model-Used` | Real model that answered (cached answer's model on hits) |
 | `X-Guardrail` | e.g. `pii-redacted,injection-flagged` |
-| `X-RateLimit-Remaining` | Bucket tokens left |
+| `X-RateLimit-Remaining` | Bucket tokens left after this request (`/v1/chat/completions`; `/v1/models` is not rate limited) |
 
 Streaming responses also set `Cache-Control: no-cache` and `X-Accel-Buffering: no`.
 

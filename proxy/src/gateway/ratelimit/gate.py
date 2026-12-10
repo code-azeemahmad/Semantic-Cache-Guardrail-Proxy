@@ -60,8 +60,12 @@ class RateLimitGate:
             return
         try:
             await self._shared.reconcile(reservation, actual)
-        except LimiterUnavailableError:
-            logger.warning("budget_reconcile_failed", tenant_id=str(reservation.tenant_id))
+        except Exception as exc:  # the answer is out: never fail the request over accounting
+            logger.warning(
+                "budget_reconcile_failed",
+                tenant_id=str(reservation.tenant_id),
+                error_class=type(exc).__name__,
+            )
 
     async def _decide(
         self, tenant_id: uuid.UUID, policy: TenantPolicy, *, now_ms: int, reserve: int

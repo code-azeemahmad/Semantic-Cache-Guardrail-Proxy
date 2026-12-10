@@ -18,6 +18,7 @@ from gateway.config import Settings
 from gateway.main import create_app
 from gateway.providers.base import ChatResult
 from tests.fakes.auth import AUTH_HEADERS, make_authenticator
+from tests.fakes.ratelimit import RecordingLimiter, make_rate_gate
 from tests.unit.api.fake_provider import FakeProvider, Sleep, chunk
 from tests.unit.api.log_helpers import events_of
 
@@ -74,10 +75,18 @@ class Client:
 
 
 async def run(
-    provider: FakeProvider, client: Client, spec_version: str = "2.3"
+    provider: FakeProvider,
+    client: Client,
+    spec_version: str = "2.3",
+    limiter: RecordingLimiter | None = None,
 ) -> list[dict[str, Any]]:
     """Run one request; returns its logs (captured after create_app reconfigures structlog)."""
-    app = create_app(settings(), provider=provider, authenticator=make_authenticator())
+    app = create_app(
+        settings(),
+        provider=provider,
+        authenticator=make_authenticator(),
+        rate_gate=make_rate_gate(limiter),
+    )
     scope = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": spec_version},
@@ -257,3 +266,56 @@ async def test_spec_2_4_server_reporting_disconnect_via_send_is_handled_quietly(
 
     assert provider.closed
     assert events_of(logs) == ["client_disconnected"]
+
+
+# ---------- budget settlement on disconnect (T2.10, design step 14) ----------
+
+PROMPT_ESTIMATE = 1  # "hi"
+
+
+def settled(limiter: RecordingLimiter) -> list[int]:
+    return [actual for _, actual in limiter.settled]
+
+
+async def test_non_stream_disconnect_charges_the_prompt_estimate() -> None:
+    limiter = RecordingLimiter()
+    client = Client(disconnect_after=0, body={**BODY, "stream": False})
+
+    await run(FakeProvider(chat_delay_s=30), client, limiter=limiter)
+
+    assert settled(limiter) == [PROMPT_ESTIMATE]
+
+
+async def test_stream_disconnect_before_the_first_chunk_charges_the_prompt_estimate() -> None:
+    limiter = RecordingLimiter()
+
+    await run(FakeProvider(script=[STALL]), Client(disconnect_after=0), limiter=limiter)
+
+    assert settled(limiter) == [PROMPT_ESTIMATE]
+
+
+@pytest.mark.usefixtures("fast_keepalive")
+async def test_mid_stream_disconnect_charges_what_was_relayed() -> None:
+    limiter = RecordingLimiter()
+    provider = FakeProvider(script=[chunk("Hel"), STALL])
+
+    await run(provider, Client(disconnect_after=1), limiter=limiter)
+
+    assert settled(limiter) == [PROMPT_ESTIMATE + 1]  # "Hel" → 1 token
+
+
+@pytest.mark.usefixtures("fast_keepalive")
+async def test_slow_settlement_runs_after_the_upstream_is_closed() -> None:
+    """FM-8: a slow Redis may delay the tail of the response, never the upstream close."""
+    provider = FakeProvider(script=[chunk("Hel"), STALL])
+    closed_when_settling: list[bool] = []
+
+    class Observing(RecordingLimiter):
+        async def reconcile(self, reservation: Any, actual: int) -> None:
+            closed_when_settling.append(provider.closed)
+            await super().reconcile(reservation, actual)
+
+    limiter = Observing(reconcile_delay_s=0.5)
+    await run(provider, Client(disconnect_after=1), limiter=limiter)
+
+    assert closed_when_settling == [True]
