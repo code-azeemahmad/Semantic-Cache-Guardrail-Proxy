@@ -170,6 +170,8 @@ async def test_http_status_errors_follow_breaker_failure_rules(
         (httpx.ConnectError("refused"), ProviderConnectionError),
         (httpx.ConnectTimeout("slow connect"), ProviderTimeoutError),
         (httpx.ReadTimeout("slow read"), ProviderTimeoutError),
+        (httpx.DecodingError("bad gzip"), ProviderProtocolError),
+        (httpx.TooManyRedirects("loop"), ProviderProtocolError),
     ],
 )
 async def test_transport_failures_are_mapped(

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "OpenAI-compatible gateway with semantic cache, guardrails and circuit breaker in front of local Ollama"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "anyio==4.16.0",
     "fastapi==0.166.0",
     "httpx==0.29.0",
     "pydantic-settings==2.16.4",

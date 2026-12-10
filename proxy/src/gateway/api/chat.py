@@ -3,34 +3,40 @@
 Streaming: the relay waits up to KEEPALIVE_INTERVAL_S for the first upstream chunk. Errors
 inside that window are real HTTP errors; after it the response has started (keep-alive
 comments), so later errors become a final `data: {"error": ...}` event without `[DONE]`.
-Fallback, breaker and TTFT/total timeouts arrive in Phase 6; disconnect handling in T1.7.
+Lifecycle and disconnect handling live in `api/relay.py`. Fallback, breaker and TTFT/total
+timeouts arrive in Phase 6.
 """
 
 import asyncio
 import time
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any, Literal
 
+import anyio
 import structlog
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
-from gateway.api import sse
 from gateway.api.errors import (
     GatewayError,
     OverloadedError,
     UpstreamError,
     UpstreamTimeoutError,
     UpstreamUnavailableError,
-    error_body,
+)
+from gateway.api.relay import (
+    CLIENT_CLOSED_REQUEST,
+    Relay,
+    RelayResponse,
+    client_gone,
+    retrieve_exception,
+    watch_disconnect,
 )
 from gateway.api.schemas import ChatCompletionRequest
 from gateway.config import Settings
 from gateway.providers.base import (
     OVERLOADED_STATUS,
-    ChatChunk,
     ChatResult,
     ModelProvider,
     ProviderConnectionError,
@@ -47,7 +53,6 @@ MODEL_OWNER = "gateway"
 MODEL_CREATED = 0  # OpenAI's schema needs an int; aliases have no real creation time
 KEEPALIVE_INTERVAL_S = 15.0
 UPSTREAM_RETRY_AFTER_S = 5
-STREAM_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
 class ModelCard(BaseModel):
@@ -112,62 +117,40 @@ def _completion_json(result: ChatResult, completion_id: str, model: str) -> dict
     return body
 
 
-async def _relay(
-    upstream: AsyncIterator[ChatChunk],
-    first: "asyncio.Future[ChatChunk]",
-    body: ChatCompletionRequest,
-    completion_id: str,
-    model: str,
-    request_id: str | None,
-) -> AsyncIterator[str]:
-    include_usage = sse.wants_usage(body)
+def _client_closed() -> Response:
+    """Nobody is listening any more: uvicorn drops this response and logs no access line."""
+    logger.info("client_disconnected", status=CLIENT_CLOSED_REQUEST)
+    return Response(status_code=CLIENT_CLOSED_REQUEST)
 
-    def render(chunk: ChatChunk) -> str | None:
-        if sse.is_usage_only(chunk) and not include_usage:
-            return None
-        return sse.format_event(sse.restamp(chunk, completion_id, model))
 
+async def _complete(
+    request: Request, provider: ModelProvider, body: ChatCompletionRequest, model: str
+) -> ChatResult | None:
+    """Non-stream call to the provider, cancelled if the client disconnects (None then)."""
+    watcher = watch_disconnect(request.receive)
+    call = asyncio.ensure_future(provider.chat(body, model))
+    call.add_done_callback(retrieve_exception)
     try:
-        while not first.done():
-            done, _ = await asyncio.wait({first}, timeout=KEEPALIVE_INTERVAL_S)
-            if not done:
-                yield sse.KEEPALIVE
-        try:
-            chunk: ChatChunk | None = first.result()
-        except StopAsyncIteration:
-            chunk = None
-        while chunk is not None:
-            event = render(chunk)
-            if event:
-                yield event
-            chunk = await anext(upstream, None)
-        yield sse.DONE
-    except ProviderError as exc:
-        logger.warning("upstream_stream_error", error_class=type(exc).__name__)
-        yield sse.format_event(error_body(to_gateway_error(exc), request_id))
-    except Exception as exc:  # a bug mid-stream: still end with an error event, not a cut
-        logger.error("stream_internal_error", error_class=type(exc).__name__)
-        yield sse.format_event(error_body(GatewayError("internal error"), request_id))
+        pending: set[asyncio.Future[Any]] = {call, watcher}
+        await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+        if not call.done() and not client_gone(watcher):  # watch ended without a disconnect
+            await asyncio.wait({call})
     finally:
-        if not first.done():
-            first.cancel()
-            await asyncio.wait({first})
-        await _close(upstream)
-
-
-def _retrieve_exception(future: "asyncio.Future[ChatChunk]") -> None:
-    if not future.cancelled():
-        future.exception()
-
-
-async def _close(upstream: AsyncIterator[ChatChunk]) -> None:
-    """Close the provider's generator so its upstream HTTP stream is released."""
-    aclose = getattr(upstream, "aclose", None)
-    if aclose is not None:
-        await aclose()
+        watcher.cancel()
+        if not call.done():
+            call.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait({call})
+    if call.cancelled():
+        return None
+    try:
+        return call.result()
+    except ProviderError as exc:
+        raise to_gateway_error(exc) from exc
 
 
 async def _stream_response(
+    request: Request,
     provider: ModelProvider,
     body: ChatCompletionRequest,
     model: str,
@@ -175,26 +158,23 @@ async def _stream_response(
     request_id: str | None,
     headers: dict[str, str],
 ) -> Response:
-    upstream = provider.stream_chat(body, model)
-    first: asyncio.Future[ChatChunk] = asyncio.ensure_future(anext(upstream))
-    # Mark the exception retrieved so asyncio never logs it (its text may hold prompt data).
-    first.add_done_callback(_retrieve_exception)
+    relay = Relay(provider.stream_chat(body, model), to_gateway_error)
+    watcher = watch_disconnect(request.receive)
     try:
-        await asyncio.wait({first}, timeout=KEEPALIVE_INTERVAL_S)
-    except BaseException:  # handler cancelled while waiting: release the upstream stream
-        first.cancel()
-        await _close(upstream)
-        raise
-    error = first.exception() if first.done() else None
-    if error is not None and not isinstance(error, StopAsyncIteration):
-        await _close(upstream)
+        client_gone = await relay.wait_first(KEEPALIVE_INTERVAL_S, watcher)
+    finally:
+        watcher.cancel()
+    if client_gone:
+        await relay.release()
+        return _client_closed()
+    error = relay.early_error()
+    if error is not None:
+        await relay.release()
         if isinstance(error, ProviderError):
             raise to_gateway_error(error) from error
         raise error  # a bug, not an upstream failure: the catch-all returns 500
-    events = _relay(upstream, first, body, completion_id, model, request_id)
-    return StreamingResponse(
-        events, media_type="text/event-stream", headers={**STREAM_HEADERS, **headers}
-    )
+    events = relay.events(body, completion_id, model, request_id, KEEPALIVE_INTERVAL_S)
+    return RelayResponse(relay, events, headers)
 
 
 @router.get("/models")
@@ -212,10 +192,9 @@ async def create_chat_completion(request: Request, body: ChatCompletionRequest) 
     headers = {"X-Model-Used": route.primary}
     if body.stream:
         return await _stream_response(
-            provider, body, route.primary, completion_id, request_id, headers
+            request, provider, body, route.primary, completion_id, request_id, headers
         )
-    try:
-        result = await provider.chat(body, route.primary)
-    except ProviderError as exc:
-        raise to_gateway_error(exc) from exc
+    result = await _complete(request, provider, body, route.primary)
+    if result is None:
+        return _client_closed()
     return JSONResponse(_completion_json(result, completion_id, route.primary), headers=headers)

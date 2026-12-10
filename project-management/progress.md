@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 1: Passthrough proxy with streaming (in progress) |
-| Next task | T1.7 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
+| Next task | T1.8 (T1.0 open: Windows Ollama steps pending; must close before T1.9) |
 | Last release | none |
 | Blockers | T1.0: Ollama OOM with 2 chat models in 3.6 GB WSL RAM (owner decision on model set/limits) and owner's ADR superseding ADR-002; `make` not on the Claude Code shell's PATH; pushes from the Claude Code shell get 403 (push from the owner's terminal) |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -44,6 +44,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T1.7)
+- `api/relay.py`: `Relay` owns the first-chunk task and the provider generator; `release()` cancels/closes both inside an `anyio` shielded scope and is idempotent. `RelayResponse` (a `StreamingResponse`) releases after the response ends for any reason, including a generator parked at `yield` and a body that never started (Starlette 1.10 closes neither).
+- Uvicorn 0.56 advertises ASGI spec 2.3, so Starlette listens for `http.disconnect` only once a streaming response has started. Found live: a disconnect during the 15 s first-chunk wait went unnoticed for 11 s (and a non-stream call for its whole duration). Now the handler races the upstream against `watch_disconnect(receive)` in both paths; client gone → upstream cancelled, `client_disconnected` logged, 499 for the access log.
+- Ollama provider: remaining `httpx.HTTPError`s (decoding, redirects) → `ProviderProtocolError` (502), from the T1.6 review.
+- Tests first: 12 new (raw-ASGI client that disconnects at chosen points: before start with the real 15 s window, during keep-alive, mid-stream, relay parked at `yield` behind a dead socket, non-stream; `Relay` cancellation and idempotent release; two provider mappings). All release within 1 s. 163 unit tests pass, `chat.py` 100%, `relay.py` 99%; API tests stable over 15 repeated runs; ruff, mypy clean. `anyio==4.16.0` now a direct dependency.
+- Reliability review: pass, no HIGH. Fixed: the non-stream call's exception is always retrieved (asyncio would log its text); a watcher that fails or receives a non-disconnect message no longer counts as a disconnect (non-stream keeps waiting); `client_disconnected` (with `status=499`) only when a disconnect was actually seen; ASGI 2.4 servers reporting the disconnect via `send` handled quietly instead of a 500; docs corrected (uvicorn writes no access-log line for an abandoned request). Noted: the shield covers anyio cancellation only (a forced cancel at shutdown can cut cleanup short). Unit tests after fixes: 166.
+- Live (uvicorn + WSL CPU Ollama, qwen2.5:3b): gateway logged the disconnect within 0.4 s for a cut at 4 s (pre-start), 25 s (keep-alive phase) and a non-stream cut at 5 s. A 1-token probe straight to Ollama afterwards (NUM_PARALLEL=1) took 26 s and 25 s after the latter two, the same as the 25 s baseline, so Ollama stopped; after the 4 s cut it took 46 s, consistent with Ollama finishing the prompt evaluation it was in before honouring the closed connection (not controllable from the gateway). The 25 s baseline for one token is the CPU-paging problem again (TTFT > `TTFT_TIMEOUT_S`); T1.0 still blocks T1.9.
 
 ### 2026-12-10 (T1.6)
 - `POST /v1/chat/completions` in `api/chat.py` (SSE helpers in `api/sse.py`): resolves the model alias first (400 before any upstream call), calls the injected `ModelProvider` (`create_app(provider=...)`, Ollama by default from the lifespan). Non-stream returns the OpenAI `chat.completion` body; streaming relays chunks re-stamped with `chatcmpl-<request id>` and the real model, `Cache-Control: no-cache`, `X-Accel-Buffering: no`, `X-Model-Used`, ending `data: [DONE]`.

@@ -49,6 +49,8 @@ class FakeProvider:
     result: ChatResult | Exception | None = None
     calls: list[tuple[str, str]] = field(default_factory=list)
     closed: bool = False  # set when the stream generator is finalized (closed or exhausted)
+    chat_delay_s: float = 0.0
+    chat_cancelled: bool = False
 
     async def stream_chat(
         self, request: ChatCompletionRequest, model: str
@@ -67,6 +69,11 @@ class FakeProvider:
 
     async def chat(self, request: ChatCompletionRequest, model: str) -> ChatResult:
         self.calls.append(("chat", model))
+        try:
+            await asyncio.sleep(self.chat_delay_s)
+        except asyncio.CancelledError:
+            self.chat_cancelled = True
+            raise
         if isinstance(self.result, Exception):
             raise self.result
         assert self.result is not None

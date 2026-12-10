@@ -18,7 +18,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
     src/gateway/
       main.py                   # [0] app factory + /healthz; [1] lifespan (shared clients)
       config.py                 # [0] pydantic-settings; the only home of model names
-      api/                      # [1] chat.py, admin.py [2], ops.py, schemas.py, errors.py
+      api/                      # [1] chat.py, relay.py, sse.py, request_id.py, admin.py [2], ops.py, schemas.py, errors.py
       pipeline/                 # [4] context.py, orchestrator.py, eligibility.py
       auth/                     # [2] key hashing, lookup, generation
       ratelimit/                # [2] token_bucket.lua, limiter.py, tokens.py

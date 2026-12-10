@@ -13,7 +13,7 @@ What the gateway does when something breaks, and the measured results of the dri
 | FM-5 | Both models fail | Both breakers open | 503 + `Retry-After` | integration |
 | FM-6 | Ollama's own queue full (its overloaded 503) | Overload, **not** a breaker failure | 503 + `Retry-After` | integration |
 | FM-7 | Proxy queue full / queue timeout | Shed before calling Ollama | 429 or 503 + `Retry-After` within 1 s | AT-6 |
-| FM-8 | Client disconnects mid-stream | Cancel upstream, never cache | n/a | AT-5 |
+| FM-8 | Client disconnects (mid-stream, while waiting for the first token, or during a non-stream call) | Cancel upstream and close the httpx stream within 1 s, log `client_disconnected`, never cache | n/a (no response; `client_disconnected` logged) | AT-5 (until then: unit tests in `proxy/tests/unit/api/test_disconnect.py`) |
 | FM-9 | Embedding model fails | Skip L2 | Normal answer | integration |
 | FM-10 | Presidio unavailable / guard timeout | Follow policy; fail closed for strict PII modes; timeout = flag + non-cacheable | 503 or block, or normal answer uncached | integration |
 | FM-11 | Error after streaming started (upstream failure, or a gateway bug → `internal_error`) | Final `data: {"error": ...}` event, no `[DONE]`, close; logged by error class only | Partial stream + error event | integration |

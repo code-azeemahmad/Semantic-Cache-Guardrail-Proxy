@@ -151,6 +151,7 @@ name = "gateway"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic-settings" },
@@ -171,6 +172,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = "==4.16.0" },
     { name = "fastapi", specifier = "==0.166.0" },
     { name = "httpx", specifier = "==0.29.0" },
     { name = "pydantic-settings", specifier = "==2.16.4" },

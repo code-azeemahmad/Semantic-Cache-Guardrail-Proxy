@@ -84,6 +84,8 @@ class OllamaProvider:
             raise ProviderTimeoutError("upstream timed out") from exc
         except httpx.TransportError as exc:
             raise ProviderConnectionError("upstream connection failed") from exc
+        except httpx.HTTPError as exc:  # decoding, redirects: the response is unusable
+            raise ProviderProtocolError("upstream response could not be read") from exc
         raise ProviderProtocolError("upstream stream ended before [DONE]")
 
     async def chat(self, request: ChatCompletionRequest, model: str) -> ChatResult:

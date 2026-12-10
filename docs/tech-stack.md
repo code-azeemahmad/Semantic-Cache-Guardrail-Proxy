@@ -63,6 +63,7 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | httpx | 0.29.0 | 2026-12-10 |
 | pydantic-settings | 2.16.4 | 2026-12-10 |
 | structlog | 26.1.0 | 2026-12-10 |
+| anyio (direct since T1.7: shielded stream cleanup) | 4.16.0 | 2026-12-10 |
 | ruff / mypy | 0.17.6 / 2.4.1 | 2026-12-10 |
 | pytest / pytest-asyncio / pytest-cov / respx | 9.2.0 / 1.5.0 / 7.1.0 / 0.23.1 | 2026-12-10 |
 | openai (dev, API-contract tests) | 3.66.0 | 2026-12-10 |
