@@ -6,8 +6,8 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 3: Input guardrails (Phase 2 exit passed 2026-12-10) |
-| Next task | T3.1 `GuardResult` and action ordering (`guardrails/base.py`). Owner: ADR superseding ADR-002 (still open) |
+| Current phase | Phase 3: Input guardrails |
+| Next task | T3.2 Presidio analyzer at startup (`guardrails/pii.py`). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)) |
@@ -19,7 +19,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | In progress | 2026-12-10 | | T2.1–T2.4 done |
-| 3 Guardrails | Not started | | | |
+| 3 Guardrails | In progress | 2026-12-10 | | T3.1 done |
 | 4 L1 cache | Not started | | | |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
@@ -47,6 +47,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-10 (T3.1)
+- `guardrails/base.py` (pure): `GuardAction` (`IntEnum`, `allow < flag < redact < block`), `GuardCategory` (`pii`, `prompt_injection`, `banned_pattern`, `length`, `timeout`), frozen `GuardResult(action, categories, redacted_text)` with `categories` a read-only category → action map (design.md listed plain categories; the `X-Guardrail` header and `guardrail_flags` need the action per category), invariants checked on construction, shared `ALLOW`, and `combine()` (strongest wins overall and per category, one redactor at most, block drops the redacted text).
+- PII audit: conditional PASS → applied: `redacted_text` left out of the repr (it can still hold PII Presidio missed). Notes for T3.5: a combine error becomes a fixed-message 500; Presidio entities for the mismatch guard travel in a separate `repr=False` type, never on `GuardResult`.
+- Tests: 48 new unit (ordering, every invariant, read-only copy, repr without text, combine rules over all 24 input orders, category values in step with `api.errors.GuardrailCategory`) → 592 unit; 100% coverage of `gateway.guardrails`. Not wired into the request path yet (T3.5).
 
 ### 2026-12-10 (T2.10, Phase 2 exit)
 - `/v1/chat/completions` now runs design steps 4 and 14: after request validation (model check), `RateLimitGate.admit(tenant from the key, policy, reserve_for(body))`; 429 `rate_limited` / `budget_exceeded` + `Retry-After` before the model is called; `X-RateLimit-Remaining` on success. A `Budget` settles exactly once, shielded from cancellation: reported usage; failure before output → 0; client gone mid-call → prompt estimate; streams settle in `RelayResponse` `on_finish` from what the relay saw (usage chunk, else relayed chars). `Relay` counts usage and relayed characters (`sse.chunk_text` / `chunk_usage`). The lifespan builds the gate and preloads the Lua script (Redis down at startup → starts degraded, `ratelimit_script_load_failed`). `create_app(rate_gate=)` for tests (`tests/fakes/ratelimit.py`).
