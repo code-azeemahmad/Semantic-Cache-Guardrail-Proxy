@@ -49,7 +49,8 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 - Code: `FALLBACK_MODEL` default now `qwen2.5:0.5b` (test first). 17 unit tests, ruff, mypy clean.
 - Docs: tech-stack (fallback row, memory paragraph), requirements N9 / api / database / design prompt limit 6000 → 3000, design + testing + implementation-plan + README fallback model, dev-environment §1–§6 rewritten for WSL systemd and CPU, roadmap risks, runbook OOM steps, docs-sync-checker cross-doc number.
 - Still open for T1.0: owner applies the new systemd override (service still shows 8192 / 2), then I verify `ollama ps` with all three models and no OOM; owner writes the Ollama-host ADR (`/new-adr`) superseding ADR-002, then the ADR index and requirements assumption 1 point at it.
-- Question for owner: `MAX_INFLIGHT`=2 while Ollama serves 1 at a time means one request waits inside Ollama; keep 2 or set 1 (ADR-001 / design §10 change).
+- Owner set `MAX_INFLIGHT`=1 (equals `OLLAMA_NUM_PARALLEL`=1, so waiting happens in the proxy queue with its 10 s limit, not inside Ollama against the 20 s TTFT). Test first; design.md §9/§10, implementation-plan and testing (Phase 6 overload: 30 concurrent at 1/16 → 17 served, 13 rejected), docs-sync-checker updated. ADR-001's context still says `MAX_INFLIGHT=2` / 8 GB GPU; its decision (one worker) stands; the new Ollama-host ADR should note this.
+- 09:10 check: systemd override still the old values (8192 / 2), service not restarted since 08:47:52.
 
 ### 2026-12-10 (T1.0, in progress: memory limit found)
 - Owner applied the systemd override (08:43): `OLLAMA_CONTEXT_LENGTH=8192`, `NUM_PARALLEL=2`, `MAX_LOADED_MODELS=3`, `KEEP_ALIVE=-1`, `MAX_QUEUE=64`.

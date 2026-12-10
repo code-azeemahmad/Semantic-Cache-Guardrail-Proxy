@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     tunnel_token: SecretStr | None = None
 
     # Admission and timeouts (docs/design.md section 10)
-    max_inflight: int = Field(default=2, gt=0)
+    max_inflight: int = Field(default=1, gt=0)  # matches OLLAMA_NUM_PARALLEL=1 (CPU)
     max_queue: int = Field(default=16, gt=0)
     queue_timeout_s: float = Field(default=10, gt=0)
     ttft_timeout_s: float = Field(default=20, gt=0)

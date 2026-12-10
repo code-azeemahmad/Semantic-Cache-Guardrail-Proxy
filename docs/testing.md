@@ -40,7 +40,7 @@ Built in Phase 1. Supports scripted chunks, per-chunk delays, error injection (5
 | 3 | 60-prompt table test (30 PII, 30 clean, 15 injection; DA-7); PII recall ≥ 90% for emails, phones, cards; guardrail p95 < 80 ms; no raw PII in captured logs |
 | 4 | Second identical request `HIT-L1` p95 < 15 ms; whitespace variants match; different `max_tokens` or system prompt does not; interrupted mock stream never cached; replay parses in SDK |
 | 5 | Paraphrases hit, near-misses miss (40 mismatch unit cases); tenant B MISS on A's prompt (L1 and L2); 1-second TTL entry never returned; stopped Qdrant still 200 |
-| 6 | Every breaker transition unit-tested; mock primary 500 → fallback → back after cooldown; 30 concurrent with limits 2/16 → 18 served, 12 quickly rejected; real Ollama with nonexistent primary name routes to qwen2.5:0.5b (`ollama stop` is not a valid test) |
+| 6 | Every breaker transition unit-tested; mock primary 500 → fallback → back after cooldown; 30 concurrent with limits 1/16 → 17 served, 13 quickly rejected; real Ollama with nonexistent primary name routes to qwen2.5:0.5b (`ollama stop` is not a valid test) |
 | 7 | 5-min `steady.js`: consistent numbers in Grafana and `/admin/stats`; killed Postgres does not slow requests |
 | 8 | Near-miss wrong-hit ≤ 2% at chosen threshold; hit rate stated; sweep reproduces with same seed |
 | 9 | All ten acceptance tests pass |

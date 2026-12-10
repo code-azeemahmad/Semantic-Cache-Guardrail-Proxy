@@ -18,7 +18,7 @@ def make() -> Settings:
 def test_defaults_match_design_tunables() -> None:
     settings = make()
 
-    assert settings.max_inflight == 2
+    assert settings.max_inflight == 1
     assert settings.max_queue == 16
     assert settings.queue_timeout_s == 10
     assert settings.ttft_timeout_s == 20
@@ -111,7 +111,7 @@ def test_blank_values_from_copied_env_example_fall_back_to_defaults(
     settings = make()
 
     assert settings.env == "dev"
-    assert settings.max_inflight == 2
+    assert settings.max_inflight == 1
     assert settings.queue_timeout_s == 10
     assert settings.log_prompts is False
     assert settings.primary_model == "qwen2.5:3b"

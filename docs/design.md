@@ -16,7 +16,7 @@ Owned exclusively by `pipeline/orchestrator.py`. A `RequestContext` (`pipeline/c
 | 6 | Eligibility | `pipeline/eligibility.py` | Pure function → `(eligible, reason)`. See §3. |
 | 7 | L1 lookup | `cache/exact.py` | `GET exact:{tenant}:{ns}:{key_hash}`. Hit → replay. |
 | 8 | L2 lookup | `cache/semantic.py` | 250 ms budget. Embed with `search_query: ` prefix, filtered Qdrant query, limit 3, threshold → mismatch guard → optional verifier. Accept → replay + backfill L1. |
-| 9 | Admission | `providers/concurrency.py` | Semaphore `MAX_INFLIGHT` (2) + bounded queue `MAX_QUEUE` (16), `QUEUE_TIMEOUT_S` (10) else 503 + `Retry-After`. |
+| 9 | Admission | `providers/concurrency.py` | Semaphore `MAX_INFLIGHT` (1) + bounded queue `MAX_QUEUE` (16), `QUEUE_TIMEOUT_S` (10) else 503 + `Retry-After`. |
 | 10 | Route | `providers/router.py` | Primary breaker open → fallback. Always call Ollama with `stream: true` and `stream_options.include_usage: true`. |
 | 11 | Relay | `api/chat.py` + `providers/ollama.py` | Stream or accumulate; record TTFT; watch for disconnect; cancel upstream. |
 | 12 | Output checks | `guardrails/output.py` | On full text: PII, empty answer, refusal phrases, `finish_reason == "stop"`. Any hit → non-cacheable. |
@@ -105,7 +105,7 @@ Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, timeouts (
 
 | Name | Default | Meaning |
 | --- | --- | --- |
-| `MAX_INFLIGHT` | 2 | Concurrent upstream calls |
+| `MAX_INFLIGHT` | 1 | Concurrent upstream calls; equals `OLLAMA_NUM_PARALLEL` so waiting happens in the proxy queue, not inside Ollama |
 | `MAX_QUEUE` | 16 | Waiting requests before shedding |
 | `QUEUE_TIMEOUT_S` | 10 | Max queue wait |
 | `TTFT_TIMEOUT_S` | 20 | Time to first token before failure |
