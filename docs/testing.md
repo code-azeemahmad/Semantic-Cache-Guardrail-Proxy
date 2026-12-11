@@ -23,7 +23,7 @@ Coverage target: 80% on `cache/`, `ratelimit/`, `providers/`, `guardrails/` (pyt
 | `make lint` | `uv run --project proxy ruff format --check . && uv run --project proxy ruff check .` |
 | `make typecheck` | `uv run --project proxy mypy --strict proxy/src/gateway` |
 | `make test` | `uv run --project proxy pytest proxy/tests/unit -q` |
-| `make test-int` | `uv run --project proxy pytest proxy/tests/integration -q` (needs Docker; skipped without it). From T2.4: `test_admin_api.py` (admin routes through the real lifespan, revocation immediate, Redis down during revoke). From T2.3: `test_auth_stores.py` (key lookup on real Redis + Postgres, store outages, revocation). Shared fixtures in `tests/integration/conftest.py` (one Postgres, one Redis and one Qdrant container per session). From T5.2: `test_semantic_qdrant.py` (Qdrant v1.20.3: HNSW and payload indexes incl. `is_tenant`, 768-dim round trip, 3 tenants × 20 prompts isolation, empty system hash and expiry, unreachable server, missing collection). From T2.1: `test_migrations.py` (Postgres 16 via testcontainers: upgrade, server defaults, CHECKs, cascades, downgrade to base, `alembic check` drift), ~1 min |
+| `make test-int` | `uv run --project proxy pytest proxy/tests/integration -q` (needs Docker; skipped without it). From T5.6: `test_phase5_isolation.py` (real lifespan with Postgres, Redis and Qdrant: AT-3 on L1 and L2 over 100 prompts with an L2-hit positive control, flush hides L2, 1-second TTL never returned, Qdrant stopped → 200 with added p95 measured, Qdrant paused → MISS within the budget and L2 back after unpause). From T2.4: `test_admin_api.py` (admin routes through the real lifespan, revocation immediate, Redis down during revoke). From T2.3: `test_auth_stores.py` (key lookup on real Redis + Postgres, store outages, revocation). Shared fixtures in `tests/integration/conftest.py` (one Postgres, one Redis and one Qdrant container per session). From T5.2: `test_semantic_qdrant.py` (Qdrant v1.20.3: HNSW and payload indexes incl. `is_tenant`, 768-dim round trip, 3 tenants × 20 prompts isolation, empty system hash and expiry, unreachable server, missing collection). From T2.1: `test_migrations.py` (Postgres 16 via testcontainers: upgrade, server defaults, CHECKs, cascades, downgrade to base, `alembic check` drift), ~1 min |
 | `make test-e2e` | `uv run --project proxy pytest -m e2e proxy/tests/e2e` (needs real Ollama with the configured models; skipped if it is down; warms the models first, ~1 min on the CPU laptop) |
 
 ## 3. Mock Ollama (`tests/fakes/mock_ollama.py`)
@@ -56,7 +56,7 @@ Results (numbers, screenshots) are recorded in [failure-modes.md](failure-modes.
 | # | Scenario | Pass criteria | Test location |
 | --- | --- | --- | --- |
 | AT-1 | Primary model fails | Breaker opens within 20 requests; answers from `FALLBACK_MODEL` (qwen2.5:0.5b); traffic returns to primary after recovery | integration + e2e |
-| AT-2 | Qdrant stopped | All requests succeed with BYPASS or HIT-L1; added p95 < 300 ms | e2e `test_failures.py` |
+| AT-2 | Qdrant stopped | All requests succeed with MISS or HIT-L1; added p95 < 300 ms | integration `test_phase5_isolation.py` (T5.6); e2e `test_failures.py` |
 | AT-3 | Tenant isolation | Tenant B never gets tenant A's answer on L1 or L2 over 100 randomized prompts | integration (CI) |
 | AT-4 | PII handling | Model receives placeholders; Redis, Qdrant, Postgres and logs contain no raw values | integration (CI) |
 | AT-5 | Interrupted stream | Upstream closed within 1 s; nothing written to L1 or L2 | integration (CI) |

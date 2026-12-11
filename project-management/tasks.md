@@ -71,7 +71,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T5.3 `cache/mismatch.py` (numbers incl. words, negations, comparators, entities); 40 unit cases
 - [x] T5.4 Optional `cache/verifier.py` behind `verify_band > 0` (1.5 s timeout = miss)
 - [x] T5.5 Orchestrator: L2 after L1 miss (250 ms), backfill L1, reuse vector on write
-- [ ] T5.6 Tenant isolation tests L1 + L2; 1-second TTL test; Qdrant-stopped test
+- [x] T5.6 Tenant isolation tests L1 + L2; 1-second TTL test; Qdrant-stopped test
 - [ ] T5.7 **(exit)** Paraphrases hit, near-misses miss; isolation and fail-open pass
 
 ## Phase 6: Reliability and output checks, MVP (2 d)

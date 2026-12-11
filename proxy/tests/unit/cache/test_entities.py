@@ -95,3 +95,11 @@ def test_model_without_ner_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(EntityExtractorError, match="^ner component missing$"):
         load_entity_extractor(Settings(_env_file=None).spacy_model)  # type: ignore[call-arg]
+
+
+def test_shared_extractor_is_loaded_once_per_model() -> None:
+    from gateway.cache.entities import shared_entity_extractor
+
+    name = Settings(_env_file=None).spacy_model  # type: ignore[call-arg]
+
+    assert shared_entity_extractor(name) is shared_entity_extractor(name)

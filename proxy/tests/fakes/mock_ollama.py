@@ -28,6 +28,7 @@ Failure = Literal["http_500", "overloaded_503", "malformed_json", "truncate", "d
 
 EMBED_DIM = 768  # nomic-embed-text
 SERVER_START_TIMEOUT_S = 5.0
+LIFESPAN_START_TIMEOUT_S = 60.0  # the gateway lifespan loads spaCy twice (PII + NER)
 
 
 @dataclass(frozen=True)
@@ -151,7 +152,8 @@ async def serve_app(app: ASGIApp, *, lifespan: Literal["on", "off"] = "off") -> 
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan=lifespan))
     task = asyncio.create_task(server.serve(sockets=[sock]))
     try:
-        async with asyncio.timeout(SERVER_START_TIMEOUT_S):
+        start_timeout = LIFESPAN_START_TIMEOUT_S if lifespan == "on" else SERVER_START_TIMEOUT_S
+        async with asyncio.timeout(start_timeout):
             while not server.started:  # noqa: ASYNC110 - uvicorn exposes no "started" event
                 await asyncio.sleep(0.01)
         yield f"http://127.0.0.1:{port}"

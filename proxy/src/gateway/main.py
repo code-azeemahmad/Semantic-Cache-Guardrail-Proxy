@@ -24,7 +24,7 @@ from gateway.auth.key_cache import RedisKeyCache
 from gateway.auth.key_directory import PostgresKeyDirectory
 from gateway.auth.lookup import Authenticator
 from gateway.auth.tenant_store import PostgresTenantDirectory, RedisTenantCache
-from gateway.cache.entities import EntityExtractorError, load_entity_extractor
+from gateway.cache.entities import EntityExtractorError, shared_entity_extractor
 from gateway.cache.exact import ExactCache
 from gateway.cache.semantic import SemanticCache
 from gateway.cache.verifier import Verifier
@@ -112,13 +112,12 @@ async def build_semantic(
     stack: AsyncExitStack,
 ) -> SemanticLookup:
     """The L2 step: Qdrant client, embedder, NER (a second, NER-only copy of SPACY_MODEL,
-    loaded off the event loop) and the verifier on the provider itself (never the breaker).
-    Its closers go on `stack`. Not started: the lifespan calls `start()`."""
+    loaded once per process, off the event loop) and the verifier on the provider itself
+    (never the breaker). Its closers go on `stack`. Not started: the lifespan calls `start()`."""
     try:
-        entities = await asyncio.to_thread(load_entity_extractor, settings.spacy_model)
+        entities = await asyncio.to_thread(shared_entity_extractor, settings.spacy_model)
     except EntityExtractorError:
         raise StartupConfigError("SPACY_MODEL is not installed or failed to load") from None
-    stack.callback(entities.close)  # registered first: a later failure still frees the thread
     timeout_s = settings.l2_timeout_ms / 1000
     cache = SemanticCache.from_url(settings.qdrant_url, settings.embed_dim)
     stack.push_async_callback(cache.close)

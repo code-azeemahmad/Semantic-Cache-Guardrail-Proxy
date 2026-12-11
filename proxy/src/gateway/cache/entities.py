@@ -7,6 +7,7 @@ dropped. Entity texts are prompt content: never log them (`Entity`'s repr hides 
 """
 
 import asyncio
+import functools
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Final, Protocol
@@ -46,6 +47,14 @@ class SpacyEntityExtractor:
 
     def close(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
+
+
+@functools.cache
+def shared_entity_extractor(model_name: str) -> SpacyEntityExtractor:
+    """One extractor per process and model, never closed (as `shared_pii_detector`): the
+    weights are read-only, and a copy per app instance (tests build many) would pile up
+    memory. Failures are not cached."""
+    return load_entity_extractor(model_name)
 
 
 def load_entity_extractor(model_name: str) -> SpacyEntityExtractor:

@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 5: Semantic cache L2 and mismatch guard |
-| Next task | T5.6 Tenant isolation tests L1 + L2; 1-second TTL test; Qdrant-stopped test. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T5.7 (exit) Paraphrases hit, near-misses miss; isolation and fail-open pass. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -21,7 +21,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
-| 5 L2 cache | In progress | 2026-12-11 | | T5.1–T5.5 done |
+| 5 L2 cache | In progress | 2026-12-11 | | T5.1–T5.6 done |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
@@ -53,8 +53,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 | 2026-12-11 | L2 step on real nomic-embed-text + NER + Qdrant 1.20.3 (one stored entry per eval pair, verifier off) | threshold 0.90: paraphrases 12/20 hit, near-misses 0/46; 0.85: 15/20 and 1/46; lookup p50 ~55 ms, p95 58–103 ms | wrong hits 0; L2 step < 250 ms | T5.5 |
 | 2026-12-11 | NER-only `en_core_web_md` copy | +38 MB RSS (379 → 417 MB with the PII copy), 3.6 s load, ~6 ms per prompt pair | fits 3.6 GB VM | T5.5 |
+| 2026-12-11 | AT-2 Qdrant stopped (in-process harness, 40 MISS each) | MISS p95 128 ms up, 68 ms down: added -60 ms (L2 skipped at once after the first failure) | added p95 < 300 ms | T5.6 |
 
 ## Log
+
+### 2026-12-11 (T5.6)
+- `tests/integration/test_phase5_isolation.py` (real lifespan: Postgres, Redis, Qdrant v1.20.3, spaCy PII + NER, mock Ollama): AT-3 on L1 and L2 over 100 random prompts (tenant B all MISS; points and keys each under their own tenant; positive control: with L1 deleted, tenant A's repeats are HIT-L2, and so are B's own, never from A's points); a flush hides L2 entries; a 1-second TTL entry is never served after 1.2 s (Redis expired L1, the Qdrant point still exists, the `expires_at` filter hides it); Qdrant stopped: every request 200 (HIT-L1 / MISS), added p95 measured; Qdrant paused (requests hang): MISS in under 1 s, and HIT-L2 again within seconds of unpause (background retry). 5 tests, all pass; integration suite 148 passed, unit suite 1515 passed.
+- Found by the suite: every app instance loaded its own NER copy and never freed it (the integration run was OOM-killed at 2.6 GB RSS). Now `shared_entity_extractor` loads one per process and model, never closed, like `shared_pii_detector`. `serve_app` waits up to 60 s for a lifespan startup (two spaCy loads).
+- `docs/testing.md` AT-2 now reads MISS or HIT-L1 (a Qdrant outage is a miss since T5.5, not BYPASS).
 
 ### 2026-12-11 (T5.5)
 - Owner decisions (ADR-015): the verifier gets its own 1.5 s after the 250 ms L2 step, at most one per request and one at a time (busy → miss); Qdrant down or a collection mismatch at startup leaves L2 off with a retry at most every 30 s; NER from a second, NER-only copy of `SPACY_MODEL`.
