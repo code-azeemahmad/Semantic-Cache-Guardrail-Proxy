@@ -28,7 +28,7 @@ Status-code rule: 429 for policy rejections (rate limit, budget); 503 for tempor
 
 ## 2. Breaker counting
 
-Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, TTFT > 20 s, total > 120 s. Not failures: client 4xx, disconnects. Thresholds and states: [design.md §6](design.md#6-routing-and-circuit-breaker). Tune against real Ollama timings and record changes here.
+Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, TTFT > 20 s, total > 120 s. Not failures: client 4xx, disconnects. Thresholds and states: [design.md §6](design.md#6-routing-and-circuit-breaker). Ignored outcomes (the "not failures" above) leave the window untouched; a report from a call admitted before the breaker last changed state, or one from a probe that lost its lease, is dropped; a half-open probe that never reports frees its slot after 150 s ([design.md §6](design.md#6-routing-and-circuit-breaker)). Tune against real Ollama timings and record changes here.
 
 ## 3. Drill procedures
 

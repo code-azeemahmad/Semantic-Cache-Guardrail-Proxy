@@ -76,7 +76,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 
 ## Phase 6: Reliability and output checks, MVP (2 d)
 
-- [ ] T6.1 `providers/breaker.py` state machine with injected clock; test every transition
+- [x] T6.1 `providers/breaker.py` state machine with injected clock; test every transition
 - [ ] T6.2 `providers/router.py`: primary/fallback, retry on fallback only before first chunk
 - [ ] T6.3 `providers/concurrency.py`: semaphore 2, queue 16, 10 s timeout → 503 `Retry-After`
 - [ ] T6.4 TTFT (20 s) and total (120 s) timeouts; Ollama overloaded 503 ≠ breaker failure

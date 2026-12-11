@@ -85,6 +85,15 @@ Embedding changes (model, dimension, preprocessing) require a new collection (`s
 | Open | Reject immediately; route to fallback | After 30 s cooldown → half-open |
 | Half-open | One probe at a time | 2 successes → closed; any failure → open with doubled cooldown (max 5 min) |
 
+State machine (`providers/breaker.py`, pure, immutable snapshots; the router in T6.2 holds the current one per model and passes `time.monotonic()`): `closed_breaker(config)`, `admit(b, config, now) -> (b, Admission)`, `record(b, config, permit, outcome, now) -> b`, `observed_state` (for metrics). The router maps provider results to `Outcome` (`success`, `failure`, `timeout`, `ignored`). Rules the table leaves open:
+
+- Open → half-open happens in `admit`, once the cooldown has passed; `observed_state` reports it earlier without changing the snapshot. While open, `Admission.retry_after_s` is the cooldown still left (at least 1 s).
+- A timeout is a failure in the window and also extends a streak of consecutive timeouts; any other recorded outcome ends the streak. `ignored` (client 4xx, overloaded 503, disconnect) touches neither window nor streak.
+- Opening clears the window; a breaker that closes again starts from the 30 s cooldown.
+- Every state change and every probe start bumps an epoch, and a `Permit` carries the epoch it was issued in: a report from an older epoch is dropped, so a slow call admitted while closed cannot reopen or close the breaker later.
+- Half-open allows one probe in flight; other calls are rejected. A probe success keeps it half-open with the slot free; the second closes it. An `ignored` probe frees the slot and counts nothing. A probe that never reports loses its slot after `probe_lease_s` (150 s, above the 120 s total timeout so a timed-out probe still reports); a half-open rejection carries `retry_after_s` of at most 5 s; the router must still report every call in a `finally`.
+- The thresholds are `BreakerConfig` defaults; T6.2 moves them into `Settings` and `.env.example`.
+
 Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, timeouts (TTFT > `TTFT_TIMEOUT_S`=20 s or total > `TOTAL_TIMEOUT_S`=120 s). Not failures: client 4xx, client disconnects, Ollama queue-full (treated as overload → 503). Router may retry once on the fallback **only before the first chunk**; never splice two models' text.
 
 ## 7. Streaming

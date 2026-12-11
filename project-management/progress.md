@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 6: Reliability and output checks (MVP) |
-| Next task | T6.1 `providers/breaker.py` state machine with injected clock; test every transition. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T6.2 `providers/router.py`: primary/fallback, retry on fallback only before first chunk. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -22,7 +22,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
-| 6 Reliability (v0.1.0) | Not started | | | |
+| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1 done |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
@@ -57,6 +57,10 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-11 (T6.1)
+- `providers/breaker.py`: pure, immutable breaker per design section 6 (closed window of 20, opens at >= 10 calls and >= 50% failures or 3 consecutive timeouts; 30 s cooldown doubling to 300 s; one half-open probe at a time, 2 successes to close). `admit` / `record` take `now`; permits carry an epoch so late reports from an older state are dropped; a lost probe frees its slot after 150 s, a finished probe cannot be counted twice. Gaps in the spec filled and written into design.md section 6 and failure-modes.md section 2. Not wired in (T6.2).
+- Tests: `tests/unit/providers/test_breaker.py`, 54 (every transition, boundaries at 9/10 calls and 4/5 failures, window rolling, streak rules, cooldown 30/60/120/240/300/300, epochs, probe lease, clock going backwards, double-recorded probe, config validation, 10k-step seeded random walk checking invariants). `breaker.py` coverage 100%. Unit suite 1569 passed; ruff and mypy --strict clean.
 
 ### 2026-12-11 (T5.7, Phase 5 exit)
 - `tests/integration/test_phase5_exit.py`: every labelled pair of `eval/data/` through the whole gateway (real lifespan, Postgres/Redis/Qdrant containers, spaCy PII + NER), with the mock's `/api/embed` forwarded to the real Ollama `nomic-embed-text` (new `MockOllama.embed_upstream`; the test is skipped without that model, so not in CI). Ask A, wait for its L2 point, ask B, flush the tenant. Result: paraphrases 12/20 HIT-L2, near-misses 0/46 served A's answer (PRD bar <= 2%), "Is the refund window 30 days?" vs "60 days?" MISS. Same numbers as the T5.5 step-level measurement.
