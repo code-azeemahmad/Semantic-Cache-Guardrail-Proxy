@@ -191,7 +191,9 @@ def create_app(
             app.state.http_client = build_http_client(resolved)
             stack.push_async_callback(app.state.http_client.aclose)
             if provider is None:
-                app.state.provider = OllamaProvider(app.state.http_client)
+                app.state.provider = OllamaProvider(
+                    app.state.http_client, resolved.ttft_timeout_s, resolved.total_timeout_s
+                )
             if guards is None:
                 app.state.guards = await build_guards(resolved)
             if authenticator is None and semantic is None:

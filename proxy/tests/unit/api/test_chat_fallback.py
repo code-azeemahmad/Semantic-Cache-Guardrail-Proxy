@@ -3,6 +3,7 @@
 A fallback answer reports the fallback in `X-Model-Used` and the body, and is never cached.
 """
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ import fakeredis
 import pytest
 from fastapi.testclient import TestClient
 
+import gateway.api.upstream as upstream_module
 from gateway.api.schemas import ChatCompletionRequest
 from gateway.guardrails.runner import GuardRunner
 from gateway.providers.base import (
@@ -45,12 +47,14 @@ class PerModel:
     """Answers per model name; an entry in `errors` makes that model raise it."""
 
     errors: dict[str, ProviderError] = field(default_factory=dict)
+    delays: dict[str, float] = field(default_factory=dict)  # sleep before answering or failing
     calls: list[str] = field(default_factory=list)
 
     async def stream_chat(
         self, request: ChatCompletionRequest, model: str
     ) -> AsyncIterator[ChatChunk]:
         self.calls.append(model)
+        await asyncio.sleep(self.delays.get(model, 0))
         if model in self.errors:
             raise self.errors[model]
         yield chunk(f"from {model}", finish="stop")
@@ -145,6 +149,26 @@ class TestFallbackAnswer:
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "upstream_unavailable"
         assert provider.calls == [PRIMARY]
+
+    def test_late_fallback_keeps_the_header_on_the_primary_but_not_the_body(
+        self, client: TestClient, provider: PerModel, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The primary hits its TTFT limit after the keep-alive window: the 200 and headers are
+        # out already, so X-Model-Used names the model first tried; the chunks name the answerer.
+        monkeypatch.setattr(upstream_module, "KEEPALIVE_INTERVAL_S", 0.05)
+        provider.errors[PRIMARY] = ProviderTimeoutError("slow")
+        provider.delays[PRIMARY] = 0.2
+        response = ask(client, stream=True)
+        assert response.status_code == 200
+        assert response.headers["X-Model-Used"] == PRIMARY
+        assert response.text.startswith(": keep-alive")
+        assert stream_text(response.text) == f"from {FALLBACK}"
+        bodies = [
+            json.loads(line[6:])
+            for line in response.text.splitlines()
+            if line.startswith("data: {") and "choices" in line
+        ]
+        assert {b["model"] for b in bodies} == {FALLBACK}
 
 
 class TestBreaker:

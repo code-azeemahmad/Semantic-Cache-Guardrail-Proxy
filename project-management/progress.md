@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 6: Reliability and output checks (MVP) |
-| Next task | T6.4 TTFT (20 s) and total (120 s) timeouts; Ollama overloaded 503 ≠ breaker failure. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T6.5 `guardrails/output.py`: PII, empty, refusal, finish_reason; `output_mode` (DA-3). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -22,7 +22,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
-| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1–T6.3 done |
+| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1–T6.4 done |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
@@ -57,6 +57,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-11 (T6.4)
+- `providers/ollama.py`: `OllamaProvider(client, ttft_timeout_s, total_timeout_s)` (from `TTFT_TIMEOUT_S` 20 s, `TOTAL_TIMEOUT_S` 120 s). TTFT runs from the start of the call (connect and headers included) to the first data chunk; keep-alive comments and blank lines do not count. Total covers the whole call. Each wait is bounded by its own `asyncio.timeout` (never across a `yield`, so the consumer's task is not cancelled); expiry is `ProviderTimeoutError` (log `upstream_timeout`, `phase` ttft / total), the httpx stream closes and Ollama stops. Ollama's overloaded 503 stays a non-failure (pinned by a parametrized test, with 500/502 failures and 400 not).
+- Review finding, fixed: a slow client past the total limit would have made a healthy model look timed out and opened the breaker. Now `ProviderConsumerStalledError` (a `ProviderTimeoutError` with `counts_as_failure=False`; the router reports it `ignored`); a test drives five stalled clients and the breaker stays closed. Also: `limit.expired()` check so only our own limit becomes a timeout.
+- Tests: `test_ollama_timeouts.py` 17 (late first chunk, slow headers, keep-alives do not satisfy TTFT, TTFT ends at the first chunk, endless stream hits total, chat uses the same limits, slow consumer, early close closes the stream, real provider + router fall back on a TTFT timeout, defaults, no text in the message), `test_chat_fallback.py` +1 (late fallback: header on the primary, chunks name the fallback). Unit suite green; ruff and mypy --strict clean.
+- Known, documented: `X-Model-Used` for a stream whose 200 started before the first token names the model first tried (chunks are authoritative; design.md section 6, api.md). A client that never reads still holds its model slot until the connection drops: needs a write timeout (open item, FM-13b). A first request after the primary is unloaded (cold TTFT 134 s measured) is answered by the fallback; pool-wait before headers counts as TTFT (pool 20 vs `MAX_INFLIGHT` 1, not reachable today).
 
 ### 2026-12-11 (T6.3)
 - `providers/concurrency.py`: `AdmissionLimiter(max_inflight, max_queue, queue_timeout_s)` on an `asyncio.Semaphore` (fair in 3.12, so waiters are served in arrival order). `acquire()` takes a free slot at once, rejects at once when `max_queue` callers already wait, otherwise waits at most `queue_timeout_s`; both rejections are 503 `overloaded` with `Retry-After: 5` (log `admission_rejected` with `reason`). `Slot.release()` is idempotent; `inflight` / `waiting` are the Phase 7 gauges.

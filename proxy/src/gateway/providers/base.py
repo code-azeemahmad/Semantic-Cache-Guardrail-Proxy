@@ -59,6 +59,13 @@ class ProviderTimeoutError(ProviderError):
     pass
 
 
+class ProviderConsumerStalledError(ProviderTimeoutError):
+    """The total limit ran out while the caller was not reading (a slow client): the model
+    was not at fault, so this is not a breaker failure."""
+
+    counts_as_failure = False
+
+
 class ProviderProtocolError(ProviderError):
     """Malformed or truncated upstream response."""
 

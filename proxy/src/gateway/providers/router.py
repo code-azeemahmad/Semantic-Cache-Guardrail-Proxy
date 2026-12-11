@@ -66,9 +66,11 @@ def breaker_config(settings: Settings) -> BreakerConfig:
 
 
 def outcome_of(exc: BaseException) -> Outcome:
+    if isinstance(exc, ProviderError) and not exc.counts_as_failure:
+        return Outcome.IGNORED
     if isinstance(exc, ProviderTimeoutError):
         return Outcome.TIMEOUT
-    if isinstance(exc, ProviderError) and exc.counts_as_failure:
+    if isinstance(exc, ProviderError):
         return Outcome.FAILURE
     return Outcome.IGNORED  # a client 4xx, overload, cancellation or a bug: not the model's fault
 
