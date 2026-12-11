@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 5: Semantic cache L2 and mismatch guard |
-| Next task | T5.4 optional `cache/verifier.py` behind `verify_band > 0` (1.5 s timeout = miss). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T5.5 Orchestrator: L2 after L1 miss (250 ms), backfill L1, reuse vector on write. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -21,7 +21,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
-| 5 L2 cache | In progress | 2026-12-11 | | T5.1–T5.3 done |
+| 5 L2 cache | In progress | 2026-12-11 | | T5.1–T5.4 done |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
@@ -47,11 +47,19 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | HIT-L1 p95, gateway as its own uvicorn process, Redis 7 reached directly (bridge IP), real spaCy guardrails, 200 timed hits after 20 warm-up, 5 runs of the test alone (i7-1355U / WSL): median of run p95s (range); p50 median | **JSON 12.3 ms (11.0–18.6); SSE 14.0 ms (12.7–16.8)**; p50 9.8 / 10.8 ms. HTTP floor (`/healthz`) p95 5.5 ms. Through Docker's published port: JSON 21.7 / SSE 24.6 ms (one run). In a loaded full-suite run: 19.7 / 16.1 ms | < 15 ms | |
 | 2026-12-11 | `OllamaEmbedder.embed` vs real nomic-embed-text (WSL CPU), 30 short prompts: alone / with gemma2:2b + qwen2.5:0.5b loaded (first run right after loading; then 2 warm runs); dimension; 100k-char input | alone: first 2.0 s, p50 58 ms, p95 95 ms. Working set: first run p50 102 / p95 280 ms (paging after the loads); warm p50 50 ms, p95 63 / 108 ms, max 87 / 233 ms. 768. HTTP 400 → `EmbeddingUnavailableError` | L2 budget 250 ms (embed + Qdrant) | |
 | 2026-12-11 | Qdrant v1.20.3 (testcontainers, through Docker's published port), 2,000 points in 10 tenants, 768 dims, 200 calls each: `SemanticCache.search` / `upsert` (wait) | search p50 14.1 / p95 20.0 / max 29.6 ms; upsert p50 15.5 / p95 23.5 / max 71.4 ms | L2 budget 250 ms (embed + Qdrant) | |
+| 2026-12-11 | Verifier, real qwen2.5:0.5b alone (WSL CPU), 66 T5.3 eval pairs with the 1.5 s deadline: cold first call; latency; verdicts | cold 4.0 s; p50 337 / p95 609 / max 741 ms; near-misses 43/46 rejected (3 wrongly accepted), paraphrases 6/20 accepted | 1.5 s deadline; L2 budget 250 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
 | 2026-12-11 | MISS p95 vs an instant mock Ollama (whole request, so an upper bound on gateway overhead; same setup, 50 distinct prompts × 5 runs): median of run p95s; p50 median | 21.4 ms (19.5–22.0); 16.4 ms | < 60 ms | |
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-11 (T5.4)
+- `cache/verifier.py`: `should_verify(score, threshold, verify_band)` (band > 0, `threshold ≤ score < threshold + band` with a 1e-6 tolerance: 0.90 + 0.05 is 0.9500000000000001 in floats and Qdrant scores are float32, both found by the tests); `build_request` (system prompt asking for one word, both questions as ASCII JSON strings with `<>[]` also escaped, so no raw line separator, lone surrogate or chat-template token reaches the model and httpx can always encode the body, temperature 0, seed 0, `max_tokens` 3); `parse_verdict` (first word YES/NO, any case); `Verifier(provider, model, timeout_s=1.5).verify(query, candidate) -> VerifyOutcome` (`same` accepted; `different`, `unparsable`, `timeout`, `error`, `too_long`, `empty` are misses). Never raises except cancellation; calls the provider directly (not the Phase 6 router), so no breaker effect. Not wired in (T5.5).
+- Tests: `tests/unit/cache/test_verifier.py`, 50 (U+2028/U+2029/U+0085, `<|im_end|>`, `[INST]`, gemma turn tokens and non-ASCII stay escaped and round-trip; non-text reply → `error`; no prompt in logs or stdout on errors; band boundaries incl. float32 0.9, NaN, negative band; request shape; injected quotes/newlines stay inside the JSON string; surrogate; 12 verdict forms incl. "Yesterday" and "**YES**"; only `same` accepted; fake provider: yes/no, provider errors and a `ValueError` → `error`, 5 s model → `timeout` in < 1 s with the call cancelled, client cancellation propagates, long/empty text skipped without a call; mock Ollama on loopback: YES, 500, slow first token → timeout and the upstream stream freed). `verifier.py` coverage 100%.
+- Real Ollama: see Measurements. qwen2.5:0.5b is strongly conservative (accepts 6/20 paraphrases) and slow for L2 (p50 337 ms alone, more with the chat model generating). Keep `verify_band` 0 by default; Phase 8 decides.
+- **For the owner, before T5.5:** design.md step 8 puts the verifier inside the 250 ms L2 budget, but its own deadline is 1.5 s and it cannot fit 250 ms on this CPU. Proposal: the 250 ms covers embed + Qdrant + mismatch guard; the verifier, when enabled, gets its own 1.5 s after that (only for borderline scores). Also: a verifier call bypasses the Phase 6 concurrency limiter and competes with generation on `OLLAMA_NUM_PARALLEL=1`.
+- Reviews: PII audit (applied: ASCII quoting with template characters escaped, reply parsed inside the try, log-scan test); reliability PASS (applied: `empty` label split from `too_long`, FM-9b notes). For T5.5 from the reliability review: verifier outside the 250 ms deadline with its own 1.5 s; at most one verifier call per request; a process-wide non-blocking verifier slot (busy → skip, a new label), and skip while the breaker is not closed or the admission queue is non-empty; cancellation propagates; log only the `VerifyOutcome` label; orchestrator tests (timeout/error → MISS never 5xx, disconnect during verify closes the upstream, `verify_band=0` makes no call). Phase 6: pass the verifier the unwrapped provider, plus a test that the breaker is unaffected. `VERIFIER_MODEL` must stay a resident model (it equals `FALLBACK_MODEL` today).
 
 ### 2026-12-11 (T5.3)
 - `cache/mismatch.py` (pure): `check_mismatch(query, candidate, query_entities, candidate_entities) -> Mismatch(mismatch, reason)` (frozen, unpacks as a pair, rejects inconsistent pairs, `bool()` raises so nobody writes `if result:`); `MismatchReason` fixed labels `uncertain`, `numbers`, `arithmetic`, `negation`, `comparison`, `direction`, `time`, `entities`; `Entity(label, text)` (repr hides the text); `numbers(text)` exposed for tests and the eval. Rules in design.md section 5 step 2.
