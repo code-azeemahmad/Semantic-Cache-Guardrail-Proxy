@@ -6,7 +6,7 @@ import httpx
 import pytest
 import respx
 
-from gateway.api.schemas import ChatCompletionRequest
+from gateway.api.schemas import ChatCompletionRequest, ChatMessage
 from gateway.providers.base import (
     ChatResult,
     ModelProvider,
@@ -231,3 +231,22 @@ async def test_health_check(
         router.get("/api/tags").mock(**response)
 
         assert await OllamaProvider(client).health_check() is healthy
+
+
+async def test_a_lone_surrogate_in_the_prompt_is_sent_as_escaped_json(
+    client: httpx.AsyncClient,
+) -> None:
+    # The API rejects lone surrogates (400); the provider still never fails on one (defense
+    # in depth): the body goes out as escaped ASCII JSON, not UTF-8.
+    message = ChatMessage.model_construct(role="user", content="a\ud800b")
+    odd = request().model_copy(update={"messages": [message]})
+    with respx.mock(base_url=BASE) as router:
+        route = mock_chat(router, return_value=httpx.Response(200, text=HAPPY_STREAM))
+
+        chunks = await collect(OllamaProvider(client), odd)
+
+    sent = route.calls.last.request
+    assert chunks
+    assert b"\\ud800" in sent.content
+    assert sent.headers["content-type"] == "application/json"
+    assert json.loads(sent.content)["messages"][0]["content"] == "a\ud800b"

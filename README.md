@@ -2,7 +2,7 @@
 
 An OpenAI-compatible LLM gateway in front of local [Ollama](https://ollama.com). Client apps change only their `base_url` and API key; every chat request then gets tenant authentication, rate limits and token budgets, PII and prompt-injection guardrails, a two-layer cache (exact match in Redis, semantic match in Qdrant with a mismatch guard), a circuit breaker with model fallback, load shedding, and metrics.
 
-> **Status:** Phase 0 (foundation) in progress: uv project, settings, `/healthz`, dev stores in Compose, lint/typecheck/unit CI. See [`project-management/progress.md`](project-management/progress.md).
+> **Status:** v0.1.0 (MVP, Phases 0–6): auth, limits, guardrails, L1 + L2 cache, fallback and load shedding. Next: Phase 7 (observability). See [`project-management/progress.md`](project-management/progress.md) and [`project-management/changelog.md`](project-management/changelog.md).
 
 ```python
 from openai import OpenAI
@@ -29,7 +29,7 @@ Client (OpenAI SDK) -> FastAPI proxy (1 worker)
    -> input guardrails (Presidio, injection, limits)
    -> eligibility -> L1 Redis -> L2 Qdrant (+ mismatch guard)
    -> concurrency limiter -> router (primary/fallback, breaker)
-   -> Ollama (Windows host) -> output checks -> cache write -> metrics + log
+   -> Ollama -> output checks -> cache write -> metrics + log
 ```
 
 Details: [`docs/architecture.md`](docs/architecture.md) and [`docs/design.md`](docs/design.md).
@@ -60,7 +60,7 @@ Filled in after Phases 8 and 9 (see [`docs/evaluation.md`](docs/evaluation.md)).
 | p50 / p95 latency HIT-L1 | _TBD_ |
 | p50 / p95 latency HIT-L2 | _TBD_ |
 | p50 / p95 latency MISS | _TBD_ |
-| Hardware | RTX 5060 8 GB, Windows 11, Docker Desktop |
+| Hardware | Windows 11 laptop, 7.5 GB RAM; Ollama on CPU inside WSL2 (see [dev-environment.md](docs/dev-environment.md)) |
 
 ## Documentation
 

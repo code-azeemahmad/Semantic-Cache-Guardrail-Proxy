@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openai import OpenAI
 
+from gateway.api.schemas import INVALID_TEXT
 from gateway.auth.keys import generate_key
 from gateway.auth.tenant_state import TenantState
 from gateway.cache.exact import ExactCache
@@ -559,3 +560,27 @@ def test_l1_is_skipped_while_the_limiter_is_degraded(
     assert degraded.status_code == 200 and degraded.headers["x-cache"] == "MISS"
     assert app.state.rate_gate.degraded
     assert len(provider.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"messages": [{"role": "user", "content": "odd a\ud800b question"}]},
+        {"stop": ["\udfff"]},
+        {"response_format": {"type": "json_object", "x\ud800": 1}},
+    ],
+)
+def test_a_lone_surrogate_anywhere_is_a_400_without_calling_the_model(
+    client: TestClient, provider: FakeProvider, extra: dict[str, Any]
+) -> None:
+    # "\ud800" is valid JSON but not Unicode text: no guard, cache or model can handle it,
+    # so it is rejected at the boundary (not a 503 that invites a retry).
+    raw = json.dumps({**body(), **extra}, ensure_ascii=True)
+
+    response = client.post(URL, content=raw, headers={"content-type": "application/json"})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
+    assert response.json()["error"]["message"] == INVALID_TEXT
+    assert "ud800" not in response.text and "udfff" not in response.text
+    assert provider.calls == []

@@ -143,7 +143,7 @@ class Policy(Base):
     )
     cache_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     semantic_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
-    # Final default from ADR-007 (Phase 8 sweep).
+    # Provisional until ADR-007 is final (Phase 8 sweep).
     similarity_threshold: Mapped[float] = mapped_column(Float, server_default="0.90")
     verify_band: Mapped[float] = mapped_column(Float, server_default="0.0")
     max_cache_temperature: Mapped[float] = mapped_column(Float, server_default="0.3")

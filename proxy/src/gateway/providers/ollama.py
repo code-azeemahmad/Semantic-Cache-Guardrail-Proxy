@@ -15,7 +15,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import AsyncExitStack
-from typing import Any
+from typing import Any, Final
 
 import httpx
 import structlog
@@ -76,6 +76,15 @@ def _parse_data_line(line: str) -> ChatChunk | None:
     return parsed
 
 
+JSON_HEADERS: Final = {"content-type": "application/json"}
+
+
+def _ascii_json(payload: dict[str, Any]) -> bytes:
+    """httpx's `json=` encodes as UTF-8, which fails on a lone surrogate (valid in a client's
+    JSON as "\\ud800"); escaped ASCII JSON carries any string."""
+    return json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+
+
 class OllamaProvider:
     def __init__(
         self,
@@ -112,7 +121,9 @@ class OllamaProvider:
         try:
             async with AsyncExitStack() as stack:
                 opened = stack.enter_async_context(
-                    self._client.stream("POST", CHAT_PATH, json=payload)
+                    self._client.stream(
+                        "POST", CHAT_PATH, content=_ascii_json(payload), headers=JSON_HEADERS
+                    )
                 )
                 response = await self._within(opened, started, awaiting_first=True)
                 if response.status_code >= 400:

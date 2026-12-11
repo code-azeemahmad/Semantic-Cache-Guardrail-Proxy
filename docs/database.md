@@ -42,7 +42,7 @@ One row per tenant (PK/FK `tenant_id`, ON DELETE CASCADE). All defaults are serv
 | banned_patterns | `{}` text[] | |
 | cache_enabled | true | |
 | semantic_enabled | true | |
-| similarity_threshold | 0.90 | CHECK 0.5–1.0; final default from [ADR-007](decisions/ADR-007-similarity-threshold.md) |
+| similarity_threshold | 0.90 | CHECK 0.5–1.0; provisional until [ADR-007](decisions/ADR-007-similarity-threshold.md) is final (Phase 8 sweep) |
 | verify_band | 0.0 | Verifier off |
 | max_cache_temperature | 0.3 | |
 | exact_ttl_seconds | 3600 | **DA-2** (plan had a single `cache_ttl_seconds` 86400) |

@@ -1,6 +1,7 @@
 # ADR-001: One uvicorn worker
 
 - **Status:** Accepted
+- **Amended 2026-12-11 (T6.3):** `MAX_INFLIGHT` is 1, not 2 (equal to `OLLAMA_NUM_PARALLEL=1` on the CPU-only dev machine); inference runs on CPU, not the 8 GB GPU. The decision (one worker process) is unchanged.
 - **Date:** 2026-12-10
 - **Phase:** 0
 

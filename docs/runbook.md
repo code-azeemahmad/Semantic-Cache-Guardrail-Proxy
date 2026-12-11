@@ -12,7 +12,7 @@ Operating procedures for the local and production-demo stack. Commands assume a 
 | Stop | `make down` / `$DC down` (never `down -v` unless you intend to delete volumes) |
 | Health | `curl -s localhost:8000/readyz` (LAN only) |
 
-Before starting: Ollama running on Windows, `ollama ps` shows 100% GPU.
+Before starting: Ollama running (dev: systemd inside WSL2, CPU only; see [dev-environment.md](dev-environment.md)), and `ollama ps` lists the primary, fallback and embedding models.
 
 ## 2. Tenants and keys
 

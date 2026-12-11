@@ -83,7 +83,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T6.5 `guardrails/output.py`: PII, empty, refusal, finish_reason; `output_mode` (DA-3)
 - [x] T6.6 Failure paths: embedding, Qdrant, Redis per failure-modes.md; `/readyz`
 - [x] T6.7 **(exit)** Mock 500 → fallback → recovery; 30 concurrent → 17 served / 13 rejected (limits 1/16); nonexistent primary routes to fallback on real Ollama
-- [ ] T6.8 Tag **v0.1.0**; changelog
+- [x] T6.8 Tag **v0.1.0**; changelog
 
 ## Phase 7: Observability (1.5 d)
 

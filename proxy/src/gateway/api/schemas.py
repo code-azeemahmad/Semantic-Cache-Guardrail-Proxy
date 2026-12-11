@@ -18,6 +18,7 @@ CacheMode = Literal["default", "bypass", "refresh"]
 
 NON_TEXT_CONTENT = "non-text message content (e.g. images) is not supported"
 N_UNSUPPORTED = "n > 1 is not supported"
+INVALID_TEXT = "request contains text that is not valid Unicode"
 
 
 def unsupported_field(name: str) -> str:
@@ -26,8 +27,25 @@ def unsupported_field(name: str) -> str:
 
 # Validator messages the error handler may show (api/errors.py shows no other pydantic text).
 VALIDATOR_MESSAGES = frozenset(
-    {NON_TEXT_CONTENT, N_UNSUPPORTED, *(unsupported_field(n) for n in UNSUPPORTED_FIELDS)}
+    {
+        NON_TEXT_CONTENT,
+        N_UNSUPPORTED,
+        INVALID_TEXT,
+        *(unsupported_field(n) for n in UNSUPPORTED_FIELDS),
+    }
 )
+
+
+def has_lone_surrogate(value: Any) -> bool:
+    """True if any string (or dict key) in a JSON value holds a UTF-16 surrogate: valid JSON
+    ("\\ud800") but not text, so no guard, cache key or upstream call can encode it."""
+    if isinstance(value, str):
+        return any("\ud800" <= char <= "\udfff" for char in value)
+    if isinstance(value, dict):
+        return any(has_lone_surrogate(k) or has_lone_surrogate(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(has_lone_surrogate(item) for item in value)
+    return False
 
 
 class ChatMessage(BaseModel):
@@ -58,6 +76,13 @@ class ChatCompletionRequest(BaseModel):
     response_format: dict[str, Any] | None = None
     stream_options: dict[str, Any] | None = None
     cache: CacheMode = "default"
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_invalid_text(cls, data: Any) -> Any:
+        if has_lone_surrogate(data):
+            raise ValueError(INVALID_TEXT)
+        return data
 
     @model_validator(mode="after")
     def reject_unsupported_features(self) -> Self:

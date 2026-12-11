@@ -18,14 +18,16 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
     src/gateway/
       main.py                   # [0] app factory + /healthz; [1] lifespan (shared clients)
       config.py                 # [0] pydantic-settings; the only home of model names
+      logs.py                   # [1] structlog JSON with the field allow-list
       provisioning.py           # [2] logic behind scripts/seed.py and scripts/create_key.py
-      api/                      # [1] chat.py, relay.py, sse.py, request_id.py, admin.py [2], ops.py, schemas.py, errors.py
-      pipeline/                 # [4] context.py, orchestrator.py, eligibility.py
+      api/                      # [1] chat.py, relay.py, upstream.py, sse.py, request_id.py, schemas.py, errors.py,
+                                # app_state.py; [2] admin.py, admin_schemas.py, auth.py; [6] health.py (/readyz)
+      pipeline/                 # [4] context.py, orchestrator.py, eligibility.py; [5] l2.py; [6] buffered.py
       auth/                     # [2] key hashing, lookup, generation, tenant state (read-through caches)
-      ratelimit/                # [2] token_bucket.lua, limiter.py, tokens.py
+      ratelimit/                # [2] token_bucket.lua, limiter.py, tokens.py, keys.py, gate.py, degraded.py
       guardrails/               # [3] base, pii, injection, limits, output [6], runner
-      cache/                    # [4] keys, exact, replay; [5] semantic, mismatch, verifier
-      providers/                # [1] ollama; [6] breaker, router, concurrency
+      cache/                    # [4] keys, exact, replay; [5] semantic, mismatch, verifier, entities
+      providers/                # [1] base, ollama, models; [5] embeddings; [6] breaker, router, concurrency
       metrics/prom.py           # [7]
       db/                       # [2] models, session, repo; [7] log_writer
       scheduler/run.py          # [7]

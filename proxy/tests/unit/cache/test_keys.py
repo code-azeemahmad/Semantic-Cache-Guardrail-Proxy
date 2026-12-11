@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from gateway.api.schemas import ChatCompletionRequest
+from gateway.api.schemas import ChatCompletionRequest, ChatMessage
 from gateway.cache.keys import (
     L2_POINT_NAMESPACE,
     cache_key,
@@ -66,8 +66,15 @@ def test_compatibility_forms_stay_distinct_so_they_never_share_an_answer(a: str,
     assert digest(("user", a)) != digest(("user", b))
 
 
+def unvalidated(content: str) -> ChatCompletionRequest:
+    """A request the API now rejects (400): the key must still never raise (defense in depth)."""
+    message = ChatMessage.model_construct(role="user", content=content)
+    return request(("user", "x")).model_copy(update={"messages": [message]})
+
+
 def test_lone_surrogates_hash_without_error_and_stay_distinct_from_the_replacement() -> None:
-    assert digest(("user", "a\ud800b")) != digest(("user", "a�b"))
+    odd = cache_key(unvalidated("a\ud800b"), MODEL).digest
+    assert odd != digest(("user", "a�b"))
 
 
 # --- what makes two requests share a key ---------------------------------------------------
