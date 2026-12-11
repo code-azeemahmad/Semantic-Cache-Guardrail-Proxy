@@ -14,6 +14,7 @@ import structlog
 
 from gateway.api.errors import BudgetExceededError, RateLimitedError
 from gateway.auth.tenant_state import TenantPolicy
+from gateway.metrics import prom
 from gateway.ratelimit.degraded import InMemoryRateLimiter
 from gateway.ratelimit.limiter import Decision, LimiterUnavailableError
 from gateway.ratelimit.tokens import Reservation
@@ -50,6 +51,7 @@ class RateLimitGate:
         decision = await self._decide(tenant_id, policy, now_ms=now_ms, reserve=reserve)
         if decision.allowed:
             return decision
+        prom.record_rate_limited(decision.reason)
         error = BudgetExceededError if decision.reason == "budget" else RateLimitedError
         raise error(retry_after_s=decision.retry_after_s)
 

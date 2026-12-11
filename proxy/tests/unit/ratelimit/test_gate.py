@@ -8,6 +8,7 @@ import uuid
 from dataclasses import dataclass, field
 
 import pytest
+from prometheus_client import REGISTRY
 
 from gateway.api.errors import BudgetExceededError, RateLimitedError
 from gateway.auth.tenant_state import TenantPolicy
@@ -83,10 +84,13 @@ async def test_rejection_is_429_with_retry_after(
 ) -> None:
     redis = FakeRedisLimiter(reply=Decision(False, 0, 1500, reason))  # type: ignore[arg-type]
 
+    counted = REGISTRY.get_sample_value("rate_limited_total", {"reason": reason}) or 0.0
+
     with pytest.raises(error) as exc:
         await gate(redis).admit(TENANT, POLICY, now_ms=NOW, reserve=1)
 
     assert (exc.value.status_code, exc.value.code, exc.value.retry_after_s) == (429, code, 2)
+    assert REGISTRY.get_sample_value("rate_limited_total", {"reason": reason}) == counted + 1
 
 
 async def test_redis_down_switches_to_the_in_memory_limiter(logs: io.StringIO) -> None:

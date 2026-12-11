@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 7: Observability |
-| Next task | T7.1 `metrics/prom.py` with the metric list; `/metrics`. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T7.2 `db/log_writer.py` batch writer. Owner: ADR superseding ADR-002 (still open) |
 | Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -23,7 +23,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
-| 7 Observability | Not started | | | |
+| 7 Observability | In progress | 2026-12-11 | | T7.1 done |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
@@ -57,6 +57,15 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-11 (T7.1, metrics)
+- `metrics/prom.py`: the 12 design.md §9 metrics on the default registry (one worker) behind helpers that own every label name and fold unknown values into `other`; `GET /metrics` (`api/metrics.py`) refreshes `queue_depth` and `breaker_state` from the limiter and router at scrape time (0 closed / 1 half-open / 2 open), so the pure breaker and the limiter carry no metric code.
+- Hook points: request count and latency in `RequestIdMiddleware` (chat route only; tenant from the principal or `none`, cache from a new `request.state.cache_status` or `none`, `499` when no response started); cache hits and guardrail events in the orchestrator (events before `raise_if_blocked`, so blocks count; buffered output PII as `output_pii`); TTFT and tokens/s in the stream finish hook from new `Relay` monotonic stamps (streams only); queue wait in `AdmissionLimiter.acquire`; fallbacks where the router admits the fallback model (also counts calls made while the primary is open); 429 reasons in `RateLimitGate.admit`; L2 best score per search with candidates (only scores at or above the threshold reach it).
+- Dependency: prometheus-client 0.26.0.
+- Tests: `test_prom.py` (21), `test_metrics_endpoint.py` (9: MISS/HIT counts, stream TTFT and throughput, 401 → `none`, 429 reason, PII redaction event, breaker open → 2 and fallback +3, half-open after the cooldown at scrape, no request ID / key / prompt in the exposition), plus hook assertions in `test_concurrency.py`, `test_gate.py`, `test_l2.py`. Unit 1769 green (one earlier run tripped `test_long_prompts_are_checked_quickly`, a wall-clock test in untouched `mismatch.py`; it passes alone and on rerun). ruff, mypy --strict clean.
+- Integration: 151/153 in a full run that overlapped the unit suite and reviewers; the 2 failures (Phase 5 exit L2 write, AT-3 one MISS among HIT-L2) are the known load-sensitive real-embedding tests and pass alone on the final code (Phase 5 exit: paraphrases 11/20 HIT-L2, near-misses 0/46).
+- Reviews: PII audit PASS, tenant isolation PASS, docs sync (4 items). Applied: `model` labels folded to the configured models (`prom.set_models` in `create_app`), canonical `tenant_text` for the tenant label, metrics recording wrapped so it can never skip the context unbind or the stream's cache write, a test that a crash records 500 (not 499), a PII-prompt exposition test, api.md content type (`version=1.0.0`, prometheus-client's default) and no-auth note, folder-structure entries. Unit 1772 green.
+- Open for the owner: `/metrics` is unauthenticated per the docs and exposes per-tenant request counts by tenant UUID; protection rests on the Cloudflare rule (T10.3). The tenant reviewer suggests defence in depth (a scrape token or an internal-only port).
 
 ### 2026-12-11 (T6.8, v0.1.0)
 - Changelog: the Unreleased entries became `[0.1.0] - 2026-12-11` with a one-paragraph summary and a "Known limitations" list (no metrics or request log yet; `X-Model-Used` after a late stream fallback; a never-reading client holds its slot; a cold model can fall back; a blank answer is not a breaker failure; the 413 body cap is not enforced (`RequestTooLargeError` exists but nothing raises it); `/readyz` unauthenticated until T10.3; cold embedder after a restart; a budget reservation left charged when Redis fails mid-request). Entries reworded as release features (no "now / was"). `pyproject.toml` already says 0.1.0.

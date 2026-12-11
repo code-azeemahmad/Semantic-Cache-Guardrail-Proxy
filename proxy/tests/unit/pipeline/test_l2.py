@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 import structlog
+from prometheus_client import REGISTRY
 from qdrant_client import AsyncQdrantClient
 
 from gateway.cache.exact import CachedUsage
@@ -187,9 +188,11 @@ async def test_written_entry_is_found_with_its_answer_and_usage(
 ) -> None:
     l2 = await started(lookup(client, embedder))
     await store(l2)
+    observed = REGISTRY.get_sample_value("l2_similarity_count") or 0.0
 
     result = await l2.lookup(scope(PARAPHRASE, n=2), read=True, now=NOW)
 
+    assert REGISTRY.get_sample_value("l2_similarity_count") == observed + 1
     assert result.outcome == "hit"
     assert result.hit is not None
     assert result.hit.answer == ANSWER

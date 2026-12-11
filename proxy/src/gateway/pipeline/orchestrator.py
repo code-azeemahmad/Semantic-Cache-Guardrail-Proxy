@@ -44,6 +44,7 @@ from gateway.cache.replay import replay_events
 from gateway.cache.semantic import SemanticCandidate
 from gateway.guardrails.output import check_answer
 from gateway.guardrails.runner import GuardRunner, raise_if_blocked
+from gateway.metrics import prom
 from gateway.pipeline.buffered import Inspected, inspect_answer, merge_header, sse_events
 from gateway.pipeline.context import CacheStatus, CacheTarget, RequestContext
 from gateway.pipeline.eligibility import Eligibility, IneligibleReason, check_eligibility
@@ -101,6 +102,7 @@ async def _admitted(
     model = route.primary  # cache key and L2 scope: only the primary's answers are cached
     guards = app_state.guards(request)
     outcome = await guards.run(body, principal.policy, tenant=str(principal.tenant_id))
+    prom.record_guardrail(outcome.result.categories)  # before a block raises: blocks count too
     raise_if_blocked(outcome)  # policy and tenant only from the authenticated key
     request.state.guard_outcome = outcome  # holds raw text: never log, serialize or persist
     eligibility = check_eligibility(body, principal.policy, outcome.result)
@@ -119,6 +121,7 @@ async def _admitted(
     l1_read = ctx.read_cache and ctx.l1_up
     hit = await _lookup(ctx.cache) if l1_read and ctx.cache is not None else None
     if hit is not None:
+        _mark_status(request, CacheStatus.HIT_L1)
         return await _replay(ctx, body, hit, CacheStatus.HIT_L1)
     l2_write: L2Write | None = None
     if semantic is not None and ctx.semantic is not None:
@@ -126,10 +129,11 @@ async def _admitted(
         if found.hit is not None:
             entry = _from_l2(found.hit)
             backfill = BackgroundTask(_backfill, ctx, semantic, found.hit, entry)
+            _mark_status(request, CacheStatus.HIT_L2)
             return await _replay(ctx, body, entry, CacheStatus.HIT_L2, backfill)
         if found.vector is not None:
             l2_write = _l2_writer(semantic, ctx.semantic, found.vector)
-    structlog.contextvars.bind_contextvars(cache_status=ctx.status.value)
+    _mark_status(request, ctx.status)
     outgoing = body.model_copy(update={"messages": list(outcome.messages)})  # redacted
     slot = await admit_slot(request, app_state.limiter(request))  # step 9; 503 when shed
     if slot is None:
@@ -221,6 +225,12 @@ def _status(eligibility: Eligibility) -> CacheStatus:
     return CacheStatus.INELIGIBLE
 
 
+def _mark_status(request: Request, status: CacheStatus) -> None:
+    """The cache outcome for the access log line and the request metrics (a fixed label)."""
+    structlog.contextvars.bind_contextvars(cache_status=status.value)
+    request.state.cache_status = status.value
+
+
 def _with_status(ctx: RequestContext, status: CacheStatus | None = None) -> dict[str, str]:
     return {**ctx.headers, "X-Cache": (status or ctx.status).header}
 
@@ -242,7 +252,7 @@ async def _replay(
     background: BackgroundTask | None = None,
 ) -> Response:
     """A hit is charged its stored usage (design section 8) and replayed without delay."""
-    structlog.contextvars.bind_contextvars(cache_status=status.value)
+    prom.record_cache_hit("l1" if status is CacheStatus.HIT_L1 else "l2")
     await ctx.budget.settle(hit.usage.prompt_tokens + hit.usage.completion_tokens)
     headers = _with_status(ctx, status)
     created = int(time.time())
@@ -344,6 +354,7 @@ async def _answer(
         )
         if inspected is None:
             return client_closed()  # left during the scan: nothing is built, cached or sent
+        prom.record_output_labels(inspected.labels)
         merged = merge_header(headers.get("X-Guardrail"), inspected.labels)
         if merged is not None:
             headers["X-Guardrail"] = merged

@@ -4,6 +4,9 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+- `GET /metrics`: Prometheus metrics for requests by tenant, status and cache outcome, latency, cache hits by layer, streaming time to first token and tokens per second, model queue wait and depth, guardrail events, circuit breaker state, fallbacks, rate-limit rejections and semantic-cache similarity. No auth: keep it off the public network.
+
 ## [0.1.0] - 2026-12-11
 
 MVP: an OpenAI-compatible gateway in front of local Ollama with tenant keys, rate limits and token budgets, input and output guardrails, an exact (Redis) and a semantic (Qdrant) response cache, a circuit breaker with model fallback, and load shedding. Change only `base_url` and the API key in an OpenAI client.

@@ -20,6 +20,7 @@ from gateway.api.admin import router as admin_router
 from gateway.api.chat import router as v1_router
 from gateway.api.errors import install_error_handlers
 from gateway.api.health import router as health_router
+from gateway.api.metrics import router as metrics_router
 from gateway.api.request_id import RequestIdMiddleware
 from gateway.auth.key_cache import RedisKeyCache
 from gateway.auth.key_directory import PostgresKeyDirectory
@@ -34,6 +35,7 @@ from gateway.db.session import build_engine, build_sessionmaker
 from gateway.guardrails.pii import PiiDetectorError, shared_pii_detector
 from gateway.guardrails.runner import GuardRunner
 from gateway.logs import configure_logging
+from gateway.metrics import prom
 from gateway.pipeline.l2 import SemanticLookup
 from gateway.providers.base import ModelProvider
 from gateway.providers.breaker import BreakerState
@@ -176,6 +178,7 @@ def create_app(
     the lifespan starts it either way."""
     resolved = settings if settings is not None else get_settings()
     configure_logging(resolved)
+    prom.set_models(resolved.primary_model, resolved.fallback_model)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -247,6 +250,7 @@ def create_app(
     app.include_router(v1_router)
     app.include_router(admin_router)
     app.include_router(health_router)
+    app.include_router(metrics_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

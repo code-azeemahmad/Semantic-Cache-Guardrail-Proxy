@@ -35,6 +35,7 @@ from gateway.cache.semantic import (
     SemanticEntry,
 )
 from gateway.cache.verifier import Verifier, VerifyOutcome, should_verify
+from gateway.metrics import prom
 from gateway.providers.embeddings import Embedder, EmbeddingError
 
 logger = structlog.get_logger(__name__)
@@ -180,6 +181,8 @@ class SemanticLookup:
                     threshold=scope.threshold,
                     now=now,
                 )
+                if candidates:  # only candidates at or above the tenant's threshold
+                    prom.record_l2_similarity(max(c.score for c in candidates))
                 best, outcome = await self._first_match(scope.prompt_norm, candidates)
         except TimeoutError:
             outcome = "timeout"

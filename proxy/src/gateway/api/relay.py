@@ -12,6 +12,7 @@ release short; the process is exiting then and the sockets close with it.
 """
 
 import asyncio
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any
 
@@ -40,9 +41,14 @@ class Relay:
     ) -> None:
         self._upstream = upstream
         self._to_gateway_error = to_gateway_error
+        # Monotonic stamps for TTFT and throughput (metrics only, design section 9).
+        self.started_at = time.perf_counter()
+        self.first_at: float | None = None  # the first upstream chunk arrived
+        self.ended_at: float | None = None  # the upstream ended normally ([DONE] next)
         self.first: asyncio.Future[ChatChunk] = asyncio.ensure_future(anext(upstream))
         # Mark the exception retrieved so asyncio never logs it (its text may hold prompt data).
         self.first.add_done_callback(retrieve_exception)
+        self.first.add_done_callback(self._stamp_first)
         self.finished = False  # the final event ([DONE] or an error event) was produced
         # What the client received, for budget settlement (design step 14).
         self.usage: Usage | None = None
@@ -62,6 +68,10 @@ class Relay:
     def first_arrived(self) -> bool:
         """True if the first upstream read returned a chunk."""
         return self.first.done() and not self.first.cancelled() and self.first.exception() is None
+
+    def _stamp_first(self, future: "asyncio.Future[ChatChunk]") -> None:
+        if not future.cancelled() and future.exception() is None:
+            self.first_at = time.perf_counter()
 
     def _account(self, chunk: ChatChunk) -> None:
         self.produced = True
@@ -132,6 +142,7 @@ class Relay:
                 if event:
                     yield event
                 chunk = await anext(self._upstream, None)
+            self.ended_at = time.perf_counter()
             self.finished = True
             yield sse.DONE
             self.completed = True  # resumed after [DONE]: the server asked for more, so sent

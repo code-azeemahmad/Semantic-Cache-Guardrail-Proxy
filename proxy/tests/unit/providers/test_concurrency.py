@@ -4,6 +4,7 @@
 import asyncio
 
 import pytest
+from prometheus_client import REGISTRY
 
 from gateway.api.errors import OverloadedError
 from gateway.providers.concurrency import AdmissionLimiter, Slot
@@ -34,9 +35,12 @@ class TestAdmission:
         await settle()
         assert not waiter.done()
         assert gate.waiting == 1
+        waited = REGISTRY.get_sample_value("queue_wait_seconds_sum") or 0.0
+        await asyncio.sleep(0.02)
         first.release()
         slot = await asyncio.wait_for(waiter, 1)
         assert (gate.inflight, gate.waiting) == (2, 0)
+        assert (REGISTRY.get_sample_value("queue_wait_seconds_sum") or 0.0) >= waited + 0.02
         slot.release()
 
     async def test_waiters_are_served_in_arrival_order(self) -> None:

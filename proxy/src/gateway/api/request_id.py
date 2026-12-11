@@ -17,11 +17,14 @@ import uuid
 import structlog
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from gateway.metrics import prom
+
 HEADER = b"x-request-id"
 UNMATCHED_ROUTE = "unmatched"
 KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 OTHER_METHOD = "OTHER"  # the method is a client-chosen token
 MS_PER_S = 1000
+METERED_ROUTES = frozenset({"/v1/chat/completions"})  # requests_total, request_latency_seconds
 
 # Bound during a request (auth: tenant and key; orchestrator: cache outcome).
 REQUEST_LOG_FIELDS = ("tenant_id", "key_id", "cache_status")
@@ -41,6 +44,22 @@ def _incoming_id(scope: Scope) -> str | None:
 def _method(scope: Scope) -> str:
     method = scope.get("method")
     return method if method in KNOWN_METHODS else OTHER_METHOD
+
+
+def _record_metrics(scope: Scope, status: int | None, seconds: float) -> None:
+    """Chat requests only. Tenant from the authenticated principal, cache status as the
+    orchestrator set it; both absent when the request ended before those steps."""
+    if _route_template(scope) not in METERED_ROUTES:
+        return
+    state = scope.get("state", {})
+    principal = state.get("principal")
+    cache_status = state.get("cache_status")
+    prom.record_request(
+        tenant=getattr(principal, "tenant_id", None),
+        status=status,
+        cache=cache_status if isinstance(cache_status, str) else None,
+        seconds=seconds,
+    )
 
 
 def _route_template(scope: Scope) -> str:
@@ -87,12 +106,17 @@ class RequestIdMiddleware:
             try:
                 await self.app(scope, receive, send_with_id)
             finally:
+                duration_s = (ended or time.perf_counter()) - started
                 logger.info(
                     "request_completed",
                     method=_method(scope),
                     path=_route_template(scope),
                     status=status,
-                    duration_ms=round(((ended or time.perf_counter()) - started) * MS_PER_S, 1),
+                    duration_ms=round(duration_s * MS_PER_S, 1),
                 )
                 # Bound by auth and the orchestrator; never let them outlive this request's context.
                 structlog.contextvars.unbind_contextvars(*REQUEST_LOG_FIELDS)
+                try:
+                    _record_metrics(scope, status, duration_s)
+                except Exception as exc:  # metrics must never mask the request's own outcome
+                    logger.error("metrics_record_failed", error_class=type(exc).__name__)

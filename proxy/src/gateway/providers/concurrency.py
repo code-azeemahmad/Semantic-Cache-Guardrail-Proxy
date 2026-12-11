@@ -11,12 +11,14 @@ never holds a slot. Waiters are served in arrival order.
 """
 
 import asyncio
+import time
 from types import TracebackType
 from typing import Self
 
 import structlog
 
 from gateway.api.errors import OverloadedError
+from gateway.metrics import prom
 
 logger = structlog.get_logger(__name__)
 
@@ -80,10 +82,12 @@ class AdmissionLimiter:
     async def acquire(self) -> Slot:
         if not self._semaphore.locked():  # a free slot and nobody ahead; does not suspend
             await self._semaphore.acquire()
+            prom.record_queue_wait(0.0)
             return self._take()
         if self._waiting >= self._max_queue:
             raise self._reject("queue_full")
         self._waiting += 1
+        queued_at = time.perf_counter()
         try:
             async with asyncio.timeout(self._queue_timeout_s):
                 await self._semaphore.acquire()
@@ -91,4 +95,5 @@ class AdmissionLimiter:
             raise self._reject("queue_timeout") from None
         finally:
             self._waiting -= 1
+        prom.record_queue_wait(time.perf_counter() - queued_at)
         return self._take()

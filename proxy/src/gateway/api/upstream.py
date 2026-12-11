@@ -34,6 +34,7 @@ from gateway.api.relay import (
     watch_disconnect,
 )
 from gateway.api.schemas import ChatCompletionRequest
+from gateway.metrics import prom
 from gateway.providers.base import (
     OVERLOADED_STATUS,
     BreakerOpenError,
@@ -217,6 +218,21 @@ async def complete(
         raise to_gateway_error(exc) from exc
 
 
+def _record_stream(relay: Relay, model: str) -> None:
+    """TTFT once a first chunk arrived; throughput only for a stream that ended normally with
+    reported usage (completion tokens over the time after the first chunk)."""
+    if relay.first_at is None:
+        return
+    tokens = relay.usage.completion_tokens if relay.completed and relay.usage else None
+    generation_s = relay.ended_at - relay.first_at if relay.ended_at is not None else 0.0
+    prom.record_stream(
+        model=model,
+        ttft_s=relay.first_at - relay.started_at,
+        completion_tokens=tokens,
+        generation_s=generation_s,
+    )
+
+
 async def stream_response(
     request: Request,
     router: ModelRouter,
@@ -239,6 +255,10 @@ async def stream_response(
         slot.release()  # the model is free once the stream is over, however it ended; the
         # budget and the cache write below (Redis, Qdrant, embeddings) must not hold the queue
         await budget.settle_relay(relay)
+        try:
+            _record_stream(relay, stream.model)
+        except Exception as exc:  # metrics must never skip the cache write below
+            logger.error("metrics_record_failed", error_class=type(exc).__name__)
         if stream.fallback:
             logger.info("cache_write_skipped", outcome="fallback_model")
         elif on_complete is not None:

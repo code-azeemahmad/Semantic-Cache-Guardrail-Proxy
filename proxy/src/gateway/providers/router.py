@@ -26,6 +26,7 @@ import structlog
 
 from gateway.api.schemas import ChatCompletionRequest
 from gateway.config import Settings
+from gateway.metrics import prom
 from gateway.providers.base import (
     BreakerOpenError,
     ChatChunk,
@@ -118,6 +119,8 @@ class ModelRouter:
             if admission.permit is None:
                 waits.append(admission.retry_after_s or MIN_RETRY_AFTER_S)
                 continue
+            if model != route.primary:
+                prom.record_fallback()  # a call sent to the fallback (primary failed or open)
             yield model, admission.permit
 
     def _report(self, model: str, permit: Permit, outcome: Outcome) -> None:
