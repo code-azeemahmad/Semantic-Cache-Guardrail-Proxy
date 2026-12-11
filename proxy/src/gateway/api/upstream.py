@@ -171,6 +171,26 @@ async def admit_slot(request: Request, limiter: AdmissionLimiter) -> Slot | None
     return waiting.result()  # raises OverloadedError when shed; a slot won at once is kept
 
 
+async def until_gone[T](request: Request, work: Awaitable[T]) -> T | None:
+    """Await `work`, cancelled if the client disconnects first (None then; the caller answers
+    `client_closed()`). Errors of `work` propagate."""
+    watcher = watch_disconnect(request.receive)
+    task = asyncio.ensure_future(work)
+    task.add_done_callback(retrieve_exception)
+    try:
+        pending: set[asyncio.Future[Any]] = {task, watcher}
+        await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done() and not client_gone(watcher):  # the watch ended, no disconnect
+            await asyncio.wait({task})
+    finally:
+        watcher.cancel()
+        if not task.done():
+            task.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait({task})
+    return None if task.cancelled() else task.result()
+
+
 async def complete(
     request: Request, router: ModelRouter, body: ChatCompletionRequest, route: ModelRoute
 ) -> RoutedResult | None:

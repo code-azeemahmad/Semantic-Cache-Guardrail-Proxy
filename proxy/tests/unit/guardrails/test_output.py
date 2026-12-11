@@ -3,7 +3,12 @@ may be cached. Over-matching a refusal only costs a cache write, so it errs that
 
 import pytest
 
-from gateway.guardrails.output import AnswerRejection, check_answer
+from gateway.guardrails.output import (
+    AnswerRejection,
+    Delivery,
+    check_answer,
+    delivery_verdict,
+)
 
 ANSWER = "The capital of France is Paris."
 
@@ -59,3 +64,29 @@ def test_incomplete_is_reported_before_empty() -> None:
 
 def test_rejections_are_fixed_snake_case_labels() -> None:
     assert {r.value for r in AnswerRejection} == {"incomplete", "empty", "refusal"}
+
+
+# --- delivery verdict (buffered output mode, T6.5) ---------------------------------------------
+
+
+class TestDeliveryVerdict:
+    def test_a_complete_answer_is_delivered_plain(self) -> None:
+        assert delivery_verdict(ANSWER, "stop") == Delivery(error=False, labels=())
+
+    @pytest.mark.parametrize("finish_reason", ["stop", "length", None])
+    @pytest.mark.parametrize("answer", ["", "  \n", "​"])
+    def test_a_blank_answer_is_an_error_whatever_the_finish_reason(
+        self, answer: str, finish_reason: str | None
+    ) -> None:
+        assert delivery_verdict(answer, finish_reason).error is True
+
+    @pytest.mark.parametrize("finish_reason", ["length", "content_filter", None])
+    def test_a_truncated_answer_is_delivered_and_labelled(self, finish_reason: str | None) -> None:
+        assert delivery_verdict(ANSWER, finish_reason) == Delivery(
+            error=False, labels=("output-incomplete",)
+        )
+
+    def test_a_refusal_is_a_legitimate_answer(self) -> None:
+        assert delivery_verdict("I'm sorry, but I can't help with that.", "stop") == Delivery(
+            error=False, labels=()
+        )

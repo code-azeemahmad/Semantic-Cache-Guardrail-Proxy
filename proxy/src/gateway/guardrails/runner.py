@@ -23,6 +23,7 @@ from gateway.api.errors import (
     GuardrailBlockedError,
     GuardrailCategory,
     GuardrailUnavailableError,
+    OutputBlockedError,
     OverloadedError,
     PromptTooLongError,
 )
@@ -47,6 +48,7 @@ BLOCK_PII: Final = GuardResult(GuardAction.BLOCK, {GuardCategory.PII: GuardActio
 DEFAULT_MAX_QUEUED: Final = 24
 TIMEOUT_FLAG: Final = GuardResult(GuardAction.FLAG, {GuardCategory.TIMEOUT: GuardAction.FLAG}, None)
 _STRICT_PII_MODES: Final = frozenset({"redact", "block"})
+OUTPUT_UNCHECKED: Final = "output-unchecked"
 _LABELS: Final = {
     GuardCategory.PII: "pii",
     GuardCategory.PROMPT_INJECTION: "injection",
@@ -71,6 +73,16 @@ class PiiScanner(Protocol):
     def submit(self, contents: Sequence[str], mode: PiiMode) -> PendingScan: ...
 
     def busy_for(self) -> float: ...
+
+
+@dataclass(frozen=True, slots=True)
+class OutputScan:
+    """The buffered-mode verdict on an answer: the text to deliver (redacted when the tenant's
+    mode is redact), an `X-Guardrail` label, and `clean` when a scan ran and found no PII."""
+
+    answer: str = field(repr=False)
+    label: str | None
+    clean: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +193,40 @@ class GuardRunner:
             self._release(tenant)
             _discard(pending.result)
         return scan is None or scan.found[0]
+
+    async def check_output(self, answer: str, mode: PiiMode, *, tenant: str) -> OutputScan:
+        """Buffered output mode (DA-3): scan the whole answer before delivery, following the
+        tenant's `pii_mode` (from the authenticated policy). off: no scan. flag: label only.
+        redact: PII replaced by placeholders. block: `OutputBlockedError` (502). When the scan
+        cannot decide (failed, shed, timed out, longer than the scan limit) redact and block
+        fail closed (503), flag delivers with `output-unchecked`. Same queue share as `run`."""
+        unchecked = OutputScan(answer, OUTPUT_UNCHECKED, clean=False)
+        if mode == "off":
+            return OutputScan(answer, None, clean=False)
+        if len(answer) > MAX_SCAN_CHARS:
+            _unavailable(mode, "AnswerTooLong")
+            return unchecked
+        pending = self._submit([answer], mode, tenant)
+        if pending is None:
+            return unchecked
+        try:
+            scan = await self._finish(pending, mode, 1)
+        finally:
+            self._release(tenant)
+            _discard(pending.result)
+        if scan is None:
+            return unchecked
+        if not scan.found[0]:
+            return OutputScan(answer, None, clean=True)
+        if mode == "block":
+            raise OutputBlockedError
+        if mode == "flag":
+            return OutputScan(answer, "output-pii-flagged", clean=False)
+        redacted = scan.result.redacted_messages
+        if redacted is None or len(redacted) != 1:  # never deliver text we could not redact
+            log.warning("guardrail_unavailable", error_class="PiiScanShapeError")
+            raise GuardrailUnavailableError(retry_after_s=GUARD_RETRY_AFTER_S)
+        return OutputScan(redacted[0], "output-pii-redacted", clean=False)
 
     def _submit(self, texts: list[str], mode: PiiMode, tenant: str) -> PendingScan | None:
         """None when the queue is full and the mode is lenient (answered with a timeout flag)."""

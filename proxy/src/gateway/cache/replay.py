@@ -43,14 +43,21 @@ def _chunk(
 
 
 def replay_events(
-    answer: CachedAnswer, completion_id: str, model: str, created: int, *, include_usage: bool
+    answer: CachedAnswer,
+    completion_id: str,
+    model: str,
+    created: int,
+    *,
+    include_usage: bool,
+    finish_reason: str = STOP,
 ) -> Iterator[str]:
-    """SSE events (each `data: ...\\n\\n`) replaying `answer`, ending with `[DONE]`."""
+    """SSE events (each `data: ...\\n\\n`) replaying `answer`, ending with `[DONE]`.
+    `finish_reason` is `stop` for a cached answer; buffered output mode passes the real one."""
     for index, piece in enumerate(split_text(answer.answer)):
         delta = {"role": "assistant", "content": piece} if index == 0 else {"content": piece}
         choice = {"index": 0, "delta": delta, "finish_reason": None}
         yield format_event(_chunk(completion_id, model, created, [choice]))
-    stop = {"index": 0, "delta": {}, "finish_reason": STOP}
+    stop = {"index": 0, "delta": {}, "finish_reason": finish_reason}
     yield format_event(_chunk(completion_id, model, created, [stop]))
     if include_usage:
         yield format_event({**_chunk(completion_id, model, created, []), "usage": _usage(answer)})

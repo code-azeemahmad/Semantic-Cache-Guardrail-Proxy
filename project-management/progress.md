@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 6: Reliability and output checks (MVP) |
-| Next task | T6.5 `guardrails/output.py`: PII, empty, refusal, finish_reason; `output_mode` (DA-3). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T6.6 Failure paths: embedding, Qdrant, Redis per failure-modes.md; `/readyz`. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -22,7 +22,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
-| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1–T6.4 done |
+| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1–T6.5 done |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
@@ -57,6 +57,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-11 (T6.5)
+- Owner decisions (asked, DA-3 left them open): in `buffered` mode PII follows the tenant's `pii_mode` (redact → placeholders, block → 502 `output_blocked`, flag → label, off → no scan); a blank answer is 502 `upstream_error`; a truncated answer (`finish_reason` other than stop) is delivered with `output-incomplete`; a refusal is delivered as any answer.
+- `guardrails/output.py`: `delivery_verdict` (pure). `GuardRunner.check_output(answer, pii_mode, tenant=...) -> OutputScan(answer, label, clean)`: same queue share, budget and fail-closed rules as the input scan (redact/block fail closed with 503 when the scan cannot decide or the answer is over 16,000 characters; flag labels `output-unchecked`). `api/errors.OutputBlockedError`. `pipeline/buffered.py`: `inspect_answer`, `merge_header`, `sse_events`. `cache/replay.replay_events(finish_reason=...)`.
+- Orchestrator: a buffered tenant's stream request takes the whole-answer path (`router.chat`), the answer is inspected after the model slot is released, then sent as JSON or SSE with the real finish reason; tokens are charged first; an answer with PII (redacted or flagged) is never cached; a clean scan lets the cache write skip its own scan (`pii_clear`). `streaming` (default) is unchanged. `until_gone` (upstream.py): a client that leaves during the output scan cancels it.
+- Tests: `test_output.py` +7, `test_check_output.py` 18, `test_chat_output_mode.py` 25 (non-stream and stream for each mode, empty, truncated, labels joined with the input ones, fallback answer redacted, over-limit answer, no answer text in logs for block/redact/stream, no usage chunk without reported usage, slot freed and budget settled on every refusal, a client that leaves during the scan: mutation-checked). Unit suite 1712 green; ruff, mypy --strict clean.
+- Reviews: PII audit PASS (no leak path; the detector scans the full normalized text, so the 16,000-character guard is the only limit); reliability PASS with one MEDIUM, fixed (disconnect during the scan). Documented: a blank answer is not a breaker failure (FM-10c); `buffered` has no keep-alives, so the first byte comes after the whole generation.
+- Open for Phase 7: the output labels are only in `X-Guardrail` (no request-log writer exists yet to put them in `guardrail_flags`).
 
 ### 2026-12-11 (T6.4)
 - `providers/ollama.py`: `OllamaProvider(client, ttft_timeout_s, total_timeout_s)` (from `TTFT_TIMEOUT_S` 20 s, `TOTAL_TIMEOUT_S` 120 s). TTFT runs from the start of the call (connect and headers included) to the first data chunk; keep-alive comments and blank lines do not count. Total covers the whole call. Each wait is bounded by its own `asyncio.timeout` (never across a `yield`, so the consumer's task is not cancelled); expiry is `ProviderTimeoutError` (log `upstream_timeout`, `phase` ttft / total), the httpx stream closes and Ollama stops. Ollama's overloaded 503 stays a non-failure (pinned by a parametrized test, with 500/502 failures and 400 not).

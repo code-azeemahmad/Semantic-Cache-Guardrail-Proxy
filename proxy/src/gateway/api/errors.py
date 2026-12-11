@@ -126,6 +126,14 @@ class UpstreamError(GatewayError):
     default_message = "model server returned an invalid response"
 
 
+class OutputBlockedError(GatewayError):
+    """Buffered output mode: the answer holds PII and the tenant's `pii_mode` is block. Fixed
+    text: neither the answer nor what was found is ever echoed."""
+
+    status_code, code = 502, "output_blocked"
+    default_message = "response blocked by a guardrail"
+
+
 class OverloadedError(GatewayError):
     status_code, code = 503, "overloaded"
     default_message = "server is busy"

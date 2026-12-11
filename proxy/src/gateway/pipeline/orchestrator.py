@@ -16,6 +16,7 @@ Prompts, answers and digests are never logged.
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 
 import structlog
 from fastapi import Request
@@ -32,8 +33,10 @@ from gateway.api.upstream import (
     complete,
     completion_json,
     stream_response,
+    until_gone,
 )
 from gateway.auth.lookup import Principal
+from gateway.auth.tenant_state import TenantPolicy
 from gateway.cache.exact import CachedAnswer, CachedUsage, CacheUnavailableError
 from gateway.cache.keys import cache_key, normalize_text
 from gateway.cache.replay import completion_json as replay_json
@@ -41,6 +44,7 @@ from gateway.cache.replay import replay_events
 from gateway.cache.semantic import SemanticCandidate
 from gateway.guardrails.output import check_answer
 from gateway.guardrails.runner import GuardRunner, raise_if_blocked
+from gateway.pipeline.buffered import Inspected, inspect_answer, merge_header, sse_events
 from gateway.pipeline.context import CacheStatus, CacheTarget, RequestContext
 from gateway.pipeline.eligibility import Eligibility, IneligibleReason, check_eligibility
 from gateway.pipeline.l2 import L2Scope, SemanticLookup
@@ -125,7 +129,7 @@ async def _admitted(
     if slot is None:
         await budget.settle(0)  # the client left while queued: the model never saw the prompt
         return client_closed()
-    if body.stream:
+    if body.stream and principal.policy.output_mode != "buffered":  # buffered: whole answer
         return await stream_response(
             request,
             app_state.router(request),
@@ -138,7 +142,7 @@ async def _admitted(
             slot,
             on_complete=_stream_writer(ctx, guards, l2_write),
         )
-    return await _answer(request, ctx, outgoing, guards, l2_write, slot)
+    return await _answer(request, ctx, outgoing, guards, l2_write, slot, principal.policy)
 
 
 def _context(
@@ -306,8 +310,10 @@ async def _answer(
     guards: GuardRunner,
     l2_write: L2Write | None,
     slot: Slot,
+    policy: TenantPolicy,
 ) -> Response:
-    """Non-stream miss: call the model, settle, answer; the cache write runs afterwards."""
+    """A miss answered whole: call the model, settle, answer; the cache write runs afterwards.
+    Non-stream requests, and streams for a tenant in `buffered` output mode (inspected first)."""
     try:
         routed = await complete(request, app_state.router(request), outgoing, ctx.route)
     except BaseException as exc:
@@ -319,17 +325,53 @@ async def _answer(
         await ctx.budget.settle_cancelled()
         return client_closed()  # a disconnect is never cached
     result = routed.result
-    await ctx.budget.settle_result(result)
+    await ctx.budget.settle_result(result)  # the model produced it, whatever happens next
     headers = {**_with_status(ctx), "X-Model-Used": routed.model}
+    inspected: Inspected | None = None
+    if policy.output_mode == "buffered":
+        inspected = await until_gone(
+            request,
+            inspect_answer(guards, result, pii_mode=policy.pii_mode, tenant=ctx.tenant),
+        )
+        if inspected is None:
+            return client_closed()  # left during the scan: nothing is built, cached or sent
+        merged = merge_header(headers.get("X-Guardrail"), inspected.labels)
+        if merged is not None:
+            headers["X-Guardrail"] = merged
     write: BackgroundTask | None = None
     if routed.fallback:
         logger.info("cache_write_skipped", outcome="fallback_model")  # never cache a fallback
+    elif inspected is not None and inspected.has_pii:
+        logger.info("cache_write_skipped", outcome="output_pii")
     else:
+        clean = inspected is not None and inspected.clean
         write = BackgroundTask(
-            _write, ctx, guards, result.content, result.finish_reason, result.usage, l2_write
+            _write,
+            ctx,
+            guards,
+            result.content,
+            result.finish_reason,
+            result.usage,
+            l2_write,
+            pii_clear=clean,
         )
+    if inspected is not None and outgoing.stream:
+        events = sse_events(
+            inspected,
+            result,
+            ctx.completion_id,
+            routed.model,
+            include_usage=sse.wants_usage(outgoing),
+        )
+        return StreamingResponse(
+            events,
+            media_type="text/event-stream",
+            headers={**STREAM_HEADERS, **headers},
+            background=write,
+        )
+    shown = result if inspected is None else replace(result, content=inspected.content)
     return JSONResponse(
-        completion_json(result, ctx.completion_id, routed.model),
+        completion_json(shown, ctx.completion_id, routed.model),
         headers=headers,
         background=write,
     )
@@ -352,6 +394,8 @@ async def _write(
     finish_reason: str | None,
     usage: Usage | None,
     l2_write: L2Write | None = None,
+    *,
+    pii_clear: bool = False,
 ) -> None:
     """Steps 12-13: write only a complete, non-empty, non-refusal answer without PII, to L1
     and (with the step-8 vector) L2. Never raises: the answer was already delivered."""
@@ -360,7 +404,11 @@ async def _write(
         return
     try:
         skip = _skip_reason(answer, finish_reason, usage)
-        if skip is None and await guards.answer_may_have_pii(answer, tenant=ctx.tenant):
+        if (
+            skip is None
+            and not pii_clear  # buffered mode already scanned this answer and found nothing
+            and await guards.answer_may_have_pii(answer, tenant=ctx.tenant)
+        ):
             skip = "output_pii"
         if skip is not None or usage is None:  # usage None is already a skip reason
             logger.info("cache_write_skipped", outcome=skip)

@@ -45,7 +45,7 @@ The response body is the standard OpenAI shape (JSON or SSE chunks ending with `
 | `X-Cache` | `HIT-L1`, `HIT-L2`, `MISS`, `BYPASS`, `INELIGIBLE` |
 | `X-Cache-Similarity` | Cosine score (L2 hits only) |
 | `X-Model-Used` | Real model that answered (for a stream whose 200 started before the first token, the model first tried: the chunks' `model` is authoritative): the fallback when the primary failed or its breaker is open (that answer is not cached); a cached answer's model on hits |
-| `X-Guardrail` | `<guard>-<action>` joined by commas, e.g. `pii-redacted,injection-flagged`; guards `pii`, `injection`, `banned`, `length`, `timeout`, actions `flagged`, `redacted` (blocks are errors). Absent when nothing was found |
+| `X-Guardrail` | `<guard>-<action>` joined by commas, e.g. `pii-redacted,injection-flagged`; guards `pii`, `injection`, `banned`, `length`, `timeout`, actions `flagged`, `redacted` (blocks are errors). For a tenant with `output_mode=buffered` the answer's labels follow: `output-pii-redacted`, `output-pii-flagged`, `output-incomplete`, `output-unchecked`. Absent when nothing was found |
 | `X-RateLimit-Remaining` | Bucket tokens left after this request (`/v1/chat/completions`; `/v1/models` is not rate limited) |
 
 Streaming responses also set `Cache-Control: no-cache` and `X-Accel-Buffering: no`.
@@ -95,7 +95,8 @@ One `GatewayError` hierarchy, one handler, OpenAI's shape. No stack traces to cl
 | 405 | `method_not_allowed` | Wrong method for a route, with `Allow` (`invalid_request_error`) |
 | 413 | `request_too_large` | Body over the limit (256 KB) |
 | 429 | `rate_limited`, `budget_exceeded` | With `Retry-After` |
-| 502 | `upstream_error` | Ollama returned an error status (other than 503) or a malformed/failed stream |
+| 502 | `upstream_error` | Ollama returned an error status (other than 503) or a malformed/failed stream; or, in `buffered` output mode, a blank answer |
+| 502 | `output_blocked` | `buffered` output mode and `pii_mode=block`: the answer contains PII; nothing of it is returned |
 | 503 | `overloaded`, `upstream_unavailable`, `guardrail_unavailable` | Queue full (the upstream queue, or the PII scan queue, or the tenant's half share of it, for a tenant whose `pii_mode` is redact or block, ADR-010/ADR-013), Ollama busy (its 503), Ollama unreachable, both breakers open, or the key or tenant state cannot be checked because Redis and Postgres cannot answer for it; all with `Retry-After` (5 for the PII queue). `guardrail_unavailable` (`guardrails are temporarily unavailable`, Retry-After 5): PII detection timed out or failed for a tenant whose `pii_mode` is redact or block, or a stored banned pattern cannot run (fail closed, FM-10). |
 | 504 | `upstream_timeout` | Upstream timed out before the response started |
 | 500 | `internal_error` | Unexpected exception (also any framework 5xx); logged with class name and `request_id` only, no stack trace or message to the client |
