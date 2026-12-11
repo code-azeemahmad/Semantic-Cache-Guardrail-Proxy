@@ -6,8 +6,8 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 4: Exact-match cache L1 |
-| Next task | T4.6 **(exit)** HIT-L1 p95 < 15 ms, whitespace/max_tokens/system cases, interrupted stream never cached, SDK parses replay. Owner: ADR superseding ADR-002 (still open) |
+| Current phase | Phase 5: Semantic cache L2 and mismatch guard |
+| Next task | T5.1 `embed()` via `/api/embed` with `search_query: ` prefix; dimension check. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -20,7 +20,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
-| 4 L1 cache | In progress | 2026-12-10 | | T4.1–T4.5 done; ADR-014 |
+| 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
@@ -44,12 +44,18 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-10 | Guard runner, real detector, one prompt with an email (in-process, idle): serial p50 / p95; 8 / 10 concurrent | 5.7 / 7.5 ms; 8 at once: max 42–86 ms, none shed; 10 at once: 2 shed as `overloaded` (`PII_QUEUE_MAX`=8), max 55–75 ms | guard p95 < 80 ms | |
 | 2026-12-10 | 60-prompt table (DA-7), real runner + `en_core_web_md`: PII recall emails / phones / cards / all; clean prompts redacted; injection flagged / false flags | 9/9 / 9/9 / 9/9 / 30/30; 0/30; 15/15 / 0/45 (before ADR-011: phones 5/9, clean redacted 8/30; before `ignore_system`: injection 14/15) | recall ≥ 90% | |
 | 2026-12-10 | Guardrail p95, `eval/guard_bench.py` (real runner + `en_core_web_md`, i7-1355U / WSL, 10 rounds): serial over the 60-prompt table; 1k / 4k / 11k-char prompt p50; 8 at once p95; quiet tenant beside one flooding the queue | full pipeline: 29.9 ms; 35 / 94 / 255 ms; 144 ms; 49/50 shed. **No neural pipes + per-tenant share (ADR-012/013): 3.9 ms; 3.3 / 8.4 / 19.3 ms; 23.1 ms; 0/50 shed (48/50 with the share off), p95 ~410 ms behind the flood; one tenant's burst of 10: 0 shed, p95 29 ms** | < 80 ms | |
-| | HIT-L1 p95 | | < 15 ms | |
+| 2026-12-11 | HIT-L1 p95, gateway as its own uvicorn process, Redis 7 reached directly (bridge IP), real spaCy guardrails, 200 timed hits after 20 warm-up, 5 runs of the test alone (i7-1355U / WSL): median of run p95s (range); p50 median | **JSON 12.3 ms (11.0–18.6); SSE 14.0 ms (12.7–16.8)**; p50 9.8 / 10.8 ms. HTTP floor (`/healthz`) p95 5.5 ms. Through Docker's published port: JSON 21.7 / SSE 24.6 ms (one run). In a loaded full-suite run: 19.7 / 16.1 ms | < 15 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
-| | Miss overhead p95 | | < 60 ms | |
+| 2026-12-11 | MISS p95 vs an instant mock Ollama (whole request, so an upper bound on gateway overhead; same setup, 50 distinct prompts × 5 runs): median of run p95s; p50 median | 21.4 ms (19.5–22.0); 16.4 ms | < 60 ms | |
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-11 (T4.6, Phase 4 exit)
+- `tests/integration/test_phase4_exit.py` (12 tests, real Postgres 16 + Redis 7, real spaCy guardrails and Ollama client, scriptable mock Ollama on loopback): second identical request HIT-L1 (JSON and SSE, model called once); whitespace variants (spaces, newline, tab) hit; `max_tokens` 50/51 and two system prompts each miss, then hit; upstream truncate / drop / malformed JSON / `finish_reason=length`, each streamed and non-streamed, leave no `exact:` key (control: the same request then misses and is written); a client hang-up mid-stream frees the upstream within 1 s and is not cached; the OpenAI SDK (`AsyncOpenAI`) parses replayed JSON and SSE hits with the original content, `finish_reason` and usage.
+- Latency: first run in-process gave HIT-L1 p95 ~68 ms with MISS no slower: not the cache. Isolated it: a bare Starlette `/healthz` costs 48 ms when the timing client and uvicorn share one event loop (in or outside pytest), 2.3–2.5 ms across processes (asyncio or uvloop, curl or httpx). So timing now runs the gateway as its own uvicorn process (the Dockerfile's command, in an empty dir so `.env` is never read). That gave p95 ~22 ms; per-step timing showed ~5 sequential Redis round trips per hit at 0.78 ms each through Docker's port proxy (the test container's published port); with Redis on its bridge IP the same hit is ~12–14 ms. **Owner's choices:** measure with Redis reached directly (the Compose-network topology) and note the port-proxy cost for Phase 10 (deployment.md section 2: `--network host` or the dev `uv run` setup puts Redis behind the proxy, ~22 ms); judge the 15 ms target on the median p95 of 5 runs and assert only a 50 ms regression ceiling in the test, because one run's p95 ranges 11–21 ms on this laptop. Result: met, JSON median 12.3 ms, SSE 14.0 ms, little margin for SSE. With Redis direct, most of a hit's ~10 ms p50 is Python work per step (auth ~2.8 ms, rate gate, guards ~1.7 ms, L1 get, settle) and the ~4 ms HTTP floor, not Redis.
+- conftest: `redis_container` session fixture; `redis_url` (published port, unchanged for other tests) and `redis_direct_url` (bridge IP if routable, else None: the latency test then skips rather than timing the port proxy).
+- Integration 133 passed (one full run, random order); unit 1088 passed; ruff and `mypy --strict proxy/src/gateway` clean. No production code changed in T4.6.
 
 ### 2026-12-11 (T4.5)
 - `POST /admin/tenants/{id}/cache/flush` (`api/admin.py` `flush_cache`): `repo.increment_cache_ns` runs `UPDATE tenants SET cache_ns = cache_ns + 1 ... RETURNING` (one statement, never sets a value), then `_refresh_tenant_cache` overwrites `tenant:{id}` with the committed state, both under `_tenant_state_lock` like PATCH/PUT. Without the overwrite the request path keeps the old `cache_ns` from the cached tenant entry and serves flushed answers for up to 300 s (reviewer's note); a mutation run with the refresh removed fails 4 of the 6 new tests. Returns `TenantOut` (new `cache_ns`); unknown ID → 404; Redis unwritable after 3 attempts → 503 + `Retry-After` with a flush-specific message (`_refresh_tenant_cache` now takes the message). Old `exact:` keys are left to their TTL. Log line `admin_cache_flushed` with tenant ID and new ns only.

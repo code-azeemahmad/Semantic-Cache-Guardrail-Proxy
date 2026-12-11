@@ -62,7 +62,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T4.3 `cache/exact.py` with TTL and namespace; `cache/replay.py` (SSE + JSON)
 - [x] T4.4 Orchestrator v1 (auth → limits → guards → eligibility → L1 → upstream → write); `X-Cache`; bypass/refresh
 - [x] T4.5 `/admin/tenants/{id}/cache/flush`
-- [ ] T4.6 **(exit)** HIT-L1 p95 < 15 ms; whitespace variants match; max_tokens/system change misses; interrupted stream never cached; SDK parses replay
+- [x] T4.6 **(exit)** HIT-L1 p95 < 15 ms; whitespace variants match; max_tokens/system change misses; interrupted stream never cached; SDK parses replay
 
 ## Phase 5: Semantic cache L2 and mismatch guard (2 d)
 

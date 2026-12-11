@@ -2,9 +2,11 @@
 migrated per test. Skipped, not failed, when Docker is unavailable."""
 
 import asyncio
+import socket
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
@@ -33,7 +35,7 @@ def database_url() -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
-def redis_url() -> Iterator[str]:
+def redis_container() -> Iterator[Any]:
     try:
         from testcontainers.community.redis import RedisContainer
 
@@ -42,10 +44,33 @@ def redis_url() -> Iterator[str]:
     except Exception as exc:  # noqa: BLE001 - any Docker failure means "cannot run here"
         pytest.skip(f"Docker/Redis unavailable: {type(exc).__name__}")
     try:
-        host = container.get_container_host_ip()
-        yield f"redis://{host}:{container.get_exposed_port(6379)}/0"
+        yield container
     finally:
         container.stop()
+
+
+@pytest.fixture(scope="session")
+def redis_url(redis_container: Any) -> str:
+    """Through Docker's published port (the port proxy: ~0.8 ms per round trip on WSL)."""
+    host = redis_container.get_container_host_ip()
+    return f"redis://{host}:{redis_container.get_exposed_port(6379)}/0"
+
+
+@pytest.fixture(scope="session")
+def redis_direct_url(redis_container: Any) -> str | None:
+    """The container's bridge-network address, as a service on a Compose network reaches
+    Redis; None where it is not routable from here (e.g. Docker Desktop on macOS)."""
+    wrapped = redis_container.get_wrapped_container()
+    wrapped.reload()  # attrs are a snapshot from before the container started
+    networks = wrapped.attrs["NetworkSettings"].get("Networks") or {}
+    ip = next((n["IPAddress"] for n in networks.values() if n.get("IPAddress")), None)
+    if ip is None:
+        return None
+    try:
+        socket.create_connection((ip, 6379), timeout=0.5).close()
+    except OSError:
+        return None
+    return f"redis://{ip}:6379/0"
 
 
 def alembic_config(url: str) -> Config:

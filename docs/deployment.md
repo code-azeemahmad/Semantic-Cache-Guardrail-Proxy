@@ -17,6 +17,7 @@ Deploy on the PC that already runs the models; expose it through a free Cloudfla
 - Healthchecks on every service; `depends_on: condition: service_healthy`. Pin image versions.
 - Limits (starting point): Redis 600 MB, Qdrant 1 GB, Postgres 512 MB, proxy 1.5 GB.
 - Redis config: `maxmemory 512mb`, `maxmemory-policy volatile-lru`.
+- **Proxy networking (decide in Phase 10): keep Redis off Docker's port proxy.** An L1 hit makes ~5 sequential Redis round trips (key, tenant state, rate-limit script, L1 read, budget settle). Reached directly (a Compose network), HIT-L1 p95 is ~12–14 ms; through a published port (`127.0.0.1:6379`, what `--network host` or the dev setup's `uv run` uses) each round trip costs ~0.8 ms more and p95 is ~22 ms, over the 15 ms target (T4.6). If the proxy needs host networking to reach Ollama, measure HIT-L1 again or cut round trips on the hit path.
 
 Compose files: `deploy/compose.yaml` (stores + migrate), `deploy/compose.observability.yaml` (Prometheus, Grafana), `deploy/compose.prod.yaml` (restart policies, limits, no published ports, cloudflared).
 
