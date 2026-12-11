@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 4: Exact-match cache L1 |
-| Next task | T4.5 `/admin/tenants/{id}/cache/flush` (must overwrite `tenant:{id}` after the commit, under the tenant-state lock). Owner: ADR superseding ADR-002 (still open) |
+| Next task | T4.6 **(exit)** HIT-L1 p95 < 15 ms, whitespace/max_tokens/system cases, interrupted stream never cached, SDK parses replay. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -20,7 +20,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
-| 4 L1 cache | In progress | 2026-12-10 | | T4.1–T4.4 done; ADR-014 |
+| 4 L1 cache | In progress | 2026-12-10 | | T4.1–T4.5 done; ADR-014 |
 | 5 L2 cache | Not started | | | |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
@@ -50,6 +50,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-11 (T4.5)
+- `POST /admin/tenants/{id}/cache/flush` (`api/admin.py` `flush_cache`): `repo.increment_cache_ns` runs `UPDATE tenants SET cache_ns = cache_ns + 1 ... RETURNING` (one statement, never sets a value), then `_refresh_tenant_cache` overwrites `tenant:{id}` with the committed state, both under `_tenant_state_lock` like PATCH/PUT. Without the overwrite the request path keeps the old `cache_ns` from the cached tenant entry and serves flushed answers for up to 300 s (reviewer's note); a mutation run with the refresh removed fails 4 of the 6 new tests. Returns `TenantOut` (new `cache_ns`); unknown ID → 404; Redis unwritable after 3 attempts → 503 + `Retry-After` with a flush-specific message (`_refresh_tenant_cache` now takes the message). Old `exact:` keys are left to their TTL. Log line `admin_cache_flushed` with tenant ID and new ns only.
+- Tests: `tests/integration/test_cache_flush.py`, 7 (real Postgres 16 + Redis 7, fake model): HIT-L1 → flush → MISS then HIT-L1 under the new ns, other tenant still hits with its ns 1 in Redis and Postgres, model called once more; deterministic race (first refresh stalls after reading ns 2, second flush commits 3: 3 stays cached; fails with the lock removed); `tenant:{id}` equals the old entry with `cache_ns + 1`, TTL 295–300; 3 flushes → 2, 3, 4 in the response and the table; 5 concurrent flushes → 2…6 and 6 cached; unknown → 404; Redis down → 503, retry → 200 and the next request misses. `cache_ns` added to the log `SAFE_FIELDS` (it was dropped from `admin_cache_flushed`), with a unit test. Unit 1088 passed; integration admin + flush 36 passed; ruff and `mypy --strict proxy/src/gateway` clean.
+- Reviews: PII audit PASS (applied: `cache_ns` log field; api.md says a flush is not an erasure, old values stay until TTL and hold no PII). Tenant isolation PASS (applied: B's ns asserted unchanged, the deterministic lock test, database.md drift). Not done, for the owner: (1) the ordering guarantee relies on one process (ADR-001), same as PATCH/PUT; with more workers a monotonic Redis compare-and-set (or a `state_version` column) would be needed: an architecture change, so an ADR first; (2) pre-existing, low: `redis_json.get` deletes an invalid `tenant:` entry without checking it is still the same value, so in a narrow race with an old-format entry a stale SET NX fill could restore the old ns for up to 300 s (fix: compare-and-delete in Lua); (3) no test for a request-path fill racing the flush (SET NX already prevents it); (4) when L2 lands, the Qdrant filter must include `ns` and needs its own flush test.
 
 ### 2026-12-11 (T4.4)
 - `pipeline/orchestrator.py` (`run_chat`) now owns step order: model → rate limit → guards → eligibility → L1 lookup → upstream → output checks → L1 write → settle. `api/chat.py` is routes only; calling the model and the `Budget` moved to `api/upstream.py`, `app.state` getters to `api/app_state.py`; `pipeline/context.py` holds `RequestContext`, `CacheTarget`, `CacheStatus`. Everything after admission runs under one refund guard (`settle(0)` on any escape, no-op once settled).

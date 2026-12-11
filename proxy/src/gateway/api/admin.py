@@ -1,4 +1,4 @@
-"""Admin API: tenants, keys, policies (docs/api.md section 2).
+"""Admin API: tenants, keys, policies, cache flush (docs/api.md section 2).
 
 `Authorization: Bearer <ADMIN_TOKEN>`, compared with hmac.compare_digest; with no ADMIN_TOKEN
 configured every admin call is 401. Never routed through the public hostname (Phase 10).
@@ -217,7 +217,20 @@ def _tenant_state_lock(request: Request) -> asyncio.Lock:
     return lock
 
 
-async def _refresh_tenant_cache(request: Request, tenant_id: uuid.UUID) -> None:
+STALE_TENANT_STATE_MESSAGE = (
+    "tenant saved in the database but the tenant cache could not be refreshed; retry: "
+    "the old status and policy may apply for up to 300 seconds until this call succeeds"
+)
+STALE_CACHE_NS_MESSAGE = (
+    "cache flushed in the database but the tenant cache could not be refreshed; retry: "
+    "cached answers from before the flush may be served for up to 300 seconds until this "
+    "call succeeds"
+)
+
+
+async def _refresh_tenant_cache(
+    request: Request, tenant_id: uuid.UUID, message: str = STALE_TENANT_STATE_MESSAGE
+) -> None:
     """After the Postgres commit, overwrite `tenant:{id}` with the committed state, so the
     change applies on the next request (ADR-009). Re-read rather than built from the request
     body, so status and policy in the cache always come from one committed row pair."""
@@ -240,9 +253,7 @@ async def _refresh_tenant_cache(request: Request, tenant_id: uuid.UUID) -> None:
         write,
         event="admin_tenant_cache_unavailable",
         log_fields={"tenant_id": str(tenant_id)},
-        message="tenant saved in the database but the tenant cache could not be refreshed; "
-        "retry: "
-        "the old status and policy may apply for up to 300 seconds until this call succeeds",
+        message=message,
     )
 
 
@@ -285,3 +296,19 @@ async def replace_policy(request: Request, tenant_id: uuid.UUID, body: PolicyIn)
         await _refresh_tenant_cache(request, tenant_id)
     logger.info("admin_policy_replaced", tenant_id=str(tenant_id))
     return PolicyOut.model_validate(policy)
+
+
+@router.post("/tenants/{tenant_id}/cache/flush")
+async def flush_cache(request: Request, tenant_id: uuid.UUID) -> TenantOut:
+    """Increment `cache_ns`, then overwrite `tenant:{id}` under the tenant-state lock: the
+    request path reads `cache_ns` from that entry, so without the overwrite the old answers
+    would keep being served until it expires (300 s). Old `exact:` entries are left to their
+    TTL; nothing reads them under the new namespace. A retry after a 503 flushes again."""
+    async with _tenant_state_lock(request):
+        async with _sessions(request)() as session:
+            tenant = await repo.increment_cache_ns(session, tenant_id)
+        if tenant is None:
+            raise NotFoundError()
+        await _refresh_tenant_cache(request, tenant_id, STALE_CACHE_NS_MESSAGE)
+    logger.info("admin_cache_flushed", tenant_id=str(tenant_id), cache_ns=tenant.cache_ns)
+    return TenantOut.model_validate(tenant)

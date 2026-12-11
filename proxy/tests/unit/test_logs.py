@@ -3,6 +3,7 @@ import gc
 import io
 import json
 import logging
+import uuid
 from typing import Any
 
 import pytest
@@ -145,6 +146,12 @@ def test_sanitize_does_not_mutate_its_input() -> None:
 
 def test_safe_fields_include_the_ones_the_code_uses() -> None:
     assert {"request_id", "tenant_id", "error_class", "status", "response_started"} <= SAFE_FIELDS
+
+
+def test_cache_flush_log_keeps_the_new_namespace() -> None:
+    event = {"event": "admin_cache_flushed", "tenant_id": str(uuid.uuid4()), "cache_ns": 2}
+
+    assert sanitize(None, "info", event) == event
 
 
 # ---------- exceptions ----------

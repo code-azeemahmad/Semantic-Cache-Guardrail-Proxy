@@ -110,6 +110,20 @@ async def set_tenant_status(
     return tenant
 
 
+async def increment_cache_ns(session: AsyncSession, tenant_id: uuid.UUID) -> Tenant | None:
+    """Flush: `SET cache_ns = cache_ns + 1` in one statement (atomic under concurrent flushes;
+    never sets a value, docs/database.md). None if the tenant does not exist."""
+    tenant = await session.scalar(
+        update(Tenant)
+        .where(Tenant.id == tenant_id)
+        .values(cache_ns=Tenant.cache_ns + 1)
+        .returning(Tenant)
+        .execution_options(populate_existing=True)
+    )
+    await session.commit()
+    return tenant
+
+
 async def create_api_key(
     session: AsyncSession, tenant_id: uuid.UUID, name: str, key_hash: str, prefix: str
 ) -> ApiKey | None:

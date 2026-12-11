@@ -57,6 +57,7 @@ SAFE_FIELDS = frozenset(
         "model",
         "outcome",
         "cache_status",
+        "cache_ns",  # bounded int (tenant cache namespace)
         "similarity",
         "attempt",
         "breaker_state",
