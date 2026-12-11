@@ -11,7 +11,7 @@ The semantic cache is only worth having if it is measured. This document defines
 | Near-misses | ~150 pairs | Hand-written: numbers, negations, entities, comparatives, dates | **Decisive test** |
 | Domain paraphrases | ~50 pairs | Hand-written | Realistic hits |
 
-Stored under `eval/data/` with the seed recorded. Near-miss and paraphrase files are versioned; add a case with the `/mismatch-case` skill.
+Stored under `eval/data/` with the seed recorded. Near-miss and paraphrase files are versioned; add a case with the `/mismatch-case` skill. Seeded in T5.3 from the mismatch unit table: `near_misses.jsonl` (46) and `paraphrases.jsonl` (20), fields `a`, `b`, `label`, `category`, `source`; Phase 8 grows them to ~150 / ~50.
 
 ## 2. Threshold sweep (`eval/sweep.py`)
 

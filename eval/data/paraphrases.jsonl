@@ -1,0 +1,20 @@
+{"a": "Is the refund window 30 days?", "b": "Is the refund period thirty days?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "What is 1,000 times 2?", "b": "What is 1000 times 2?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Do you ship to Canada?", "b": "Do you deliver to Canada?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Who is Jane Smith?", "b": "tell me about jane smith", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "How do I reset my password?", "b": "How can I reset my password?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Why don't cats like water?", "b": "Why do cats not like water?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "What is the capital of France?", "b": "What's the capital of France?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Which is larger, 3.0 or 2.5?", "b": "Which is larger, 3 or 2.5?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Who came 2nd in the race?", "b": "Who came second in the race?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Is twenty-one a prime number?", "b": "Is 21 a prime number?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "I cannot log in", "b": "I can't log in", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "How long is ٣٠ days in hours?", "b": "How long is 30 days in hours?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "What is ONE plus TWO?", "b": "what is 1 plus 2?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Is the store open on Sunday?", "b": "Is the shop open on Sunday?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "What is 2 to the power of 10?", "b": "What is 2^10?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "What is 6 × 7?", "b": "What is 6 times 7?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Who is a well-known author?", "b": "Who is a well-known writer?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Is it 2.5 million users?", "b": "Is it 2500000 users?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "How do I get to the airport?", "b": "How can I get to the airport?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "Convert 5 celsius to fahrenheit", "b": "Change 5 celsius into fahrenheit", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}

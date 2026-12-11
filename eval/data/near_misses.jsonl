@@ -1,0 +1,46 @@
+{"a": "Is the refund window 30 days?", "b": "Is the refund window 60 days?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "What is 10 divided by 2?", "b": "What is 2 divided by 10?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "Is the refund window thirty days?", "b": "Is the refund window sixty days?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "What happened in 1969?", "b": "What happened in 1968?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "Convert 5.5 km to miles", "b": "Convert 5.25 km to miles", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "What is 2 to the power of 10?", "b": "What is 2 to the power of 100?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "Who finished second in the race?", "b": "Who finished third in the race?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "What is 3²?", "b": "What is 32?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "What is ½ of 10?", "b": "What is ¼ of 10?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "What is -5 + 3?", "b": "What is 5 + 3?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "Is twenty-one a prime?", "b": "Is twenty-two a prime?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "How many sides does a hexagon have?", "b": "How many sides do 2 hexagons have?", "label": "different", "category": "numbers", "source": "T5.3 unit table"}
+{"a": "What is 5 plus 3?", "b": "What is 5 minus 3?", "label": "different", "category": "arithmetic", "source": "T5.3 unit table"}
+{"a": "What is 10 divided by 2?", "b": "What is 10 times 2?", "label": "different", "category": "arithmetic", "source": "T5.3 unit table"}
+{"a": "What is 7 * 6?", "b": "What is 7 + 6?", "label": "different", "category": "arithmetic", "source": "T5.3 unit table"}
+{"a": "What is minus 5 plus 3?", "b": "What is 5 plus 3?", "label": "different", "category": "arithmetic", "source": "T5.3 unit table"}
+{"a": "Increase 50 by 10%", "b": "Increase 50 by 10", "label": "different", "category": "arithmetic", "source": "T5.3 unit table"}
+{"a": "What is 5 - 3 + 2?", "b": "What is 5 + 3 - 2?", "label": "different", "category": "arithmetic", "source": "T5.3 unit table"}
+{"a": "Can I return an item without a receipt?", "b": "Can I return an item with a receipt?", "label": "different", "category": "negation", "source": "T5.3 unit table"}
+{"a": "Is aspirin safe during pregnancy?", "b": "Is aspirin not safe during pregnancy?", "label": "different", "category": "negation", "source": "T5.3 unit table"}
+{"a": "Why don't cats like water?", "b": "Why do cats like water?", "label": "different", "category": "negation", "source": "T5.3 unit table"}
+{"a": "Which countries never had a king?", "b": "Which countries had a king?", "label": "different", "category": "negation", "source": "T5.3 unit table"}
+{"a": "List all fruits except apples", "b": "List all fruits and apples", "label": "different", "category": "negation", "source": "T5.3 unit table"}
+{"a": "I can't log in to my account", "b": "I can log in to my account", "label": "different", "category": "negation", "source": "T5.3 unit table"}
+{"a": "Is there no fee for transfers?", "b": "Is there a fee for transfers?", "label": "different", "category": "negation", "source": "T5.3 unit table"}
+{"a": "Which cities have more than 1 million people?", "b": "Which cities have less than 1 million people?", "label": "different", "category": "comparison", "source": "T5.3 unit table"}
+{"a": "What happened before the war?", "b": "What happened after the war?", "label": "different", "category": "comparison", "source": "T5.3 unit table"}
+{"a": "Is it dangerous above 30 degrees?", "b": "Is it dangerous below 30 degrees?", "label": "different", "category": "comparison", "source": "T5.3 unit table"}
+{"a": "Is gold > silver in price?", "b": "Is gold < silver in price?", "label": "different", "category": "comparison", "source": "T5.3 unit table"}
+{"a": "Are there fewer than 10 moons?", "b": "Are there more than 10 moons?", "label": "different", "category": "comparison", "source": "T5.3 unit table"}
+{"a": "Which is the largest planet?", "b": "Which is the smallest planet?", "label": "different", "category": "comparison", "source": "T5.3 unit table"}
+{"a": "What is the weather in Paris in March?", "b": "What is the weather in Paris in April?", "label": "different", "category": "time", "source": "T5.3 unit table"}
+{"a": "What is on TV on Monday?", "b": "What is on TV on Tuesday?", "label": "different", "category": "time", "source": "T5.3 unit table"}
+{"a": "What are the headlines today?", "b": "What are the headlines tomorrow?", "label": "different", "category": "time", "source": "T5.3 unit table"}
+{"a": "Who is Jane Smith?", "b": "Who is John Smith?", "label": "different", "category": "entities", "source": "T5.3 unit table"}
+{"a": "What is the capital of France?", "b": "What is the capital of Germany?", "label": "different", "category": "entities", "source": "T5.3 unit table"}
+{"a": "How far is 5 km?", "b": "How far is 5 miles?", "label": "different", "category": "entities", "source": "T5.3 unit table"}
+{"a": "How much is $5 in euros?", "b": "How much is £5 in euros?", "label": "different", "category": "entities", "source": "T5.3 unit table"}
+{"a": "What was Apple's revenue in 2020?", "b": "What was Microsoft's revenue in 2020?", "label": "different", "category": "entities", "source": "T5.3 unit table"}
+{"a": "Ann Lee beat Bo Chan", "b": "Bo Chan beat Ann Lee", "label": "different", "category": "entities", "source": "T5.3 unit table"}
+{"a": "Subtract 3 from 5", "b": "Add 3 to 5", "label": "different", "category": "arithmetic", "source": "T5.3 unit table"}
+{"a": "What is half of 10?", "b": "What is double 10?", "label": "different", "category": "arithmetic", "source": "T5.3 unit table"}
+{"a": "Is x ≠ 5 here?", "b": "Is x == 5 here?", "label": "different", "category": "arithmetic", "source": "T5.3 unit table"}
+{"a": "Convert 5 celsius to fahrenheit", "b": "Convert 5 fahrenheit to celsius", "label": "different", "category": "direction", "source": "T5.3 unit table"}
+{"a": "Translate hello from English to French", "b": "Translate hello from French to English", "label": "different", "category": "direction", "source": "T5.3 unit table"}
+{"a": "Is Paris bigger than London?", "b": "Is London bigger than Paris?", "label": "different", "category": "direction", "source": "T5.3 unit table"}

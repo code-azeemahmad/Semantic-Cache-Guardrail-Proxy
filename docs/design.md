@@ -54,12 +54,15 @@ L1 key hash = SHA-256 over canonical JSON (sorted keys, no spaces, ASCII escapes
 ## 5. Semantic cache decision
 
 1. **Candidates:** top 3 Qdrant results at or above `similarity_threshold` (cosine; start at 0.90 for nomic-embed-text, final value from Phase 8, [ADR-007](decisions/ADR-007-similarity-threshold.md)). Query filters: `tenant_id`, `model`, `system_hash`, `params_hash`, `ns`, `expires_at > now`.
-2. **Mismatch guard** (`cache/mismatch.py`, pure): reject a candidate if the normalized query and cached prompt differ in
-   - numbers, including number words;
-   - negation words: not, no, never, without, except, n't;
-   - comparison words: more, less, before, after, above, below;
-   - named entities: spaCy NER run on the query and the candidate's prompt only when an L2 candidate exists, never on the guard path ([ADR-012](decisions/ADR-012-tokenizer-only-pii-scan.md)); `mismatch.py` stays pure and receives them.
-   When extraction is uncertain, treat as a miss.
+2. **Mismatch guard** (`cache/mismatch.py`, pure, `check_mismatch(query, candidate, query_entities, candidate_entities) -> Mismatch(mismatch, reason)`): reject a candidate if the normalized query and the cached `prompt_norm` differ in, checked in this order (the first difference names the reason, a fixed label):
+   - `numbers`: the ordered sequence of numbers, digits and number words as values ("thirty" = 30, "1,000" = 1000, "2.5 million" = 2500000, "30.0" = 30), ordinals as their own kind ("2nd" = "second"), other numerals literally ("3²" ≠ "32", "½"); leading zeros kept;
+   - `arithmetic`: the ordered sequence of operators in words or symbols (plus/add/sum/+, minus/negative/subtract/difference/-, times/multiply/product/×/*, divided/divide/quotient/÷//, power/^, squared, cubed, percent/%, root, modulo, half, double/twice, triple, quarter, average, equals/=/==, ≠/!=); `-` and `/` count only between digits; "mean" left out (definition questions);
+   - `negation`: counts of not, no, never, without, except, nor, none, nothing, nobody, neither, nowhere ("n't" and "cannot" = not);
+   - `comparison`: the set of comparison words and symbols (more = greater, less = fewer, before/after, above/below, over/under, comparatives and superlatives such as larger/largest, max/min, `>`, `<`, `>=`/`≥`, `<=`/`≤`);
+   - `direction`: counts of (role, next word) for from, into (= to), than, versus/vs, and "to" only when the prompt converts or translates (from, convert, translate, change), articles skipped: "celsius to fahrenheit" ≠ "fahrenheit to celsius", "Paris bigger than London" ≠ the reverse;
+   - `time`: months (not "may", a verb), weekdays, today/tomorrow/yesterday/tonight, as a backstop for NER;
+   - `entities`: spaCy NER run on the query and the candidate's prompt only when an L2 candidate exists, never on the guard path ([ADR-012](decisions/ADR-012-tokenizer-only-pii-scan.md)); `mismatch.py` stays pure and receives them. Labels compared: PERSON, NORP, FAC, ORG, GPE, LOC, PRODUCT, EVENT, WORK_OF_ART, LAW, LANGUAGE, DATE, TIME, PERCENT, MONEY, QUANTITY (CARDINAL/ORDINAL are left to `numbers`). Every entity of either side must occur (casefolded, word-bounded) in both prompts and in the same order, so NER missing a lowercase name is not a miss, "John Smith" never matches "Jane Smith", and "Ann Lee beat Bo Chan" never matches the reverse.
+   When extraction is uncertain, treat as a miss (`uncertain`): entities not extracted (`None`: NER failed or timed out) or an empty prompt. A number too large to handle is `uncertain` too (the guard never raises). Strict on purpose; known costs measured in Phase 8: "one" as a pronoun, "second" as time, "times" in "how many times", "add" in "add a user", "over" as "finished". Not caught by a word-level guard: antonyms without a cue word ("increase" vs "decrease the price"), left to the threshold and the verifier. The result cannot be tested for truth (`bool()` raises): callers read `.mismatch` or unpack it.
 3. **Optional verifier** (`cache/verifier.py`): only when `threshold ≤ score < threshold + verify_band` and `verify_band > 0` (default 0.0, off). Ask `VERIFIER_MODEL` (qwen2.5:0.5b) whether both questions need the same answer, temperature 0, 1.5 s timeout; timeout = miss.
 4. Return the first surviving candidate, increment `hit_count`, backfill L1.
 

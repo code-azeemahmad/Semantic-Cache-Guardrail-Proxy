@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 5: Semantic cache L2 and mismatch guard |
-| Next task | T5.3 `cache/mismatch.py` (numbers incl. words, negations, comparators, entities); 40 unit cases. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T5.4 optional `cache/verifier.py` behind `verify_band > 0` (1.5 s timeout = miss). Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -21,7 +21,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
-| 5 L2 cache | In progress | 2026-12-11 | | T5.1, T5.2 done |
+| 5 L2 cache | In progress | 2026-12-11 | | T5.1–T5.3 done |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
@@ -52,6 +52,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | Backup restore tested | | before v1.0.0 | |
 
 ## Log
+
+### 2026-12-11 (T5.3)
+- `cache/mismatch.py` (pure): `check_mismatch(query, candidate, query_entities, candidate_entities) -> Mismatch(mismatch, reason)` (frozen, unpacks as a pair, rejects inconsistent pairs, `bool()` raises so nobody writes `if result:`); `MismatchReason` fixed labels `uncertain`, `numbers`, `arithmetic`, `negation`, `comparison`, `direction`, `time`, `entities`; `Entity(label, text)` (repr hides the text); `numbers(text)` exposed for tests and the eval. Rules in design.md section 5 step 2.
+- Beyond the spec, found by probing and the review: **arithmetic operators** in words and symbols ("minus 5 plus 3" vs "5 plus 3", "subtract 3 from 5" vs "add 3 to 5", "half of 10" vs "double 10", "≠" vs "=="); **number order** ("10 divided by 2" vs "2 divided by 10"); **direction** ("celsius to fahrenheit" vs the reverse, "from English to French" vs the reverse, "Paris bigger than London" vs the reverse); **entity order** ("Ann Lee beat Bo Chan" vs the reverse); non-decimal numerals literal ("3²" vs "32", the ADR-014 lesson); entity tolerance (an entity NER found on one side passes if its text occurs in the other prompt); "may" out of the months, "mean" out of the operators (both too common as verbs); an overflowing number is `uncertain`, so the guard never raises. Known gap, documented: antonyms without a cue word ("increase" vs "decrease").
+- Tests: `tests/unit/cache/test_mismatch.py`, 173: a 69-row table (49 near-misses with the expected reason: numbers 12, arithmetic 9, negation 7, comparison 6, direction 3, time 3, entities 6, uncertain 3; 20 paraphrases that must pass), rejection symmetric, identical prompts pass, 30 `numbers()` cases, negation forms, comparison synonyms and symbols, hyphens/slashes between words not operators, entity labels, word boundaries and order, overflow, `bool()` refused, reprs without prompt text, inputs unchanged, a 16k-character prompt under 0.2 s. `mismatch.py` coverage 100%.
+- Eval data seeded: `eval/data/near_misses.jsonl` (46) and `paraphrases.jsonl` (20) from the table (extraction-failure rows left out).
+- Reviews: tenant isolation PASS (applied: entity order, direction, operator words and equality symbols, `bool()` refused, antonym gap documented); PII audit PASS (applied: overflow → `uncertain`, reprs hide text; eval data and fixtures hold only placeholder names and public places).
+- For T5.5 (from the reviews): pass the same normalized query that is embedded and the candidate's stored `prompt_norm`; run NER on exactly those two strings with an NER-enabled pipeline (not the tokenizer-only PII one; reuse `SPACY_MODEL` with `ner` in a second pipeline or load it separately: ADR-012 left this to Phase 5, memory is tight), off the event loop and inside the L2 budget; on any NER failure or timeout pass `None`, never `[]` (an empty list can match); check candidates one by one in score order and serve the first that passes; treat `uncertain` like any mismatch; log and label only `reason.value`, never prompts, entities or `numbers()` output (numbers can be PII); wrap NER and the guard in the L2 try/except; a log-scan test through the mismatch path.
 
 ### 2026-12-11 (T5.2)
 - `cache/semantic.py`: `SemanticCache(client, dim)` with `ensure_collection()`, `search(tenant_id, ns, *, model, system_hash, params_hash, vector, threshold, now)` and `upsert(tenant_id, ns, digest, entry, vector, *, now, ttl_s)`; `connect(url)` (REST, 2 s, no version check: it makes a blocking request in a thread). Behaviour in database.md section 3. `SemanticEntry` (what the caller writes, frozen, extra fields rejected, empty answer rejected) and `StoredPayload` (validated on every read); `SemanticCandidate` (point ID, score, prompt_norm, answer, model, usage, created_at). Errors: `SemanticCacheUnavailableError` (fixed text, raised outside `except` so nothing is chained), `CollectionMismatchError`. Not wired in yet (T5.5); `hit_count` increments come with T5.5.
