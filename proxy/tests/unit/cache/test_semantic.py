@@ -611,3 +611,35 @@ async def test_uuid_subclass_cannot_choose_another_tenants_scope(cache: Semantic
     assert written == point_id(TENANT_A, 1, digest(1))
     assert [c.answer for c in await find(cache, tenant=TENANT_A)] == ["for A"]
     assert [c.answer for c in await find(cache, tenant=TENANT_B)] == ["for B"]
+
+
+# --- record_hit (T5.5) -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tenant", "pid", "hits", "error"),
+    [
+        ("x", uuid.uuid4(), 0, TypeError),
+        (TENANT_A, "not-a-uuid", 0, TypeError),
+        (TENANT_A, uuid.uuid4(), -1, ValueError),
+        (TENANT_A, uuid.uuid4(), True, ValueError),
+    ],
+)
+async def test_record_hit_checks_its_arguments(
+    cache: SemanticCache, tenant: Any, pid: Any, hits: Any, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        await cache.record_hit(tenant, 1, pid, hits)
+
+
+async def test_record_hit_failure_is_unavailable_and_unchained(
+    cache: SemanticCache, client: AsyncQdrantClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*args: object, **kwargs: object) -> None:
+        raise ResponseHandlingException(OSError(PROMPT))
+
+    monkeypatch.setattr(client, "set_payload", broken)
+
+    with pytest.raises(SemanticCacheUnavailableError) as info:
+        await cache.record_hit(TENANT_A, 1, uuid.uuid4(), 0)
+    assert info.value.__context__ is None

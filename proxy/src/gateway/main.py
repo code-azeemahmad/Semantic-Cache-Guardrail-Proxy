@@ -1,8 +1,9 @@
 """FastAPI app factory and lifespan.
 
 The lifespan owns the process-wide clients (docs/coding-standards.md section 4): the shared
-httpx.AsyncClient for Ollama, the Redis client and the Postgres engine (key lookup); Qdrant
-joins in Phase 5. Startup fails closed without API_KEY_PEPPER or DATABASE_URL.
+httpx.AsyncClient for Ollama, the Redis client, the Postgres engine (key lookup) and the
+Qdrant client (L2). Startup fails closed without API_KEY_PEPPER or DATABASE_URL; Qdrant down
+or a collection of another shape only leaves L2 off (ADR-015).
 """
 
 import asyncio
@@ -23,13 +24,18 @@ from gateway.auth.key_cache import RedisKeyCache
 from gateway.auth.key_directory import PostgresKeyDirectory
 from gateway.auth.lookup import Authenticator
 from gateway.auth.tenant_store import PostgresTenantDirectory, RedisTenantCache
+from gateway.cache.entities import EntityExtractorError, load_entity_extractor
 from gateway.cache.exact import ExactCache
+from gateway.cache.semantic import SemanticCache
+from gateway.cache.verifier import Verifier
 from gateway.config import Settings, get_settings
 from gateway.db.session import build_engine, build_sessionmaker
 from gateway.guardrails.pii import PiiDetectorError, shared_pii_detector
 from gateway.guardrails.runner import GuardRunner
 from gateway.logs import configure_logging
+from gateway.pipeline.l2 import SemanticLookup
 from gateway.providers.base import ModelProvider
+from gateway.providers.embeddings import OllamaEmbedder
 from gateway.providers.ollama import OllamaProvider
 from gateway.ratelimit.degraded import InMemoryRateLimiter
 from gateway.ratelimit.gate import RateLimitGate
@@ -99,6 +105,35 @@ async def build_guards(settings: Settings) -> GuardRunner:
     )
 
 
+async def build_semantic(
+    settings: Settings,
+    http_client: httpx.AsyncClient,
+    provider: ModelProvider,
+    stack: AsyncExitStack,
+) -> SemanticLookup:
+    """The L2 step: Qdrant client, embedder, NER (a second, NER-only copy of SPACY_MODEL,
+    loaded off the event loop) and the verifier on the provider itself (never the breaker).
+    Its closers go on `stack`. Not started: the lifespan calls `start()`."""
+    try:
+        entities = await asyncio.to_thread(load_entity_extractor, settings.spacy_model)
+    except EntityExtractorError:
+        raise StartupConfigError("SPACY_MODEL is not installed or failed to load") from None
+    stack.callback(entities.close)  # registered first: a later failure still frees the thread
+    timeout_s = settings.l2_timeout_ms / 1000
+    cache = SemanticCache.from_url(settings.qdrant_url, settings.embed_dim)
+    stack.push_async_callback(cache.close)
+    lookup = SemanticLookup(
+        cache,
+        OllamaEmbedder(http_client, settings.embed_model, settings.embed_dim, timeout_s),
+        entities,
+        Verifier(provider, settings.verifier_model),
+        timeout_s=timeout_s,
+        embedding_model=settings.embed_model,
+    )
+    stack.push_async_callback(lookup.close)  # first out: cancels a pending retry
+    return lookup
+
+
 def get_http_client(request: Request) -> httpx.AsyncClient:
     """Return the shared client; fails loudly if the lifespan did not run."""
     client = getattr(request.app.state, "http_client", None)
@@ -114,13 +149,15 @@ def create_app(
     rate_gate: RateLimitGate | None = None,
     guards: GuardRunner | None = None,
     exact_cache: ExactCache | None = None,
+    semantic: SemanticLookup | None = None,
 ) -> FastAPI:
     """Build the app; `provider`, `authenticator`, `rate_gate` and `guards` replace the real
     ones (tests, fakes). Without an injected authenticator the lifespan builds Redis, Postgres,
     the authenticator and (unless injected) the rate gate. Unless injected, the lifespan builds
     the guard runner on the process-wide PII detector (loaded once, then shared). The L1
     cache uses the lifespan's Redis; with an injected authenticator it is off unless
-    `exact_cache` is given."""
+    `exact_cache` is given. L2 likewise: built with the real stores, or `semantic` injected;
+    the lifespan starts it either way."""
     resolved = settings if settings is not None else get_settings()
     configure_logging(resolved)
 
@@ -158,6 +195,15 @@ def create_app(
                 app.state.provider = OllamaProvider(app.state.http_client)
             if guards is None:
                 app.state.guards = await build_guards(resolved)
+            if authenticator is None and semantic is None:
+                app.state.semantic = await build_semantic(
+                    resolved, app.state.http_client, app.state.provider, stack
+                )
+            l2 = getattr(app.state, "semantic", None)
+            if isinstance(l2, SemanticLookup):
+                if semantic is not None:
+                    stack.push_async_callback(l2.close)
+                await l2.start()  # never raises: L2 stays off and retries later
             yield
 
     app = FastAPI(title="Semantic Cache & Guardrail Proxy", lifespan=lifespan)
@@ -172,6 +218,8 @@ def create_app(
         app.state.guards = guards
     if exact_cache is not None:
         app.state.exact_cache = exact_cache
+    if semantic is not None:
+        app.state.semantic = semantic
     install_error_handlers(app)
     app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)

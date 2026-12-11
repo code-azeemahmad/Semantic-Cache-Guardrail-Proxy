@@ -112,13 +112,15 @@ class StoredPayload(SemanticEntry):
 
 @dataclass(frozen=True, slots=True)
 class SemanticCandidate:
-    point_id: uuid.UUID
+    point_id: uuid.UUID = field(repr=False)  # UUIDv5 of tenant, ns and prompt digest
     score: float
     prompt_norm: str = field(repr=False)
     answer: str = field(repr=False)
     model: str
     usage: CachedUsage
     created_at: int
+    hit_count: int
+    expires_at: int
 
 
 def _connect(url: str) -> AsyncQdrantClient:
@@ -289,6 +291,8 @@ class SemanticCache:
             model=payload.model,
             usage=payload.usage,
             created_at=payload.created_at,
+            hit_count=payload.hit_count,
+            expires_at=payload.expires_at,
         )
 
     async def upsert(
@@ -336,3 +340,33 @@ class SemanticCache:
         if failure:
             raise SemanticCacheUnavailableError("upsert")
         return pid
+
+    async def record_hit(
+        self, tenant_id: uuid.UUID, ns: int, candidate_id: uuid.UUID, hit_count: int
+    ) -> None:
+        """Set the point's `hit_count` to `hit_count + 1`. Approximate: Qdrant has no atomic
+        increment, so concurrent hits can be counted once. The point is selected by ID and
+        the tenant/ns filter, and only `hit_count` is written: the scope is never rewritten."""
+        check_scope(tenant_id, ns)
+        if not isinstance(candidate_id, uuid.UUID):
+            raise TypeError("candidate_id must be a uuid.UUID")
+        if isinstance(hit_count, bool) or not isinstance(hit_count, int) or hit_count < 0:
+            raise ValueError("hit_count must be a non-negative int")
+        selector = models.Filter(
+            must=[
+                models.HasIdCondition(has_id=[str(candidate_id)]),
+                models.FieldCondition(
+                    key="tenant_id", match=models.MatchValue(value=tenant_text(tenant_id))
+                ),
+                models.FieldCondition(key="ns", match=models.MatchValue(value=ns)),
+            ]
+        )
+        failure = False
+        try:
+            await self._client.set_payload(
+                COLLECTION, payload={"hit_count": hit_count + 1}, points=selector, wait=False
+            )
+        except _QDRANT_ERRORS:
+            failure = True
+        if failure:
+            raise SemanticCacheUnavailableError("record_hit")

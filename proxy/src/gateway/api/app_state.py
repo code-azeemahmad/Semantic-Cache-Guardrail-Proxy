@@ -5,6 +5,7 @@ from fastapi import Request
 from gateway.cache.exact import ExactCache
 from gateway.config import Settings
 from gateway.guardrails.runner import GuardRunner
+from gateway.pipeline.l2 import SemanticLookup
 from gateway.providers.base import ModelProvider
 from gateway.ratelimit.gate import RateLimitGate
 
@@ -41,3 +42,9 @@ def exact_cache(request: Request) -> ExactCache | None:
     """The L1 store, or None when the app runs without Redis (L1 is skipped)."""
     cache = getattr(request.app.state, "exact_cache", None)
     return cache if isinstance(cache, ExactCache) else None
+
+
+def semantic(request: Request) -> SemanticLookup | None:
+    """The L2 step, or None when the app runs without Qdrant (L2 is skipped)."""
+    lookup = getattr(request.app.state, "semantic", None)
+    return lookup if isinstance(lookup, SemanticLookup) else None

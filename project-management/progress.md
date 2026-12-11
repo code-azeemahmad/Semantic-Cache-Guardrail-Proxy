@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 5: Semantic cache L2 and mismatch guard |
-| Next task | T5.5 Orchestrator: L2 after L1 miss (250 ms), backfill L1, reuse vector on write. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T5.6 Tenant isolation tests L1 + L2; 1-second TTL test; Qdrant-stopped test. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -21,7 +21,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
-| 5 L2 cache | In progress | 2026-12-11 | | T5.1–T5.4 done |
+| 5 L2 cache | In progress | 2026-12-11 | | T5.1–T5.5 done |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
@@ -51,8 +51,19 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | | HIT-L2 p95 | | < 150 ms | |
 | 2026-12-11 | MISS p95 vs an instant mock Ollama (whole request, so an upper bound on gateway overhead; same setup, 50 distinct prompts × 5 runs): median of run p95s; p50 median | 21.4 ms (19.5–22.0); 16.4 ms | < 60 ms | |
 | | Backup restore tested | | before v1.0.0 | |
+| 2026-12-11 | L2 step on real nomic-embed-text + NER + Qdrant 1.20.3 (one stored entry per eval pair, verifier off) | threshold 0.90: paraphrases 12/20 hit, near-misses 0/46; 0.85: 15/20 and 1/46; lookup p50 ~55 ms, p95 58–103 ms | wrong hits 0; L2 step < 250 ms | T5.5 |
+| 2026-12-11 | NER-only `en_core_web_md` copy | +38 MB RSS (379 → 417 MB with the PII copy), 3.6 s load, ~6 ms per prompt pair | fits 3.6 GB VM | T5.5 |
 
 ## Log
+
+### 2026-12-11 (T5.5)
+- Owner decisions (ADR-015): the verifier gets its own 1.5 s after the 250 ms L2 step, at most one per request and one at a time (busy → miss); Qdrant down or a collection mismatch at startup leaves L2 off with a retry at most every 30 s; NER from a second, NER-only copy of `SPACY_MODEL`.
+- `pipeline/l2.py`: `SemanticLookup.lookup(scope, read, now) -> L2Result(hit, vector, outcome)` (embed → search → NER once over query and candidates → mismatch guard in score order, under one `L2_TIMEOUT_MS`; then the optional verifier); `write` (upsert with the step-8 vector, never raises); `record_hit`; `start` (never raises). Fixed outcome labels in `l2_lookup` (`hit`, `hit:verified`, `no_candidate`, `mismatch:<reason>`, `verify:<outcome>`, `verify:busy`, `not_read`, `unavailable`, `timeout`, `error`) with the rounded similarity.
+- `cache/entities.py`: `load_entity_extractor` (every component but `ner` excluded, warm-up), `extract` on its own single thread; a cancelled waiter's queued job is dropped. `cache/semantic.py`: `SemanticCandidate.hit_count`, `record_hit` (ID + tenant/ns filter, only `hit_count` written).
+- Orchestrator: L2 after an L1 miss for eligible requests of a `semantic_enabled` tenant (`refresh` embeds without searching); an L2 hit replays like L1 with `X-Cache: HIT-L2`, charged the stored usage, then (background) `hit_count` and the L1 backfill under the request's own key; on a miss the write goes to L1 then L2 with the same vector (one embedding per request). `create_app(semantic=...)`; the lifespan builds L2 with the real stores and starts it either way.
+- Tests: `tests/unit/pipeline/test_l2.py` 44, `tests/unit/cache/test_entities.py` 8, `tests/unit/api/test_chat_l2.py` 27, `test_semantic.py` +5. Unit suite 1514 passed.
+- Reviews: tenant isolation PASS (applied: AT-3 for L2 over the endpoint with 100 prompts and a spoofed `X-Tenant-Id`, flush test; noted: the shared verifier slot and NER thread let one tenant lower another's L2 hit rate, no data crosses). PII audit FAIL → fixed: a tenant with `pii_mode=off` (prompts never scanned) would have had raw prompts stored in Qdrant `prompt_norm`; L2 is now off for such tenants (ADR-015), with tests that PII prompts in any mode and unwritable answers never reach Qdrant; `start()` never raises; reprs hide point IDs. Reliability PASS (applied: `ensure_collection` retried in one background task instead of inside a request's 250 ms; a Qdrant failure after start turns L2 off until a retry passes; NER skipped above 2,000 characters; L1 backfill TTL capped by the L2 entry's remaining life; NER pool freed if startup fails later; Qdrant search failure → 200 MISS test).
+- Not done here: breaker/queue skip for the verifier and passing it the unwrapped provider (Phase 6, no breaker yet); a lifespan test with Qdrant unreachable (needs the integration stack, T5.6); embed latency under generation load; a whole-pipeline AT-3 run (T5.6/T5.7).
 
 ### 2026-12-11 (T5.4)
 - `cache/verifier.py`: `should_verify(score, threshold, verify_band)` (band > 0, `threshold ≤ score < threshold + band` with a 1e-6 tolerance: 0.90 + 0.05 is 0.9500000000000001 in floats and Qdrant scores are float32, both found by the tests); `build_request` (system prompt asking for one word, both questions as ASCII JSON strings with `<>[]` also escaped, so no raw line separator, lone surrogate or chat-template token reaches the model and httpx can always encode the body, temperature 0, seed 0, `max_tokens` 3); `parse_verdict` (first word YES/NO, any case); `Verifier(provider, model, timeout_s=1.5).verify(query, candidate) -> VerifyOutcome` (`same` accepted; `different`, `unparsable`, `timeout`, `error`, `too_long`, `empty` are misses). Never raises except cancellation; calls the provider directly (not the Phase 6 router), so no breaker effect. Not wired in (T5.5).

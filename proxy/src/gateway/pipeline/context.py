@@ -7,6 +7,7 @@ from enum import StrEnum
 
 from gateway.api.upstream import Budget
 from gateway.cache.exact import ExactCache
+from gateway.pipeline.l2 import L2Scope
 
 
 class CacheStatus(StrEnum):
@@ -14,6 +15,7 @@ class CacheStatus(StrEnum):
     the `X-Cache` value (api.md)."""
 
     HIT_L1 = "hit_l1"
+    HIT_L2 = "hit_l2"
     MISS = "miss"
     BYPASS = "bypass"
     INELIGIBLE = "ineligible"
@@ -46,4 +48,5 @@ class RequestContext:
     budget: Budget
     cache: CacheTarget | None  # None: the cache is neither read nor written
     read_cache: bool  # False for `cache=refresh`: skip the read, still write
+    semantic: L2Scope | None  # None: L2 is neither read nor written
     status: CacheStatus  # MISS until a hit replaces it

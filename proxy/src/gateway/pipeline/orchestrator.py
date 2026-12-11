@@ -3,12 +3,14 @@
 The only module that knows step order. Steps 2-3 (authentication, tenant state) run before
 it as the /v1 router dependency, which leaves the `Principal` on `request.state`: the only
 source of tenant, cache namespace and policy. Then: model → rate limit → input guardrails →
-eligibility → L1 lookup → upstream → output checks → L1 write → settle.
+eligibility → L1 lookup → L2 lookup → upstream → output checks → L1 + L2 write → settle.
 
-L1 is best effort: Redis errors on read or write are logged by class and the request goes
-on to the model (FM-2). The write happens after the answer is delivered (non-stream: a
-background task; stream: the relay's finish hook), so its output PII scan adds no latency.
-Answers and digests are never logged.
+Both caches are best effort: Redis or Qdrant errors are logged by class and the request goes
+on to the model (FM-1, FM-2, FM-9). L2 runs only for a tenant with `semantic_enabled`; its
+one embedding is reused by the write. An L2 hit is replayed like an L1 hit and backfilled
+into L1 after the response. Writes happen after the answer is delivered (non-stream: a
+background task; stream: the relay's finish hook), so the output PII scan adds no latency.
+Prompts, answers and digests are never logged.
 """
 
 import time
@@ -32,13 +34,15 @@ from gateway.api.upstream import (
 )
 from gateway.auth.lookup import Principal
 from gateway.cache.exact import CachedAnswer, CachedUsage, CacheUnavailableError
-from gateway.cache.keys import cache_key
+from gateway.cache.keys import cache_key, normalize_text
 from gateway.cache.replay import completion_json as replay_json
 from gateway.cache.replay import replay_events
+from gateway.cache.semantic import SemanticCandidate
 from gateway.guardrails.output import check_answer
 from gateway.guardrails.runner import GuardRunner, raise_if_blocked
 from gateway.pipeline.context import CacheStatus, CacheTarget, RequestContext
 from gateway.pipeline.eligibility import Eligibility, IneligibleReason, check_eligibility
+from gateway.pipeline.l2 import L2Scope, SemanticLookup
 from gateway.providers.base import Usage
 from gateway.providers.models import resolve_model
 from gateway.ratelimit.limiter import Decision
@@ -48,6 +52,8 @@ logger = structlog.get_logger(__name__)
 
 CACHE_CONTROL_HEADER = "x-cache-control"
 BYPASS = "bypass"
+
+L2Write = Callable[[CachedAnswer], Awaitable[None]]
 
 
 def _now_ms() -> int:
@@ -96,10 +102,20 @@ async def _admitted(
         headers["X-Guardrail"] = outcome.header
         # "/" not ",": the log filter's SAFE_VALUE allows no commas
         logger.info("guardrail_applied", guardrail="/".join(outcome.labels))
-    ctx = _context(request, body, principal, model, eligibility, headers, budget)
+    semantic = app_state.semantic(request)
+    ctx = _context(request, body, principal, model, eligibility, headers, budget, semantic)
     hit = await _lookup(ctx.cache) if ctx.read_cache and ctx.cache is not None else None
     if hit is not None:
-        return await _replay(ctx, body, hit)
+        return await _replay(ctx, body, hit, CacheStatus.HIT_L1)
+    l2_write: L2Write | None = None
+    if semantic is not None and ctx.semantic is not None:
+        found = await semantic.lookup(ctx.semantic, read=ctx.read_cache, now=int(time.time()))
+        if found.hit is not None:
+            entry = _from_l2(found.hit)
+            backfill = BackgroundTask(_backfill, ctx, semantic, found.hit, entry)
+            return await _replay(ctx, body, entry, CacheStatus.HIT_L2, backfill)
+        if found.vector is not None:
+            l2_write = _l2_writer(semantic, ctx.semantic, found.vector)
     structlog.contextvars.bind_contextvars(cache_status=ctx.status.value)
     outgoing = body.model_copy(update={"messages": list(outcome.messages)})  # redacted
     if body.stream:
@@ -112,9 +128,9 @@ async def _admitted(
             ctx.request_id,
             _with_status(ctx),
             budget,
-            on_complete=_stream_writer(ctx, guards),
+            on_complete=_stream_writer(ctx, guards, l2_write),
         )
-    return await _answer(request, ctx, outgoing, guards)
+    return await _answer(request, ctx, outgoing, guards, l2_write)
 
 
 def _context(
@@ -125,19 +141,35 @@ def _context(
     eligibility: Eligibility,
     headers: dict[str, str],
     budget: Budget,
+    semantic: SemanticLookup | None,
 ) -> RequestContext:
     request_id = getattr(request.state, "request_id", None)
     store = app_state.exact_cache(request)
     target = None
+    scope = None
     if eligibility.eligible and store is not None:
+        key = cache_key(body, model)
+        policy = principal.policy
         target = CacheTarget(
             store=store,
             tenant_id=principal.tenant_id,
             ns=principal.cache_ns,
-            digest=cache_key(body, model).digest,
-            ttl_s=principal.policy.exact_ttl_seconds,
+            digest=key.digest,
+            ttl_s=policy.exact_ttl_seconds,
             model=model,
         )
+        # pii_mode=off: the prompt was never scanned, and L2 stores it as text (ADR-015)
+        if semantic is not None and policy.semantic_enabled and policy.pii_mode != "off":
+            scope = L2Scope(
+                tenant_id=principal.tenant_id,
+                ns=principal.cache_ns,
+                model=model,
+                key=key,
+                prompt_norm=_user_prompt(body),
+                threshold=policy.similarity_threshold,
+                verify_band=policy.verify_band,
+                ttl_s=policy.semantic_ttl_seconds,
+            )
     return RequestContext(
         request_id=request_id,
         completion_id="chatcmpl-" + (request_id or str(uuid.uuid4())).replace("-", ""),
@@ -147,8 +179,15 @@ def _context(
         budget=budget,
         cache=target,
         read_cache=target is not None and body.cache == "default",
+        semantic=scope,
         status=_status(eligibility),
     )
+
+
+def _user_prompt(body: ChatCompletionRequest) -> str:
+    """The normalized single user message (eligibility guarantees exactly one, and no PII:
+    raw PII is never embedded, ADR-005). The system message is in the key's system hash."""
+    return normalize_text(next(m.content for m in body.messages if m.role == "user"))
 
 
 def _status(eligibility: Eligibility) -> CacheStatus:
@@ -172,15 +211,23 @@ async def _lookup(target: CacheTarget) -> CachedAnswer | None:
         return None
 
 
-async def _replay(ctx: RequestContext, body: ChatCompletionRequest, hit: CachedAnswer) -> Response:
+async def _replay(
+    ctx: RequestContext,
+    body: ChatCompletionRequest,
+    hit: CachedAnswer,
+    status: CacheStatus,
+    background: BackgroundTask | None = None,
+) -> Response:
     """A hit is charged its stored usage (design section 8) and replayed without delay."""
-    structlog.contextvars.bind_contextvars(cache_status=CacheStatus.HIT_L1.value)
+    structlog.contextvars.bind_contextvars(cache_status=status.value)
     await ctx.budget.settle(hit.usage.prompt_tokens + hit.usage.completion_tokens)
-    headers = _with_status(ctx, CacheStatus.HIT_L1)
+    headers = _with_status(ctx, status)
     created = int(time.time())
     if not body.stream:
         return JSONResponse(
-            replay_json(hit, ctx.completion_id, ctx.model, created), headers=headers
+            replay_json(hit, ctx.completion_id, ctx.model, created),
+            headers=headers,
+            background=background,
         )
     include_usage = sse.wants_usage(body)
 
@@ -191,12 +238,63 @@ async def _replay(ctx: RequestContext, body: ChatCompletionRequest, hit: CachedA
             yield event
 
     return StreamingResponse(
-        events(), media_type="text/event-stream", headers={**STREAM_HEADERS, **headers}
+        events(),
+        media_type="text/event-stream",
+        headers={**STREAM_HEADERS, **headers},
+        background=background,
     )
 
 
+def _from_l2(hit: SemanticCandidate) -> CachedAnswer:
+    return CachedAnswer(
+        answer=hit.answer, model=hit.model, usage=hit.usage, created_at=hit.created_at
+    )
+
+
+async def _backfill(
+    ctx: RequestContext, semantic: SemanticLookup, hit: SemanticCandidate, entry: CachedAnswer
+) -> None:
+    """After an L2 hit is delivered: count the hit and store the answer under this request's
+    own L1 key, so a repeat is an L1 hit. Never raises."""
+    if ctx.semantic is not None:
+        await semantic.record_hit(ctx.semantic, hit)
+    if ctx.cache is not None:  # never outlive the L2 entry it came from
+        ttl_s = min(ctx.cache.ttl_s, hit.expires_at - int(time.time()))
+        if ttl_s >= 1:
+            await _put_l1(ctx.cache, entry, ttl_s)
+
+
+def _l2_writer(semantic: SemanticLookup, scope: L2Scope, vector: tuple[float, ...]) -> L2Write:
+    async def write(entry: CachedAnswer) -> None:
+        await semantic.write(
+            scope,
+            vector,
+            answer=entry.answer,
+            usage=entry.usage,
+            created_at=entry.created_at,
+            now=int(time.time()),
+        )
+
+    return write
+
+
+async def _put_l1(target: CacheTarget, entry: CachedAnswer, ttl_s: int | None = None) -> None:
+    """Never raises: the answer was already delivered."""
+    ttl = target.ttl_s if ttl_s is None else ttl_s
+    try:
+        await target.store.put(target.tenant_id, target.ns, target.digest, entry, ttl)
+    except CacheUnavailableError as exc:
+        logger.warning("cache_unavailable", error_class=type(exc.__cause__ or exc).__name__)
+    except Exception as exc:  # e.g. a ValidationError, whose text holds the answer: class only
+        logger.error("cache_write_failed", error_class=type(exc).__name__)
+
+
 async def _answer(
-    request: Request, ctx: RequestContext, outgoing: ChatCompletionRequest, guards: GuardRunner
+    request: Request,
+    ctx: RequestContext,
+    outgoing: ChatCompletionRequest,
+    guards: GuardRunner,
+    l2_write: L2Write | None,
 ) -> Response:
     """Non-stream miss: call the model, settle, answer; the cache write runs afterwards."""
     try:
@@ -208,7 +306,9 @@ async def _answer(
         await ctx.budget.settle_cancelled()
         return client_closed()  # a disconnect is never cached
     await ctx.budget.settle_result(result)
-    write = BackgroundTask(_write, ctx, guards, result.content, result.finish_reason, result.usage)
+    write = BackgroundTask(
+        _write, ctx, guards, result.content, result.finish_reason, result.usage, l2_write
+    )
     return JSONResponse(
         completion_json(result, ctx.completion_id, ctx.model),
         headers=_with_status(ctx),
@@ -216,10 +316,12 @@ async def _answer(
     )
 
 
-def _stream_writer(ctx: RequestContext, guards: GuardRunner) -> Callable[[Relay], Awaitable[None]]:
+def _stream_writer(
+    ctx: RequestContext, guards: GuardRunner, l2_write: L2Write | None
+) -> Callable[[Relay], Awaitable[None]]:
     async def write(relay: Relay) -> None:
         if relay.completed and not relay.client_gone:  # partial or abandoned: never cached
-            await _write(ctx, guards, relay.answer, relay.finish_reason, relay.usage)
+            await _write(ctx, guards, relay.answer, relay.finish_reason, relay.usage, l2_write)
 
     return write
 
@@ -230,9 +332,10 @@ async def _write(
     answer: str,
     finish_reason: str | None,
     usage: Usage | None,
+    l2_write: L2Write | None = None,
 ) -> None:
-    """Steps 12-13: write only a complete, non-empty, non-refusal answer without PII.
-    Never raises: the answer was already delivered."""
+    """Steps 12-13: write only a complete, non-empty, non-refusal answer without PII, to L1
+    and (with the step-8 vector) L2. Never raises: the answer was already delivered."""
     target = ctx.cache
     if target is None:
         return
@@ -251,11 +354,12 @@ async def _write(
             ),
             created_at=int(time.time()),
         )
-        await target.store.put(target.tenant_id, target.ns, target.digest, entry, target.ttl_s)
-    except CacheUnavailableError as exc:
-        logger.warning("cache_unavailable", error_class=type(exc.__cause__ or exc).__name__)
     except Exception as exc:  # e.g. a ValidationError, whose text holds the answer: class only
         logger.error("cache_write_failed", error_class=type(exc).__name__)
+        return
+    await _put_l1(target, entry)
+    if l2_write is not None:
+        await l2_write(entry)  # never raises
 
 
 def _skip_reason(answer: str, finish_reason: str | None, usage: Usage | None) -> str | None:

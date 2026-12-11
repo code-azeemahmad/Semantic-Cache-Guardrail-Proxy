@@ -20,6 +20,7 @@ Architecture Decision Records (half a page each) and the open decisions that nee
 | [ADR-012](ADR-012-tokenizer-only-pii-scan.md) | Scan for PII without spaCy's neural components; NER moves to the mismatch guard | Accepted |
 | [ADR-013](ADR-013-per-tenant-pii-queue-share.md) | Give each tenant at most half the PII scan queue | Accepted |
 | [ADR-014](ADR-014-cache-key-nfc-all-messages.md) | Cache keys use NFC and hash every message with its role | Accepted |
+| [ADR-015](ADR-015-l2-budget-startup-and-ner.md) | The L2 verifier gets its own deadline; L2 starts off on failure; NER from a second SPACY_MODEL copy | Accepted |
 
 Other choices fixed by the plan and documented in place rather than as ADRs: model assignments ([tech-stack.md](../tech-stack.md)), cache key includes sampling parameters ([design.md §4](../design.md#4-cache-keys)), Cloudflare Tunnel for edge/TLS ([deployment.md](../deployment.md)), Grafana before a custom UI ([roadmap.md](../roadmap.md)). Promote any of them to an ADR if it is ever challenged.
 
