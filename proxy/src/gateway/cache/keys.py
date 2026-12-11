@@ -83,20 +83,36 @@ def cache_key(request: ChatCompletionRequest, model: str) -> CacheKey:
     )
 
 
-def exact_key(tenant_id: uuid.UUID, ns: int, digest: str) -> str:
-    """Redis key of an L1 entry (docs/database.md section 2).
+def check_scope(tenant_id: uuid.UUID, ns: int) -> None:
+    """Runtime check of a cache scope, shared by L1 keys and every L2 query and write.
 
-    Checked at runtime, not only typed: a string tenant such as "x:9" or a bool namespace
-    would change the key layout and could land in another tenant's entries."""
+    Checked, not only typed: a string tenant such as "x:9" or a bool namespace would change
+    the key layout or the Qdrant filter and could land in another tenant's entries."""
     if not isinstance(tenant_id, uuid.UUID):
         raise TypeError("tenant_id must be a uuid.UUID")
     if isinstance(ns, bool) or not isinstance(ns, int):
         raise TypeError("cache namespace must be an int")
     if ns < 1:
         raise ValueError("cache namespace must be at least 1")
-    if not _DIGEST.fullmatch(digest):
+
+
+def tenant_text(tenant_id: uuid.UUID) -> str:
+    """Canonical text of a checked tenant ID, rebuilt from its integer: a UUID subclass (e.g.
+    asyncpg's) is accepted, but its own `__str__` never shapes a key or a filter."""
+    return str(uuid.UUID(int=tenant_id.int))
+
+
+def is_digest(value: object) -> bool:
+    """True for a 64-character lowercase hex SHA-256 digest."""
+    return isinstance(value, str) and _DIGEST.fullmatch(value) is not None
+
+
+def exact_key(tenant_id: uuid.UUID, ns: int, digest: str) -> str:
+    """Redis key of an L1 entry (docs/database.md section 2)."""
+    check_scope(tenant_id, ns)
+    if not is_digest(digest):
         raise ValueError("digest must be 64 lowercase hex characters")
-    return f"exact:{tenant_id}:{ns}:{digest}"
+    return f"exact:{tenant_text(tenant_id)}:{ns}:{digest}"
 
 
 def point_id(tenant_id: uuid.UUID, ns: int, digest: str) -> uuid.UUID:

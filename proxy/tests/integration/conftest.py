@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 POSTGRES_IMAGE = "postgres:16.16"  # same tag as deploy/compose.yaml
 REDIS_IMAGE = "redis:7.4.12"  # same tag as deploy/compose.yaml
+QDRANT_IMAGE = "qdrant/qdrant:v1.20.3"  # same tag as deploy/compose.yaml
 ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
 
 
@@ -45,6 +46,21 @@ def redis_container() -> Iterator[Any]:
         pytest.skip(f"Docker/Redis unavailable: {type(exc).__name__}")
     try:
         yield container
+    finally:
+        container.stop()
+
+
+@pytest.fixture(scope="session")
+def qdrant_url() -> Iterator[str]:
+    try:
+        from testcontainers.community.qdrant import QdrantContainer
+
+        container = QdrantContainer(QDRANT_IMAGE)
+        container.start()
+    except Exception as exc:  # noqa: BLE001 - any Docker failure means "cannot run here"
+        pytest.skip(f"Docker/Qdrant unavailable: {type(exc).__name__}")
+    try:
+        yield f"http://{container.get_container_host_ip()}:{container.exposed_rest_port}"
     finally:
         container.stop()
 

@@ -111,7 +111,8 @@ Rules:
 - Qdrant has no TTL: every query filters `expires_at > now`; the scheduler deletes expired points every 15 min with a filter-based delete. Cleanup never replaces the retrieval-time check.
 - Every search includes the tenant filter in the query. Never retrieve globally and filter in Python.
 - Only prompts and answers that passed the storage policy are stored; PII requests never reach Qdrant.
-- `ensure_collection()` runs at startup and validates the embedding dimension.
+- `ensure_collection()` (`cache/semantic.py`, T5.2) runs at startup: creates the collection (cosine, `EMBED_DIM`, HNSW `m: 0` / `payload_m: 16`) if missing, accepts losing a creation race (409), and (re)creates the six payload indexes (idempotent). An existing collection with another size, distance or named vectors raises `CollectionMismatchError` and is never used or changed. Whether startup then fails or runs without L2 is decided when it is wired in (T5.5).
+- `search(tenant_id, ns, *, model, key: CacheKey, ...)` and `upsert(tenant_id, ns, key: CacheKey, entry, vector, ...)` take the digest and both filter hashes from one `keys.cache_key()` result, so a point can never sit at one request's ID with another's scope. `search()` filters tenant, `ns`, `model`, `system_hash` (`""` without a system message), `params_hash` and `expires_at > now` in the query (limit 3, `score_threshold`), then validates every returned payload and drops any point that is malformed or whose stored scope differs from the query (defense in depth; never served). `upsert()` writes at `point_id(tenant, ns, digest)` with `expires_at = now + ttl`, `hit_count` 0, waits for the write. Scope, hashes, vector (size, finite, non-zero), threshold, `now` and TTL are checked at runtime.
 - Changing the embedding model, dimension or preprocessing → new collection (`semantic_cache_v2`) and a new sweep.
 
 ## 4. Retention and backups

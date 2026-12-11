@@ -27,9 +27,9 @@ The gateway adds privacy and safety **controls**. It reduces risk; it does not g
 
 1. `tenant_id` is derived only from the authenticated key; any tenant field in the body is ignored for scoping.
 2. Every Redis key that holds tenant data includes the tenant.
-3. Only `cache/semantic.py` imports `qdrant_client`; every function there takes `tenant_id` as a required argument and adds it to the query filter.
-4. Never search globally and filter in application code.
-5. Tests: tenant B never gets tenant A's answer on L1 or L2 over 100 randomized prompts (AT-3); tenant-ID spoofing in body/headers has no effect.
+3. Only `cache/semantic.py` imports `qdrant_client`; every function there that reads or writes points takes `tenant_id` as a required argument and adds it to the query filter. `SemanticCache` owns its client (`SemanticCache.from_url`); the app keeps that object, never the raw client, so no other module can query without the filter. The only tenant-less operations allowed: creating or checking the collection and its indexes (`ensure_collection`), closing the client, and (Phase 7 scheduler) deleting expired points filtered on `expires_at` alone, taking no caller input. Tenant IDs are written and filtered as canonical text rebuilt from the UUID's integer (`keys.tenant_text`), so a UUID subclass's `__str__` cannot choose the scope.
+4. Never search globally and filter in application code. Each L2 result is still checked against the query's scope after the search and dropped if it differs (defense in depth, not a substitute for the filter).
+5. Tests: tenant B never gets tenant A's answer on L1 or L2 over 100 randomized prompts (AT-3); tenant-ID spoofing in body/headers has no effect. The scope must be in the Qdrant query, not only re-checked: `test_semantic.py` captures the filter sent and has a case where another tenant's closer points would fill a global top 3 (fails when the filter is dropped).
 
 The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subagent enforce rules 3–4 during development.
 
