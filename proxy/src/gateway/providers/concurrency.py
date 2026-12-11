@@ -1,0 +1,94 @@
+"""Admission limiter in front of the model (docs/design.md step 9, failure mode FM-7).
+
+At most `max_inflight` upstream calls run at once (matching Ollama's own parallelism, so
+requests wait here and not inside Ollama), and at most `max_queue` more wait, each for at
+most `queue_timeout_s`. A caller that finds the queue full, or waits too long, gets 503
+`overloaded` with `Retry-After`; nothing has reached the model by then.
+
+`acquire()` returns a `Slot` that must be released exactly once on every exit of the call it
+guards (the release is idempotent). A caller cancelled while waiting leaves the queue and
+never holds a slot. Waiters are served in arrival order.
+"""
+
+import asyncio
+from types import TracebackType
+from typing import Self
+
+import structlog
+
+from gateway.api.errors import OverloadedError
+
+logger = structlog.get_logger(__name__)
+
+ADMISSION_RETRY_AFTER_S = 5
+
+
+class Slot:
+    """One running call's place; release it when the call ends, however it ends."""
+
+    def __init__(self, limiter: "AdmissionLimiter") -> None:
+        self._limiter: AdmissionLimiter | None = limiter
+
+    def release(self) -> None:
+        limiter, self._limiter = self._limiter, None
+        if limiter is not None:
+            limiter.release_slot()
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.release()
+
+
+class AdmissionLimiter:
+    def __init__(self, max_inflight: int, max_queue: int, queue_timeout_s: float) -> None:
+        if max_inflight < 1 or max_queue < 1 or queue_timeout_s <= 0:
+            raise ValueError("limits must be positive")
+        self._max_queue = max_queue
+        self._queue_timeout_s = queue_timeout_s
+        self._semaphore = asyncio.Semaphore(max_inflight)
+        self._inflight = 0
+        self._waiting = 0
+
+    @property
+    def inflight(self) -> int:
+        return self._inflight
+
+    @property
+    def waiting(self) -> int:
+        """Callers queued for a slot (a gauge for Phase 7; the verifier skips when above 0)."""
+        return self._waiting
+
+    def _reject(self, reason: str) -> OverloadedError:
+        logger.info("admission_rejected", reason=reason)
+        return OverloadedError(retry_after_s=ADMISSION_RETRY_AFTER_S)
+
+    def _take(self) -> Slot:
+        self._inflight += 1
+        return Slot(self)
+
+    def release_slot(self) -> None:
+        self._inflight -= 1
+        self._semaphore.release()
+
+    async def acquire(self) -> Slot:
+        if not self._semaphore.locked():  # a free slot and nobody ahead; does not suspend
+            await self._semaphore.acquire()
+            return self._take()
+        if self._waiting >= self._max_queue:
+            raise self._reject("queue_full")
+        self._waiting += 1
+        try:
+            async with asyncio.timeout(self._queue_timeout_s):
+                await self._semaphore.acquire()
+        except TimeoutError:
+            raise self._reject("queue_timeout") from None
+        finally:
+            self._waiting -= 1
+        return self._take()

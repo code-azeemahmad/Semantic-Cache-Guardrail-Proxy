@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 6: Reliability and output checks (MVP) |
-| Next task | T6.3 `providers/concurrency.py`: semaphore 2, queue 16, 10 s timeout → 503 `Retry-After`. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T6.4 TTFT (20 s) and total (120 s) timeouts; Ollama overloaded 503 ≠ breaker failure. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -22,7 +22,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
-| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1, T6.2 done |
+| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1–T6.3 done |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
@@ -57,6 +57,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-11 (T6.3)
+- `providers/concurrency.py`: `AdmissionLimiter(max_inflight, max_queue, queue_timeout_s)` on an `asyncio.Semaphore` (fair in 3.12, so waiters are served in arrival order). `acquire()` takes a free slot at once, rejects at once when `max_queue` callers already wait, otherwise waits at most `queue_timeout_s`; both rejections are 503 `overloaded` with `Retry-After: 5` (log `admission_rejected` with `reason`). `Slot.release()` is idempotent; `inflight` / `waiting` are the Phase 7 gauges.
+- Wiring (step 9, after L1/L2, so hits and replays never wait): `api/upstream.admit_slot` races the acquire against the client's disconnect (a client that leaves while queued gives its place up, the model is never called, budget settled 0); `_answer` releases in a `finally`; `stream_response` takes the slot and releases it when the stream ends, before the budget settles and the cache write runs. `app_state.limiter` is built on first use from `MAX_INFLIGHT`, `MAX_QUEUE`, `QUEUE_TIMEOUT_S` (all already in Settings).
+- Tests: `test_concurrency.py` 15 (FIFO, idempotent release, full queue, timeout, cancel while waiting and at the hand-off, 30 at once with 2/16 → 18 / 12), `test_chat_admission.py` 10 through the endpoint (30 concurrent → 18 × 200 and 12 × 503 with `Retry-After`, shed requests never reach the model; queue timeout; a stream holds its slot until it ends; a failed call frees its slot; a client that leaves while queued; cancel as a slot is handed over; slot free before the cache write). `concurrency.py` coverage 100%. Unit suite 1637 passed; ruff and mypy --strict clean.
+- Reliability review found one real defect, fixed with a test (mutation-checked): a task cancelled in `admit_slot` just as a slot was handed over kept the slot, which with `MAX_INFLIGHT=1` would have wedged the gateway. Also applied: slot released before settlement and the cache write; FM-7 wording. Noted in design.md: a response Starlette never runs would keep its slot (same exposure as the budget), and a slow reader holds its slot until T6.4's timeouts.
+- Doc mismatch for the owner: `tasks.md` T6.3 says "semaphore 2" and T6.7 "18 served / 12 rejected", but the recorded decision is `MAX_INFLIGHT`=1 (design.md, implementation-plan.md: 1/16 → 17 served, 13 rejected). The tests parametrize the limits, so both hold; T6.7 needs the number agreed.
+- Not done (no task owns it yet): the L2 verifier skipping while `limiter.waiting > 0` (FM-7, ADR-015); `waiting` is exposed for it.
 
 ### 2026-12-11 (T6.2)
 - `providers/router.py`: `ModelRouter(provider, BreakerConfig, clock)` with one breaker per model; `chat(request, route) -> RoutedResult(result, model, fallback)` and `stream(request, route) -> RoutedStream` (`.model`, `.fallback`). Primary first, then the fallback when the primary's breaker is open or it fails before the first chunk with an error that counts (`counts_as_failure`); 4xx, overloaded 503, cancellation and bugs are `ignored` and never fall back; nothing is retried after a chunk was yielded. One permit, one reported outcome on every exit. `BreakerOpenError` (base.py) when no model could be asked → 503 `upstream_unavailable` with `Retry-After`.

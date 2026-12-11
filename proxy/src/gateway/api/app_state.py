@@ -7,6 +7,7 @@ from gateway.config import Settings
 from gateway.guardrails.runner import GuardRunner
 from gateway.pipeline.l2 import SemanticLookup
 from gateway.providers.base import ModelProvider
+from gateway.providers.concurrency import AdmissionLimiter
 from gateway.providers.router import ModelRouter, breaker_config
 from gateway.ratelimit.gate import RateLimitGate
 
@@ -25,6 +26,17 @@ def router(request: Request) -> ModelRouter:
         return existing
     built = ModelRouter(provider(request), breaker_config(settings(request)))
     request.app.state.router = built
+    return built
+
+
+def limiter(request: Request) -> AdmissionLimiter:
+    """The admission limiter, built on first use from the settings."""
+    existing = getattr(request.app.state, "limiter", None)
+    if isinstance(existing, AdmissionLimiter):
+        return existing
+    config = settings(request)
+    built = AdmissionLimiter(config.max_inflight, config.max_queue, config.queue_timeout_s)
+    request.app.state.limiter = built
     return built
 
 

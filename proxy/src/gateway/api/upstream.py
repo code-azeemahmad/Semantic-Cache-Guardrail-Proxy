@@ -43,6 +43,7 @@ from gateway.providers.base import (
     ProviderHTTPError,
     ProviderTimeoutError,
 )
+from gateway.providers.concurrency import AdmissionLimiter, Slot
 from gateway.providers.models import ModelRoute
 from gateway.providers.router import ModelRouter, RoutedResult, retry_after_seconds
 from gateway.ratelimit.gate import RateLimitGate
@@ -138,6 +139,38 @@ def client_closed() -> Response:
     return Response(status_code=CLIENT_CLOSED_REQUEST)
 
 
+def _give_back(waiting: "asyncio.Future[Slot]") -> None:
+    if waiting.done() and not waiting.cancelled() and waiting.exception() is None:
+        waiting.result().release()
+
+
+async def admit_slot(request: Request, limiter: AdmissionLimiter) -> Slot | None:
+    """Wait for a model slot (design step 9). 503 `overloaded` if the queue is full or the wait
+    runs out; None if the client left while queued (it never holds a slot then). A client that
+    is gone the moment a slot is free keeps it: the call's own disconnect handling cancels it."""
+    watcher = watch_disconnect(request.receive)
+    waiting = asyncio.ensure_future(limiter.acquire())
+    waiting.add_done_callback(retrieve_exception)
+    try:
+        try:
+            pending: set[asyncio.Future[Any]] = {waiting, watcher}
+            await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            if not waiting.done() and not client_gone(watcher):  # watch ended, no disconnect
+                await asyncio.wait({waiting})
+        finally:
+            watcher.cancel()
+            if not waiting.done():
+                waiting.cancel()
+                with anyio.CancelScope(shield=True):
+                    await asyncio.wait({waiting})
+    except BaseException:
+        _give_back(waiting)  # cancelled just as a slot was handed over: do not keep it
+        raise
+    if waiting.cancelled():
+        return None
+    return waiting.result()  # raises OverloadedError when shed; a slot won at once is kept
+
+
 async def complete(
     request: Request, router: ModelRouter, body: ChatCompletionRequest, route: ModelRoute
 ) -> RoutedResult | None:
@@ -173,6 +206,7 @@ async def stream_response(
     request_id: str | None,
     headers: dict[str, str],
     budget: Budget,
+    slot: Slot,
     on_complete: Callable[[Relay], Awaitable[None]] | None = None,
 ) -> Response:
     """Stream the upstream answer. After the response ends (any way), the budget settles,
@@ -182,6 +216,8 @@ async def stream_response(
     stream = router.stream(body, route)
 
     async def finish(relay: Relay) -> None:
+        slot.release()  # the model is free once the stream is over, however it ended; the
+        # budget and the cache write below (Redis, Qdrant, embeddings) must not hold the queue
         await budget.settle_relay(relay)
         if stream.fallback:
             logger.info("cache_write_skipped", outcome="fallback_model")
@@ -215,4 +251,5 @@ async def stream_response(
         return response
     finally:
         if not handed_over:
+            slot.release()
             await budget.settle(0)  # nothing reached the client (no-op if already settled)

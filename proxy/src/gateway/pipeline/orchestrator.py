@@ -27,6 +27,7 @@ from gateway.api.relay import STREAM_HEADERS, Relay
 from gateway.api.schemas import ChatCompletionRequest
 from gateway.api.upstream import (
     Budget,
+    admit_slot,
     client_closed,
     complete,
     completion_json,
@@ -44,6 +45,7 @@ from gateway.pipeline.context import CacheStatus, CacheTarget, RequestContext
 from gateway.pipeline.eligibility import Eligibility, IneligibleReason, check_eligibility
 from gateway.pipeline.l2 import L2Scope, SemanticLookup
 from gateway.providers.base import Usage
+from gateway.providers.concurrency import Slot
 from gateway.providers.models import ModelRoute, resolve_model
 from gateway.ratelimit.limiter import Decision
 from gateway.ratelimit.tokens import estimate_prompt_tokens, reserve_for
@@ -119,6 +121,10 @@ async def _admitted(
             l2_write = _l2_writer(semantic, ctx.semantic, found.vector)
     structlog.contextvars.bind_contextvars(cache_status=ctx.status.value)
     outgoing = body.model_copy(update={"messages": list(outcome.messages)})  # redacted
+    slot = await admit_slot(request, app_state.limiter(request))  # step 9; 503 when shed
+    if slot is None:
+        await budget.settle(0)  # the client left while queued: the model never saw the prompt
+        return client_closed()
     if body.stream:
         return await stream_response(
             request,
@@ -129,9 +135,10 @@ async def _admitted(
             ctx.request_id,
             _with_status(ctx),
             budget,
+            slot,
             on_complete=_stream_writer(ctx, guards, l2_write),
         )
-    return await _answer(request, ctx, outgoing, guards, l2_write)
+    return await _answer(request, ctx, outgoing, guards, l2_write, slot)
 
 
 def _context(
@@ -298,6 +305,7 @@ async def _answer(
     outgoing: ChatCompletionRequest,
     guards: GuardRunner,
     l2_write: L2Write | None,
+    slot: Slot,
 ) -> Response:
     """Non-stream miss: call the model, settle, answer; the cache write runs afterwards."""
     try:
@@ -305,6 +313,8 @@ async def _answer(
     except BaseException as exc:
         await ctx.budget.settle_failure(exc)
         raise
+    finally:
+        slot.release()  # the model is free as soon as the call ends
     if routed is None:
         await ctx.budget.settle_cancelled()
         return client_closed()  # a disconnect is never cached
