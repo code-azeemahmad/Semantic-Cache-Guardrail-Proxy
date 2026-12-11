@@ -52,3 +52,4 @@ class RequestContext:
     read_cache: bool  # False for `cache=refresh`: skip the read, still write
     semantic: L2Scope | None  # None: L2 is neither read nor written
     status: CacheStatus  # MISS until a hit replaces it
+    l1_up: bool = True  # False while the rate gate is degraded (FM-2): no L1 read or write

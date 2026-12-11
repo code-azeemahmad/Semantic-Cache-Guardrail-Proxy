@@ -540,3 +540,22 @@ def test_an_unexpected_error_before_the_model_refunds_the_reservation(
     assert response.status_code == 500
     assert [actual for _, actual in limiter.settled] == [0]
     assert provider.calls == []
+
+
+def test_l1_is_skipped_while_the_limiter_is_degraded(
+    provider: FakeProvider, server: fakeredis.FakeServer, guards: GuardRunner
+) -> None:
+    # FM-2: once the rate gate has found Redis down, L1 is not tried at all (each read could
+    # cost the 0.5 s Redis timeout); it comes back when the gate's probe finds Redis again.
+    limiter = RecordingLimiter()
+    app = build(provider, server, guards, limiter=limiter)
+    with TestClient(app, headers=AUTH_HEADERS) as c:
+        c.post(URL, json=body())
+        cached = c.post(URL, json=body())
+        limiter.down = True
+        degraded = c.post(URL, json=body())
+
+    assert cached.headers["x-cache"] == "HIT-L1"
+    assert degraded.status_code == 200 and degraded.headers["x-cache"] == "MISS"
+    assert app.state.rate_gate.degraded
+    assert len(provider.calls) == 2

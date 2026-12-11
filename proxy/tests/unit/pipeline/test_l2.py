@@ -8,8 +8,9 @@ a miss with a fixed outcome label; only cancellation propagates.
 import asyncio
 import math
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import pytest
 import structlog
@@ -128,6 +129,7 @@ def lookup(
     timeout_s: float = 0.25,
     clock: Clock | None = None,
     dim: int = DIM,
+    model_busy: Callable[[], bool] | None = None,
 ) -> SemanticLookup:
     return SemanticLookup(
         SemanticCache(client, dim=dim),
@@ -137,6 +139,7 @@ def lookup(
         timeout_s=timeout_s,
         embedding_model="embed-model",
         clock=clock or Clock(),
+        **({"model_busy": model_busy} if model_busy is not None else {}),
     )
 
 
@@ -352,12 +355,45 @@ async def test_cancellation_propagates(client: AsyncQdrantClient, embedder: Fake
 
 
 async def borderline_l2(
-    client: AsyncQdrantClient, provider: FakeProvider, **kwargs: float
+    client: AsyncQdrantClient, provider: FakeProvider, **kwargs: Any
 ) -> SemanticLookup:
     embedder = FakeEmbedder({STORED: BORDERLINE, PARAPHRASE: SAME})
     l2 = await started(lookup(client, embedder, verifier=provider, **kwargs))
     await store(l2, STORED, vector=BORDERLINE)
     return l2
+
+
+async def test_the_verifier_is_skipped_while_the_model_is_busy(
+    client: AsyncQdrantClient,
+) -> None:
+    # FM-7, ADR-015: the verifier model is the fallback; while requests queue (or the primary
+    # is broken) it would compete with real traffic, so a borderline candidate is a miss.
+    provider = FakeProvider(result=answer("YES"))
+    waiting = [1]
+    l2 = await borderline_l2(client, provider, model_busy=lambda: waiting[0] > 0)
+
+    busy = await l2.lookup(scope(PARAPHRASE, n=2, band=0.05), read=True, now=NOW)
+    waiting[0] = 0
+    idle = await l2.lookup(scope(PARAPHRASE, n=2, band=0.05), read=True, now=NOW)
+
+    assert (busy.hit, busy.outcome) == (None, "verify:model_busy")
+    assert idle.outcome == "hit:verified"
+    assert provider.calls == [("chat", "verifier")]  # only the idle lookup asked
+
+
+async def test_a_failing_model_busy_hook_is_a_miss_not_an_error(
+    client: AsyncQdrantClient,
+) -> None:
+    def broken() -> bool:
+        raise RuntimeError("router bug")
+
+    provider = FakeProvider(result=answer("YES"))
+    l2 = await borderline_l2(client, provider, model_busy=broken)
+
+    result = await l2.lookup(scope(PARAPHRASE, n=2, band=0.05), read=True, now=NOW)
+
+    assert (result.hit, result.outcome) == (None, "verify:model_busy")
+    assert provider.calls == []
 
 
 async def test_borderline_candidate_is_served_when_the_verifier_says_yes(
@@ -481,6 +517,7 @@ async def test_collection_mismatch_at_start_leaves_l2_off_without_raising(
         result = await l2.lookup(scope(), read=True, now=NOW)
 
     assert not l2.ready
+    assert l2.last_failure == "CollectionMismatchError"  # shown by /readyz (ADR-015)
     assert (result.hit, result.vector, result.outcome) == (None, None, "unavailable")
     assert embedder.calls == []
     assert {
@@ -502,6 +539,7 @@ async def test_l2_retries_the_collection_after_the_interval(
 
     monkeypatch.setattr(SemanticCache, "ensure_collection", down)
     await l2.start()
+    assert l2.last_failure is not None
     monkeypatch.setattr(SemanticCache, "ensure_collection", original)
 
     clock.now += L2_RETRY_S - 1
@@ -512,6 +550,7 @@ async def test_l2_retries_the_collection_after_the_interval(
     await l2._retry  # noqa: SLF001 - the background retry
     assert (await l2.lookup(scope(), read=True, now=NOW)).outcome == "no_candidate"
     assert l2.ready
+    assert l2.last_failure is None  # cleared once it is back
     assert await client.collection_exists(COLLECTION)
 
 
@@ -633,6 +672,7 @@ async def test_hung_start_times_out_and_leaves_l2_off(
         await l2.start()
 
     assert not l2.ready
+    assert l2.last_failure == "TimeoutError"
     assert logs[-1]["error_class"] == "TimeoutError"
 
 
@@ -715,6 +755,7 @@ async def test_search_failure_turns_l2_off_until_a_background_check_passes(
     monkeypatch.setattr(SemanticCache, "search", broken)
     await l2.lookup(scope(), read=True, now=NOW)
     assert not l2.ready
+    assert l2.last_failure == "SemanticCacheUnavailableError"
     monkeypatch.setattr(SemanticCache, "search", original)
 
     assert (await l2.lookup(scope(), read=True, now=NOW)).outcome == "unavailable"

@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 import httpx
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import gateway.main as main
 from gateway.api.errors import UpstreamError
+from gateway.api.schemas import ChatCompletionRequest
 from gateway.auth.lookup import Authenticator
 from gateway.config import Settings
 from gateway.main import (
@@ -15,7 +17,13 @@ from gateway.main import (
     build_http_client,
     create_app,
     get_http_client,
+    model_busy,
 )
+from gateway.providers.base import ChatResult, ProviderTimeoutError
+from gateway.providers.breaker import BreakerConfig
+from gateway.providers.concurrency import AdmissionLimiter
+from gateway.providers.models import ModelRoute
+from gateway.providers.router import ModelRouter
 from tests.fakes.auth import TEST_PEPPER
 
 
@@ -180,3 +188,51 @@ def test_create_app_installs_the_openai_error_handlers() -> None:
 
 def test_debug_mode_is_off_so_tracebacks_never_reach_clients() -> None:
     assert create_app(make_settings()).debug is False
+
+
+# --- model_busy: when the L2 verifier stands aside (FM-7, ADR-015) --------------------------
+
+PRIMARY = "primary-x"
+
+
+class TimingOut:
+    async def chat(self, request: ChatCompletionRequest, model: str) -> ChatResult:
+        raise ProviderTimeoutError
+
+
+def test_model_is_not_busy_before_the_limiter_and_router_exist() -> None:
+    assert model_busy(FastAPI(), PRIMARY) is False
+
+
+async def test_model_is_busy_while_a_request_waits_for_a_slot() -> None:
+    app = FastAPI()
+    limiter = AdmissionLimiter(max_inflight=1, max_queue=1, queue_timeout_s=5.0)
+    app.state.limiter = limiter
+    slot = await limiter.acquire()
+    idle = model_busy(app, PRIMARY)
+
+    waiter = asyncio.create_task(limiter.acquire())
+    await asyncio.sleep(0)
+    busy = model_busy(app, PRIMARY)
+    slot.release()
+    (await waiter).release()
+
+    assert (idle, busy) == (False, True)
+    assert model_busy(app, PRIMARY) is False
+
+
+async def test_model_is_busy_while_the_primary_breaker_is_not_closed() -> None:
+    app = FastAPI()
+    router = ModelRouter(TimingOut(), BreakerConfig(), clock=lambda: 0.0)  # type: ignore[arg-type]
+    app.state.router = router
+    request = ChatCompletionRequest.model_validate(
+        {"model": "default", "messages": [{"role": "user", "content": "hi"}]}
+    )
+    closed = model_busy(app, PRIMARY)
+
+    for _ in range(3):  # 3 timeouts in a row open the breaker
+        with pytest.raises(ProviderTimeoutError):
+            await router.chat(request, ModelRoute(PRIMARY, PRIMARY, None))
+
+    assert closed is False
+    assert model_busy(app, PRIMARY) is True

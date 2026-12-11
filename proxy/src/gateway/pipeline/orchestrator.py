@@ -110,8 +110,14 @@ async def _admitted(
         # "/" not ",": the log filter's SAFE_VALUE allows no commas
         logger.info("guardrail_applied", guardrail="/".join(outcome.labels))
     semantic = app_state.semantic(request)
-    ctx = _context(request, body, principal, route, eligibility, headers, budget, semantic)
-    hit = await _lookup(ctx.cache) if ctx.read_cache and ctx.cache is not None else None
+    l1_up = not app_state.rate_gate(
+        request
+    ).degraded  # FM-2: Redis known down, so skip L1 instead of timing out
+    ctx = _context(
+        request, body, principal, route, eligibility, headers, budget, semantic, l1_up=l1_up
+    )
+    l1_read = ctx.read_cache and ctx.l1_up
+    hit = await _lookup(ctx.cache) if l1_read and ctx.cache is not None else None
     if hit is not None:
         return await _replay(ctx, body, hit, CacheStatus.HIT_L1)
     l2_write: L2Write | None = None
@@ -154,6 +160,8 @@ def _context(
     headers: dict[str, str],
     budget: Budget,
     semantic: SemanticLookup | None,
+    *,
+    l1_up: bool = True,
 ) -> RequestContext:
     model = route.primary
     request_id = getattr(request.state, "request_id", None)
@@ -195,6 +203,7 @@ def _context(
         read_cache=target is not None and body.cache == "default",
         semantic=scope,
         status=_status(eligibility),
+        l1_up=l1_up,
     )
 
 
@@ -272,7 +281,7 @@ async def _backfill(
     own L1 key, so a repeat is an L1 hit. Never raises."""
     if ctx.semantic is not None:
         await semantic.record_hit(ctx.semantic, hit)
-    if ctx.cache is not None:  # never outlive the L2 entry it came from
+    if ctx.cache is not None and ctx.l1_up:  # never outlive the L2 entry it came from
         ttl_s = min(ctx.cache.ttl_s, hit.expires_at - int(time.time()))
         if ttl_s >= 1:
             await _put_l1(ctx.cache, entry, ttl_s)
@@ -424,7 +433,8 @@ async def _write(
     except Exception as exc:  # e.g. a ValidationError, whose text holds the answer: class only
         logger.error("cache_write_failed", error_class=type(exc).__name__)
         return
-    await _put_l1(target, entry)
+    if ctx.l1_up:
+        await _put_l1(target, entry)
     if l2_write is not None:
         await l2_write(entry)  # never raises
 

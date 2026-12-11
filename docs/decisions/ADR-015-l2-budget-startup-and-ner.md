@@ -25,5 +25,5 @@ Two other T5.5 choices had been left open:
 - A verified L2 hit costs ~0.4–1.5 s, above the HIT-L2 p95 target (< 150 ms, AT-7). AT-7 is measured with `verify_band = 0`, the default. Phase 8 decides whether the verifier is ever worth enabling: on the T5.3 eval pairs it accepted 6/20 paraphrases and 3/46 near-misses.
 - With Qdrant down, requests skip L2 without waiting once one search or write has failed; the first failing request pays up to `L2_TIMEOUT_MS`. L2 is skipped, never an error.
 - Prompts over 2,000 characters never get an L2 hit (they can still be written, and still hit L1).
-- A collection mismatch is visible only in the logs (and in `/readyz` from T6.6). Nothing fails loudly, by choice.
+- A collection mismatch is visible only in the logs and in `/readyz` (`qdrant: degraded`, `detail.qdrant` names the error class; T6.6). Nothing fails loudly, by choice.
 - Memory: the NER copy adds 38 MB of RSS on top of the PII copy (measured: 379 → 417 MB). Sharing one pipeline would save that, but every PII scan would pay for NER again, which ADR-012 removed.

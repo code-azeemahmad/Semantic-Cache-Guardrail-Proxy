@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 6: Reliability and output checks (MVP) |
-| Next task | T6.6 Failure paths: embedding, Qdrant, Redis per failure-modes.md; `/readyz`. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T6.7 **(exit)** Mock 500 → fallback → recovery; 30 concurrent → served / rejected split; nonexistent primary routes to fallback on real Ollama. Owner: settle the T6.7 numbers (tasks.md says 18/12 with a semaphore of 2; the recorded decision is `MAX_INFLIGHT=1`, implementation-plan.md says 17/13); ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -22,7 +22,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
-| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1–T6.5 done |
+| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1–T6.6 done |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
@@ -57,6 +57,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-11 (T6.6)
+- `GET /readyz` (`api/health.py`): Redis ping (0.5 s), Postgres `SELECT 1` (2 s) and Ollama `health_check` (2.5 s) run together, each bounded and never raising (error class logged at debug as `readiness_check_failed`, `outcome` = the dependency; no error text anywhere). Redis also reads `degraded` while the rate gate is on its in-memory limiter; Qdrant reads the L2 flag, with `detail.qdrant` = the last failure's error class (ADR-015: a collection mismatch is now visible there). 503 `unavailable` only when Redis and Postgres are both down.
+- `SemanticLookup.last_failure` (set on a failed or hung start and on a Qdrant search/write failure, cleared when L2 is back). `SemanticLookup(model_busy=...)`: the verifier is skipped (`verify:model_busy`, a miss) while the admission queue has waiters or the primary's breaker is not closed (`main.model_busy`; FM-7, ADR-015); a hook that raises counts as busy.
+- FM-2: while the rate gate is degraded, L1 is neither read nor written (`RequestContext.l1_up`), so a black-holed Redis no longer costs each request the 0.5 s timeout; L2 still runs. Embedding (FM-9) and Qdrant (FM-1) failure paths already had their tests from Phases 4–5; the stop/start e2e (`tests/e2e/test_failures.py`) stays in T9.1.
+- Tests: `test_readyz.py` 12 (incl. secrets absent from body and logs, a hanging dependency bounded), `test_l2.py` +2 and `last_failure` asserts, `test_main.py` +3 (`model_busy`, breaker case mutation-checked), `test_chat_cache.py` +1. Unit suite 1730 green; ruff, mypy --strict clean.
+- Reviews: tenant isolation PASS (Low: `/readyz` is unauthenticated, so it must stay LAN-only: T10.3); PII audit PASS, two Lows fixed (the `dependency` log field was dropped by the sanitizer, now `outcome`; log capture added to the secret tests); reliability PASS, two Mediums fixed (unguarded `model_busy` hook; L1 not skipped while degraded), Qdrant/Ollama readiness caveats documented in api.md. Not done (Low): a test that `create_app` wires `model_busy`; skipping the verifier when the fallback's own breaker is open (outside FM-7/ADR-015).
 
 ### 2026-12-11 (T6.5)
 - Owner decisions (asked, DA-3 left them open): in `buffered` mode PII follows the tenant's `pii_mode` (redact → placeholders, block → 502 `output_blocked`, flag → label, off → no scan); a blank answer is 502 `upstream_error`; a truncated answer (`finish_reason` other than stop) is delivered with `output-incomplete`; a refusal is delivered as any answer.

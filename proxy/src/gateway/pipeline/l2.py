@@ -82,6 +82,7 @@ class SemanticLookup:
         timeout_s: float,
         embedding_model: str,
         clock: Callable[[], float] = time.monotonic,
+        model_busy: Callable[[], bool] = lambda: False,
     ) -> None:
         if timeout_s <= 0:
             raise ValueError("timeout_s must be positive")
@@ -92,14 +93,22 @@ class SemanticLookup:
         self._timeout_s = timeout_s
         self._embedding_model = embedding_model
         self._clock = clock
+        self._model_busy = model_busy  # queue has waiters or the primary's breaker is not closed
         self._ready = False
         self._retry_at = 0.0
         self._retry: asyncio.Task[None] | None = None
         self._verifying = False
+        self._last_failure: str | None = None
 
     @property
     def ready(self) -> bool:
         return self._ready
+
+    @property
+    def last_failure(self) -> str | None:
+        """Why L2 is off: the error class of the last failed start or Qdrant call (for
+        `/readyz`; ADR-015: a collection mismatch shows here), None once it is back."""
+        return self._last_failure
 
     async def start(self) -> None:
         """Create or check the collection. Never raises (except cancellation): on failure
@@ -108,6 +117,7 @@ class SemanticLookup:
             async with asyncio.timeout(START_TIMEOUT_S):
                 await self._ensure()
         except TimeoutError:
+            self._last_failure = "TimeoutError"
             logger.warning("l2_unavailable", error_class="TimeoutError")
 
     async def _ensure(self) -> None:
@@ -115,9 +125,19 @@ class SemanticLookup:
         try:
             await self._cache.ensure_collection()
         except Exception as exc:  # any failure leaves L2 off (ADR-015); never CancelledError
-            logger.warning("l2_unavailable", error_class=_error(exc))
+            self._last_failure = _error(exc)
+            logger.warning("l2_unavailable", error_class=self._last_failure)
             return
         self._ready = True
+        self._last_failure = None
+
+    def _busy(self) -> bool:
+        """The model_busy hook, never raising (lookup must not): an error counts as busy."""
+        try:
+            return self._model_busy()
+        except Exception as exc:
+            logger.warning("l2_model_busy_failed", error_class=_error(exc))
+            return True
 
     def _is_ready(self) -> bool:
         """Never waits: a due retry runs as one background task, outside any request."""
@@ -127,8 +147,9 @@ class SemanticLookup:
             self._retry = asyncio.create_task(self.start())
         return self._ready
 
-    def _lost(self) -> None:
+    def _lost(self, exc: Exception) -> None:
         """A Qdrant failure after start: skip L2 until a background retry succeeds."""
+        self._last_failure = _error(exc)
         if self._ready:
             self._ready = False
             self._retry_at = self._clock()  # the next request schedules the check
@@ -165,7 +186,7 @@ class SemanticLookup:
         except _UNAVAILABLE as exc:
             outcome = "unavailable"
             if isinstance(exc, SemanticCacheUnavailableError):
-                self._lost()
+                self._lost(exc)
             logger.warning("cache_unavailable", error_class=_error(exc), outcome="l2_lookup")
         except Exception as exc:  # never CancelledError: a disconnect propagates
             outcome = "error"
@@ -214,6 +235,8 @@ class SemanticLookup:
         model, and Ollama runs one request per model (OLLAMA_NUM_PARALLEL=1)."""
         if self._verifier is None:
             return None, "verify:unavailable"
+        if self._busy():  # the verifier model is the fallback: leave it to real requests
+            return None, "verify:model_busy"
         if self._verifying:
             return None, "verify:busy"
         self._verifying = True
@@ -252,7 +275,7 @@ class SemanticLookup:
                 scope.tenant_id, scope.ns, scope.key, entry, vector, now=now, ttl_s=scope.ttl_s
             )
         except SemanticCacheUnavailableError as exc:
-            self._lost()
+            self._lost(exc)
             logger.warning("cache_unavailable", error_class=_error(exc), outcome="l2_write")
         except Exception as exc:  # a ValidationError's text holds the answer: class only
             logger.error("cache_write_failed", error_class=_error(exc), outcome="l2_write")

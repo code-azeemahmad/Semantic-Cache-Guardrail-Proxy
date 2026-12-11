@@ -74,7 +74,7 @@ The playground only ever returns the given tenant's own redacted entries.
 | Route | Behavior |
 | --- | --- |
 | `GET /healthz` | Always 200 |
-| `GET /readyz` | Redis, Postgres, Qdrant, Ollama each `ok` or `degraded`; 200 unless Postgres and Redis are both down |
+| `GET /readyz` | `{"status": "ok" \| "degraded" \| "unavailable", "dependencies": {"redis", "postgres", "qdrant", "ollama"}}`, each `ok` or `degraded`. Redis is `degraded` when its ping fails or the rate limiter is on its in-memory fallback; Qdrant when the semantic cache is off (with `"detail": {"qdrant": "<error class>"}`, e.g. a collection-shape mismatch, ADR-015). Each check is bounded (Redis 0.5 s, Postgres 2 s, Ollama 2.5 s); no error text is returned. Qdrant is not probed: it reflects the semantic cache's own flag, which only traffic refreshes (a recovery shows after the next request's background retry). The Ollama check shares the upstream connection pool, so under full load it can read `degraded` while Ollama is busy, not down. 200 unless Postgres and Redis are both down: then 503 with `status: unavailable` |
 | `GET /metrics` | Prometheus exposition |
 
 ## 4. Errors

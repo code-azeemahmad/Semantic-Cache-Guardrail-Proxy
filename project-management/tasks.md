@@ -81,7 +81,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T6.3 `providers/concurrency.py`: semaphore 2, queue 16, 10 s timeout → 503 `Retry-After`
 - [x] T6.4 TTFT (20 s) and total (120 s) timeouts; Ollama overloaded 503 ≠ breaker failure
 - [x] T6.5 `guardrails/output.py`: PII, empty, refusal, finish_reason; `output_mode` (DA-3)
-- [ ] T6.6 Failure paths: embedding, Qdrant, Redis per failure-modes.md; `/readyz`
+- [x] T6.6 Failure paths: embedding, Qdrant, Redis per failure-modes.md; `/readyz`
 - [ ] T6.7 **(exit)** Mock 500 → fallback → recovery; 30 concurrent → 18 served / 12 rejected; nonexistent primary routes to fallback on real Ollama
 - [ ] T6.8 Tag **v0.1.0**; changelog
 

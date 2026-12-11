@@ -7,7 +7,7 @@ or a collection of another shape only leaves L2 off (ADR-015).
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
@@ -19,6 +19,7 @@ from sqlalchemy.exc import ArgumentError
 from gateway.api.admin import router as admin_router
 from gateway.api.chat import router as v1_router
 from gateway.api.errors import install_error_handlers
+from gateway.api.health import router as health_router
 from gateway.api.request_id import RequestIdMiddleware
 from gateway.auth.key_cache import RedisKeyCache
 from gateway.auth.key_directory import PostgresKeyDirectory
@@ -35,8 +36,11 @@ from gateway.guardrails.runner import GuardRunner
 from gateway.logs import configure_logging
 from gateway.pipeline.l2 import SemanticLookup
 from gateway.providers.base import ModelProvider
+from gateway.providers.breaker import BreakerState
+from gateway.providers.concurrency import AdmissionLimiter
 from gateway.providers.embeddings import OllamaEmbedder
 from gateway.providers.ollama import OllamaProvider
+from gateway.providers.router import ModelRouter
 from gateway.ratelimit.degraded import InMemoryRateLimiter
 from gateway.ratelimit.gate import RateLimitGate
 from gateway.ratelimit.limiter import LimiterUnavailableError, RedisRateLimiter
@@ -110,6 +114,7 @@ async def build_semantic(
     http_client: httpx.AsyncClient,
     provider: ModelProvider,
     stack: AsyncExitStack,
+    model_busy: Callable[[], bool] = lambda: False,
 ) -> SemanticLookup:
     """The L2 step: Qdrant client, embedder, NER (a second, NER-only copy of SPACY_MODEL,
     loaded once per process, off the event loop) and the verifier on the provider itself
@@ -128,9 +133,21 @@ async def build_semantic(
         Verifier(provider, settings.verifier_model),
         timeout_s=timeout_s,
         embedding_model=settings.embed_model,
+        model_busy=model_busy,
     )
     stack.push_async_callback(lookup.close)  # first out: cancels a pending retry
     return lookup
+
+
+def model_busy(app: FastAPI, primary: str) -> bool:
+    """True while requests wait for a model slot, or while the primary's breaker is not
+    closed (traffic is then on the fallback, which is also VERIFIER_MODEL): the L2 verifier
+    stands aside (FM-7, ADR-015). The limiter and router are built on first use."""
+    limiter = getattr(app.state, "limiter", None)
+    if isinstance(limiter, AdmissionLimiter) and limiter.waiting > 0:
+        return True
+    router = getattr(app.state, "router", None)
+    return isinstance(router, ModelRouter) and router.state(primary) is not BreakerState.CLOSED
 
 
 def get_http_client(request: Request) -> httpx.AsyncClient:
@@ -198,7 +215,11 @@ def create_app(
                 app.state.guards = await build_guards(resolved)
             if authenticator is None and semantic is None:
                 app.state.semantic = await build_semantic(
-                    resolved, app.state.http_client, app.state.provider, stack
+                    resolved,
+                    app.state.http_client,
+                    app.state.provider,
+                    stack,
+                    model_busy=lambda: model_busy(app, resolved.primary_model),
                 )
             l2 = getattr(app.state, "semantic", None)
             if isinstance(l2, SemanticLookup):
@@ -225,6 +246,7 @@ def create_app(
     app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)
     app.include_router(admin_router)
+    app.include_router(health_router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
