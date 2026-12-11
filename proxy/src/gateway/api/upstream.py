@@ -4,7 +4,8 @@ Streaming: the relay waits up to KEEPALIVE_INTERVAL_S for the first upstream chu
 inside that window are real HTTP errors; after it the response has started (keep-alive
 comments), so later errors become a final `data: {"error": ...}` event without `[DONE]`.
 Lifecycle and disconnect handling live in `api/relay.py`. Step order lives in
-`pipeline/orchestrator.py`; fallback, breaker and TTFT/total timeouts arrive in Phase 6.
+`pipeline/orchestrator.py`; the model choice (breaker, fallback) lives in `providers/router.py`;
+TTFT/total timeouts arrive with T6.4.
 """
 
 import asyncio
@@ -35,13 +36,15 @@ from gateway.api.relay import (
 from gateway.api.schemas import ChatCompletionRequest
 from gateway.providers.base import (
     OVERLOADED_STATUS,
+    BreakerOpenError,
     ChatResult,
-    ModelProvider,
     ProviderConnectionError,
     ProviderError,
     ProviderHTTPError,
     ProviderTimeoutError,
 )
+from gateway.providers.models import ModelRoute
+from gateway.providers.router import ModelRouter, RoutedResult, retry_after_seconds
 from gateway.ratelimit.gate import RateLimitGate
 from gateway.ratelimit.limiter import Decision
 from gateway.ratelimit.tokens import actual_tokens
@@ -95,6 +98,8 @@ class Budget:
 
 def to_gateway_error(exc: ProviderError) -> GatewayError:
     """Map a provider failure to the documented HTTP error (docs/api.md section 4)."""
+    if isinstance(exc, BreakerOpenError):
+        return UpstreamUnavailableError(retry_after_s=retry_after_seconds(exc))
     if isinstance(exc, ProviderConnectionError):
         return UpstreamUnavailableError(retry_after_s=UPSTREAM_RETRY_AFTER_S)
     if isinstance(exc, ProviderTimeoutError):
@@ -134,11 +139,11 @@ def client_closed() -> Response:
 
 
 async def complete(
-    request: Request, provider: ModelProvider, body: ChatCompletionRequest, model: str
-) -> ChatResult | None:
-    """Non-stream call to the provider, cancelled if the client disconnects (None then)."""
+    request: Request, router: ModelRouter, body: ChatCompletionRequest, route: ModelRoute
+) -> RoutedResult | None:
+    """Non-stream call through the router, cancelled if the client disconnects (None then)."""
     watcher = watch_disconnect(request.receive)
-    call = asyncio.ensure_future(provider.chat(body, model))
+    call = asyncio.ensure_future(router.chat(body, route))
     call.add_done_callback(retrieve_exception)
     try:
         pending: set[asyncio.Future[Any]] = {call, watcher}
@@ -161,9 +166,9 @@ async def complete(
 
 async def stream_response(
     request: Request,
-    provider: ModelProvider,
+    router: ModelRouter,
     body: ChatCompletionRequest,
-    model: str,
+    route: ModelRoute,
     completion_id: str,
     request_id: str | None,
     headers: dict[str, str],
@@ -171,16 +176,21 @@ async def stream_response(
     on_complete: Callable[[Relay], Awaitable[None]] | None = None,
 ) -> Response:
     """Stream the upstream answer. After the response ends (any way), the budget settles,
-    then `on_complete` runs (e.g. the cache write, which checks `relay.completed`)."""
+    then `on_complete` runs (e.g. the cache write, which checks `relay.completed`), unless the
+    fallback model answered: that answer is never cached. `X-Model-Used` and the chunks'
+    `model` name the model that is answering."""
+    stream = router.stream(body, route)
 
     async def finish(relay: Relay) -> None:
         await budget.settle_relay(relay)
-        if on_complete is not None:
+        if stream.fallback:
+            logger.info("cache_write_skipped", outcome="fallback_model")
+        elif on_complete is not None:
             await on_complete(relay)
 
     handed_over = False
     try:
-        relay = Relay(provider.stream_chat(body, model), to_gateway_error)
+        relay = Relay(stream, to_gateway_error)
         watcher = watch_disconnect(request.receive)
         try:
             client_gone = await relay.wait_first(KEEPALIVE_INTERVAL_S, watcher)
@@ -196,8 +206,11 @@ async def stream_response(
             if isinstance(error, ProviderError):
                 raise to_gateway_error(error) from error
             raise error  # a bug, not an upstream failure: the catch-all returns 500
-        events = relay.events(body, completion_id, model, request_id, KEEPALIVE_INTERVAL_S)
-        response = RelayResponse(relay, events, headers, on_finish=finish)
+        events = relay.events(
+            body, completion_id, lambda: stream.model, request_id, KEEPALIVE_INTERVAL_S
+        )
+        used = {**headers, "X-Model-Used": stream.model}
+        response = RelayResponse(relay, events, used, on_finish=finish)
         handed_over = True  # from here the response settles when the stream ends
         return response
     finally:

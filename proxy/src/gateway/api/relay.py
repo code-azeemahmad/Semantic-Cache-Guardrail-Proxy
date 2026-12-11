@@ -104,16 +104,18 @@ class Relay:
         self,
         body: ChatCompletionRequest,
         completion_id: str,
-        model: str,
+        model: str | Callable[[], str],
         request_id: str | None,
         keepalive_s: float,
     ) -> AsyncGenerator[str]:
+        """A callable `model` is read per chunk (a fallback may take over during keep-alives)."""
         include_usage = sse.wants_usage(body)
+        current = model if callable(model) else (lambda: model)
 
         def render(chunk: ChatChunk) -> str | None:
             if sse.is_usage_only(chunk) and not include_usage:
                 return None
-            return sse.format_event(sse.restamp(chunk, completion_id, model))
+            return sse.format_event(sse.restamp(chunk, completion_id, current()))
 
         try:
             while not self.first.done():

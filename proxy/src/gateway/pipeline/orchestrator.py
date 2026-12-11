@@ -44,7 +44,7 @@ from gateway.pipeline.context import CacheStatus, CacheTarget, RequestContext
 from gateway.pipeline.eligibility import Eligibility, IneligibleReason, check_eligibility
 from gateway.pipeline.l2 import L2Scope, SemanticLookup
 from gateway.providers.base import Usage
-from gateway.providers.models import resolve_model
+from gateway.providers.models import ModelRoute, resolve_model
 from gateway.ratelimit.limiter import Decision
 from gateway.ratelimit.tokens import estimate_prompt_tokens, reserve_for
 
@@ -77,7 +77,7 @@ async def run_chat(request: Request, body: ChatCompletionRequest) -> Response:
     )  # 429 here: the model is never called
     budget = Budget(gate, decision, estimate_prompt_tokens(body))
     try:
-        return await _admitted(request, body, principal, route.primary, decision, budget)
+        return await _admitted(request, body, principal, route, decision, budget)
     except BaseException:
         await budget.settle(0)  # refused, gone or a bug before any output; no-op if settled
         raise
@@ -87,11 +87,12 @@ async def _admitted(
     request: Request,
     body: ChatCompletionRequest,
     principal: Principal,
-    model: str,
+    route: ModelRoute,
     decision: Decision,
     budget: Budget,
 ) -> Response:
     """Steps 5-14 for an admitted request. Every way out settles the budget once."""
+    model = route.primary  # cache key and L2 scope: only the primary's answers are cached
     guards = app_state.guards(request)
     outcome = await guards.run(body, principal.policy, tenant=str(principal.tenant_id))
     raise_if_blocked(outcome)  # policy and tenant only from the authenticated key
@@ -103,7 +104,7 @@ async def _admitted(
         # "/" not ",": the log filter's SAFE_VALUE allows no commas
         logger.info("guardrail_applied", guardrail="/".join(outcome.labels))
     semantic = app_state.semantic(request)
-    ctx = _context(request, body, principal, model, eligibility, headers, budget, semantic)
+    ctx = _context(request, body, principal, route, eligibility, headers, budget, semantic)
     hit = await _lookup(ctx.cache) if ctx.read_cache and ctx.cache is not None else None
     if hit is not None:
         return await _replay(ctx, body, hit, CacheStatus.HIT_L1)
@@ -121,9 +122,9 @@ async def _admitted(
     if body.stream:
         return await stream_response(
             request,
-            app_state.provider(request),
+            app_state.router(request),
             outgoing,
-            ctx.model,
+            ctx.route,
             ctx.completion_id,
             ctx.request_id,
             _with_status(ctx),
@@ -137,12 +138,13 @@ def _context(
     request: Request,
     body: ChatCompletionRequest,
     principal: Principal,
-    model: str,
+    route: ModelRoute,
     eligibility: Eligibility,
     headers: dict[str, str],
     budget: Budget,
     semantic: SemanticLookup | None,
 ) -> RequestContext:
+    model = route.primary
     request_id = getattr(request.state, "request_id", None)
     store = app_state.exact_cache(request)
     target = None
@@ -174,6 +176,7 @@ def _context(
         request_id=request_id,
         completion_id="chatcmpl-" + (request_id or str(uuid.uuid4())).replace("-", ""),
         model=model,
+        route=route,
         tenant=str(principal.tenant_id),
         headers=headers,
         budget=budget,
@@ -298,20 +301,26 @@ async def _answer(
 ) -> Response:
     """Non-stream miss: call the model, settle, answer; the cache write runs afterwards."""
     try:
-        result = await complete(request, app_state.provider(request), outgoing, ctx.model)
+        routed = await complete(request, app_state.router(request), outgoing, ctx.route)
     except BaseException as exc:
         await ctx.budget.settle_failure(exc)
         raise
-    if result is None:
+    if routed is None:
         await ctx.budget.settle_cancelled()
         return client_closed()  # a disconnect is never cached
+    result = routed.result
     await ctx.budget.settle_result(result)
-    write = BackgroundTask(
-        _write, ctx, guards, result.content, result.finish_reason, result.usage, l2_write
-    )
+    headers = {**_with_status(ctx), "X-Model-Used": routed.model}
+    write: BackgroundTask | None = None
+    if routed.fallback:
+        logger.info("cache_write_skipped", outcome="fallback_model")  # never cache a fallback
+    else:
+        write = BackgroundTask(
+            _write, ctx, guards, result.content, result.finish_reason, result.usage, l2_write
+        )
     return JSONResponse(
-        completion_json(result, ctx.completion_id, ctx.model),
-        headers=_with_status(ctx),
+        completion_json(result, ctx.completion_id, routed.model),
+        headers=headers,
         background=write,
     )
 

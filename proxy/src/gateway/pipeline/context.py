@@ -8,6 +8,7 @@ from enum import StrEnum
 from gateway.api.upstream import Budget
 from gateway.cache.exact import ExactCache
 from gateway.pipeline.l2 import L2Scope
+from gateway.providers.models import ModelRoute
 
 
 class CacheStatus(StrEnum):
@@ -42,7 +43,8 @@ class CacheTarget:
 class RequestContext:
     request_id: str | None
     completion_id: str
-    model: str  # the resolved model, never the alias
+    model: str  # the resolved primary model, never the alias; keys the cache
+    route: ModelRoute  # primary and fallback; the router picks the one that answers
     tenant: str  # the authenticated tenant id, keys the PII queue share
     headers: Mapping[str, str]  # sent on every answer (X-Cache is added per outcome)
     budget: Budget

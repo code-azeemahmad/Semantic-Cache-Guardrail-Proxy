@@ -59,6 +59,14 @@ class Settings(BaseSettings):
     total_timeout_s: float = Field(default=120, gt=0)
     l2_timeout_ms: int = Field(default=250, gt=0)
     guard_timeout_ms: int = Field(default=300, gt=0)
+    # Circuit breaker, one per model (docs/design.md section 6)
+    breaker_window: int = Field(default=20, gt=0)
+    breaker_min_calls: int = Field(default=10, gt=0)
+    breaker_failure_ratio: float = Field(default=0.5, gt=0, le=1)
+    breaker_consecutive_timeouts: int = Field(default=3, gt=0)
+    breaker_cooldown_s: float = Field(default=30, gt=0)
+    breaker_max_cooldown_s: float = Field(default=300, gt=0)
+    breaker_probe_lease_s: float = Field(default=150, gt=0)  # above TOTAL_TIMEOUT_S
     # PII scans in flight; more get 503 overloaded. >= 2: one tenant may hold half (ADR-013).
     pii_queue_max: int = Field(default=24, ge=2)
 
@@ -78,6 +86,14 @@ class Settings(BaseSettings):
         if value is not None and len(value.get_secret_value()) < MIN_SECRET_LENGTH:
             raise ValueError(f"must be at least {MIN_SECRET_LENGTH} characters")
         return value
+
+    @model_validator(mode="after")
+    def breaker_thresholds_are_consistent(self) -> Self:
+        if self.breaker_min_calls > self.breaker_window:
+            raise ValueError("BREAKER_MIN_CALLS must not exceed BREAKER_WINDOW")
+        if self.breaker_max_cooldown_s < self.breaker_cooldown_s:
+            raise ValueError("BREAKER_MAX_COOLDOWN_S must not be below BREAKER_COOLDOWN_S")
+        return self
 
     @model_validator(mode="after")
     def force_prompt_logging_off_in_prod(self) -> Self:

@@ -7,6 +7,7 @@ from gateway.config import Settings
 from gateway.guardrails.runner import GuardRunner
 from gateway.pipeline.l2 import SemanticLookup
 from gateway.providers.base import ModelProvider
+from gateway.providers.router import ModelRouter, breaker_config
 from gateway.ratelimit.gate import RateLimitGate
 
 
@@ -15,6 +16,16 @@ def settings(request: Request) -> Settings:
     if not isinstance(settings, Settings):
         raise RuntimeError("app settings missing: build the app with create_app()")
     return settings
+
+
+def router(request: Request) -> ModelRouter:
+    """The model router (one breaker per model), built on first use from the provider."""
+    existing = getattr(request.app.state, "router", None)
+    if isinstance(existing, ModelRouter):
+        return existing
+    built = ModelRouter(provider(request), breaker_config(settings(request)))
+    request.app.state.router = built
+    return built
 
 
 def provider(request: Request) -> ModelProvider:

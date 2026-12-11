@@ -149,3 +149,26 @@ def test_blank_values_from_copied_env_example_fall_back_to_defaults(
     assert settings.queue_timeout_s == 10
     assert settings.log_prompts is False
     assert settings.primary_model == "gemma2:2b"
+
+
+def test_breaker_defaults_match_design_and_build_a_valid_config() -> None:
+    from gateway.providers.breaker import BreakerConfig
+    from gateway.providers.router import breaker_config
+
+    assert breaker_config(make()) == BreakerConfig()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"breaker_min_calls": 21},  # more than the window holds
+        {"breaker_max_cooldown_s": 10},  # below the base cooldown
+        {"breaker_failure_ratio": 0},
+        {"breaker_failure_ratio": 1.5},
+        {"breaker_window": 0},
+        {"breaker_probe_lease_s": 0},
+    ],
+)
+def test_inconsistent_breaker_settings_fail_at_startup(overrides: dict[str, float]) -> None:
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, **overrides)  # type: ignore[call-arg]

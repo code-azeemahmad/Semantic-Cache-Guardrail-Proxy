@@ -72,3 +72,13 @@ class ProviderHTTPError(ProviderError):
         super().__init__(f"upstream returned HTTP {status_code}")
         self.status_code = status_code
         self.counts_as_failure = status_code >= 500 and status_code != OVERLOADED_STATUS
+
+
+class BreakerOpenError(ProviderError):
+    """Every model this request may use has an open breaker: nothing was called."""
+
+    counts_as_failure = False
+
+    def __init__(self, retry_after_s: float) -> None:
+        super().__init__("no model is accepting calls")
+        self.retry_after_s = retry_after_s

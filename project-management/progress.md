@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 6: Reliability and output checks (MVP) |
-| Next task | T6.2 `providers/router.py`: primary/fallback, retry on fallback only before first chunk. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T6.3 `providers/concurrency.py`: semaphore 2, queue 16, 10 s timeout → 503 `Retry-After`. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -22,7 +22,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
-| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1 done |
+| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1, T6.2 done |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
@@ -57,6 +57,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-11 (T6.2)
+- `providers/router.py`: `ModelRouter(provider, BreakerConfig, clock)` with one breaker per model; `chat(request, route) -> RoutedResult(result, model, fallback)` and `stream(request, route) -> RoutedStream` (`.model`, `.fallback`). Primary first, then the fallback when the primary's breaker is open or it fails before the first chunk with an error that counts (`counts_as_failure`); 4xx, overloaded 503, cancellation and bugs are `ignored` and never fall back; nothing is retried after a chunk was yielded. One permit, one reported outcome on every exit. `BreakerOpenError` (base.py) when no model could be asked → 503 `upstream_unavailable` with `Retry-After`.
+- Wiring: `app_state.router` (built on first use), `api/upstream.complete` / `stream_response` take the router and the `ModelRoute`; `RequestContext.route`; `X-Model-Used` and the body `model` name the answering model; `Relay.events` accepts a model callable. A fallback answer is never written to L1 or L2 (`cache_write_skipped`, `outcome=fallback_model`). New `BREAKER_*` settings (validated at startup) in `.env.example`.
+- Tests: `test_router.py` 29, `test_chat_fallback.py` 7 (non-stream and stream fallback not cached, pinned model, open primary skipped and recovery after the cooldown, both open → 503 + `Retry-After` for JSON and stream), `test_config.py` +8. Unit suite 1612 passed; ruff and mypy --strict clean; `router.py` coverage 98%.
+- Reliability review PASS, no HIGH. Applied: `stream_chat` creation inside the `try` (a provider that raises on call frees its permit), a failing `aclose` is logged instead of replacing the error in flight, FM-4/FM-5 wording. Noted, not changed: `RoutedStream.fallback` is set when the fallback is admitted (only used to skip caching); the router is cached on `app.state` on first use, so swap the provider before the first request.
+- Known gap for T6.4: a stream's headers go out after the first chunk or the 15 s window, so with a 20 s TTFT timeout a late fallback leaves `X-Model-Used` on the primary while the chunk bodies name the right model. T6.7 (exit) exercises the real flow against the mock and real Ollama.
 
 ### 2026-12-11 (T6.1)
 - `providers/breaker.py`: pure, immutable breaker per design section 6 (closed window of 20, opens at >= 10 calls and >= 50% failures or 3 consecutive timeouts; 30 s cooldown doubling to 300 s; one half-open probe at a time, 2 successes to close). `admit` / `record` take `now`; permits carry an epoch so late reports from an older state are dropped; a lost probe frees its slot after 150 s, a finished probe cannot be counted twice. Gaps in the spec filled and written into design.md section 6 and failure-modes.md section 2. Not wired in (T6.2).
