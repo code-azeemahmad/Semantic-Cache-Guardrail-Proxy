@@ -6,8 +6,8 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 5: Semantic cache L2 and mismatch guard |
-| Next task | T5.7 (exit) Paraphrases hit, near-misses miss; isolation and fail-open pass. Owner: ADR superseding ADR-002 (still open) |
+| Current phase | Phase 6: Reliability and output checks (MVP) |
+| Next task | T6.1 `providers/breaker.py` state machine with injected clock; test every transition. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -21,7 +21,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
-| 5 L2 cache | In progress | 2026-12-11 | | T5.1–T5.6 done |
+| 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Not started | | | |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
@@ -54,8 +54,15 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | L2 step on real nomic-embed-text + NER + Qdrant 1.20.3 (one stored entry per eval pair, verifier off) | threshold 0.90: paraphrases 12/20 hit, near-misses 0/46; 0.85: 15/20 and 1/46; lookup p50 ~55 ms, p95 58–103 ms | wrong hits 0; L2 step < 250 ms | T5.5 |
 | 2026-12-11 | NER-only `en_core_web_md` copy | +38 MB RSS (379 → 417 MB with the PII copy), 3.6 s load, ~6 ms per prompt pair | fits 3.6 GB VM | T5.5 |
 | 2026-12-11 | AT-2 Qdrant stopped (in-process harness, 40 MISS each) | MISS p95 128 ms up, 68 ms down: added -60 ms (L2 skipped at once after the first failure) | added p95 < 300 ms | T5.6 |
+| 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-11 (T5.7, Phase 5 exit)
+- `tests/integration/test_phase5_exit.py`: every labelled pair of `eval/data/` through the whole gateway (real lifespan, Postgres/Redis/Qdrant containers, spaCy PII + NER), with the mock's `/api/embed` forwarded to the real Ollama `nomic-embed-text` (new `MockOllama.embed_upstream`; the test is skipped without that model, so not in CI). Ask A, wait for its L2 point, ask B, flush the tenant. Result: paraphrases 12/20 HIT-L2, near-misses 0/46 served A's answer (PRD bar <= 2%), "Is the refund window 30 days?" vs "60 days?" MISS. Same numbers as the T5.5 step-level measurement.
+- Found while running it: a cold embedding model makes the first embed miss the 250 ms deadline, so that request writes nothing to L2 (a miss, by design). The test warms the model and re-asks A with `cache: refresh` if a write is missing; in production the first requests after an Ollama restart simply do not use L2 (FM-9).
+- Exit rows: paraphrases hit and near-misses miss (this test, plus the 49 near-miss rows of `test_mismatch.py`, above the 40 asked); tenant B MISS on L1 and L2, 1-second TTL, stopped Qdrant 200 (`test_phase5_isolation.py`, T5.6). Phase 5 exit passed.
+- For Phase 8: 8/20 paraphrases miss at 0.90 (7 below the threshold, 1 rejected by the guard in T5.5's breakdown); the threshold sweep decides whether 0.85 (15/20, 1/46 wrong) is worth it.
 
 ### 2026-12-11 (T5.6)
 - `tests/integration/test_phase5_isolation.py` (real lifespan: Postgres, Redis, Qdrant v1.20.3, spaCy PII + NER, mock Ollama): AT-3 on L1 and L2 over 100 random prompts (tenant B all MISS; points and keys each under their own tenant; positive control: with L1 deleted, tenant A's repeats are HIT-L2, and so are B's own, never from A's points); a flush hides L2 entries; a 1-second TTL entry is never served after 1.2 s (Redis expired L1, the Qdrant point still exists, the `expires_at` filter hides it); Qdrant stopped: every request 200 (HIT-L1 / MISS), added p95 measured; Qdrant paused (requests hang): MISS in under 1 s, and HIT-L2 again within seconds of unpause (background retry). 5 tests, all pass; integration suite 148 passed, unit suite 1515 passed.

@@ -17,6 +17,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+import httpx
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -59,6 +60,9 @@ class MockOllama:
     open_streams: int = 0
     chat_requests: list[dict[str, Any]] = field(default_factory=list)
     embed_requests: list[dict[str, Any]] = field(default_factory=list)
+    # Base URL of a real Ollama: /api/embed is forwarded there unchanged (real vectors for the
+    # Phase 5 exit test) while chat stays scripted. None: deterministic fake vectors.
+    embed_upstream: str | None = None
     _stream_closed: asyncio.Condition = field(default_factory=asyncio.Condition)
 
     def app(self) -> Starlette:
@@ -119,6 +123,10 @@ class MockOllama:
     async def _embed(self, request: Request) -> Response:
         payload = await request.json()
         self.embed_requests.append(payload)
+        if self.embed_upstream is not None:
+            async with httpx.AsyncClient(base_url=self.embed_upstream, timeout=30) as client:
+                upstream = await client.post("/api/embed", content=await request.body())
+            return Response(upstream.content, upstream.status_code, media_type="application/json")
         inputs = payload["input"] if isinstance(payload["input"], list) else [payload["input"]]
         return JSONResponse(
             {"model": payload["model"], "embeddings": [embedding(text) for text in inputs]}

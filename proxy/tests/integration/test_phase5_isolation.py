@@ -146,8 +146,10 @@ class Stack:
 
 
 @asynccontextmanager
-async def running(database_url: str, redis_url: str, qdrant_url: str) -> AsyncIterator[Stack]:
-    mock = MockOllama(script=Script(chunks=ANSWER_CHUNKS))
+async def running(
+    database_url: str, redis_url: str, qdrant_url: str, *, embed_upstream: str | None = None
+) -> AsyncIterator[Stack]:
+    mock = MockOllama(script=Script(chunks=ANSWER_CHUNKS), embed_upstream=embed_upstream)
     async with mock.serve() as mock_url:
         settings = Settings(  # type: ignore[call-arg]
             _env_file=None,
