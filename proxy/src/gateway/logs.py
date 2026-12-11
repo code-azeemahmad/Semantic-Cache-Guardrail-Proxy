@@ -55,6 +55,8 @@ SAFE_FIELDS = frozenset(
         "guardrail",  # fixed labels such as "pii-redacted"
         "response_started",
         "model",
+        "failed_model",  # route_fallback: config model names only
+        "fallback_model",
         "outcome",
         "cache_status",
         "cache_ns",  # bounded int (tenant cache namespace)

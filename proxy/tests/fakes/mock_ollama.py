@@ -14,7 +14,7 @@ import json
 import socket
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 import httpx
@@ -40,6 +40,8 @@ class Script:
     malformed_json sends an invalid data line after `chunks`; truncate ends after `chunks`
     without `[DONE]`; drop aborts the connection after `chunks`.
     Timeout before the first token: set `first_delay_s` above the client's timeout.
+    fail_models: when set, `failure` applies only to these models (the others answer
+    normally), e.g. a failing primary in front of a healthy fallback.
     """
 
     chunks: tuple[str, ...] = ("Hel", "lo")
@@ -48,6 +50,12 @@ class Script:
     failure: Failure | None = None
     finish_reason: str = "stop"
     usage: tuple[int, int] = (9, 2)
+    fail_models: frozenset[str] = frozenset()
+
+    def for_model(self, model: str) -> "Script":
+        if self.fail_models and model not in self.fail_models:
+            return replace(self, failure=None)
+        return self
 
 
 class DropConnection(Exception):
@@ -63,6 +71,9 @@ class MockOllama:
     # Base URL of a real Ollama: /api/embed is forwarded there unchanged (real vectors for the
     # Phase 5 exit test) while chat stays scripted. None: deterministic fake vectors.
     embed_upstream: str | None = None
+    # When set, every chat stream waits for it before its first chunk: a test holds the
+    # model "busy" for exactly as long as it needs, instead of relying on a delay.
+    gate: asyncio.Event | None = None
     _stream_closed: asyncio.Condition = field(default_factory=asyncio.Condition)
 
     def app(self) -> Starlette:
@@ -95,7 +106,7 @@ class MockOllama:
     async def _chat(self, request: Request) -> Response:
         payload = await request.json()
         self.chat_requests.append(payload)
-        script = self.script
+        script = self.script.for_model(payload["model"])
         if script.failure == "http_500":
             return JSONResponse({"error": "internal"}, status_code=500)
         if script.failure == "overloaded_503":
@@ -104,6 +115,8 @@ class MockOllama:
 
     async def _events(self, script: Script, model: str) -> AsyncIterator[str]:
         await asyncio.sleep(script.first_delay_s)
+        if self.gate is not None:
+            await self.gate.wait()
         for index, text in enumerate(script.chunks):
             if index:
                 await asyncio.sleep(script.chunk_delay_s)

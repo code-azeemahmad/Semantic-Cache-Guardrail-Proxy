@@ -3,9 +3,9 @@
 `ModelRouter` wraps a `ModelProvider`. For a `ModelRoute` it tries the primary, then the
 fallback (if the route has one), skipping a model whose breaker is open. It falls back only
 when the primary fails *before the first chunk reached the caller* and the failure counts
-against the model (`ProviderError.counts_as_failure`); a client 4xx or Ollama's overloaded
-503 is raised as it is. Once a chunk has been yielded an error is never retried, so two
-models' text is never spliced.
+against the model (`ProviderError.counts_as_failure`); a client 4xx other than 404 (model
+missing) or Ollama's overloaded 503 is raised as it is. Once a chunk has been yielded an
+error is never retried, so two models' text is never spliced.
 
 Each call holds one breaker `Permit` and reports exactly one `Outcome` for it, on every exit:
 success when the answer ended normally, timeout or failure per the provider error, and

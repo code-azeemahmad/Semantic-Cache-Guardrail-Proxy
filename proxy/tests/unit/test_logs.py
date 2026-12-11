@@ -154,6 +154,17 @@ def test_cache_flush_log_keeps_the_new_namespace() -> None:
     assert sanitize(None, "info", event) == event
 
 
+def test_fallback_log_keeps_both_model_names() -> None:
+    # config values only (PRIMARY_MODEL / FALLBACK_MODEL); found dropped in the T6.7 exit run
+    event = {
+        "event": "route_fallback",
+        "failed_model": "gemma2:2b",
+        "fallback_model": "qwen2.5:0.5b",
+    }
+
+    assert sanitize(None, "warning", event) == event
+
+
 # ---------- exceptions ----------
 
 

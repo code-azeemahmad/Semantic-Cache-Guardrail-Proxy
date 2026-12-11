@@ -1,5 +1,6 @@
 """T1.8: the mock Ollama, driven through the real OllamaProvider over a loopback socket."""
 
+import asyncio
 from collections.abc import AsyncIterator
 
 import httpx
@@ -120,3 +121,30 @@ async def test_embed_returns_deterministic_unit_vectors(mock: MockOllama) -> Non
 
 async def test_health_check_passes_against_the_mock(provider: OllamaProvider) -> None:
     assert await provider.health_check() is True
+
+
+async def test_a_failure_can_target_one_model_only(
+    mock: MockOllama, provider: OllamaProvider
+) -> None:
+    mock.script = Script(failure="http_500", fail_models=frozenset({"primary-x"}))
+
+    with pytest.raises(ProviderHTTPError) as caught:
+        [c async for c in provider.stream_chat(REQUEST, "primary-x")]
+    answered = [c async for c in provider.stream_chat(REQUEST, "fallback-y")]
+
+    assert caught.value.status_code == 500
+    assert answered and all(c["model"] == "fallback-y" for c in answered)
+
+
+async def test_a_gate_holds_every_stream_until_it_is_set(
+    mock: MockOllama, provider: OllamaProvider
+) -> None:
+    mock.gate = asyncio.Event()
+    pending = asyncio.create_task(collect(provider))
+    await asyncio.sleep(0.2)
+    held = not pending.done()
+
+    mock.gate.set()
+    chunks = await asyncio.wait_for(pending, timeout=2)
+
+    assert held and chunks

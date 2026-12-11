@@ -96,6 +96,7 @@ class Stack:
     redis: Redis
     qdrant: AsyncQdrantClient
     mock: MockOllama
+    app: Any = None
 
     async def tenant(self, name: str, **policy: Any) -> Tenant:
         created = await self.http.post("/admin/tenants", json={"name": name}, headers=ADMIN)
@@ -147,9 +148,17 @@ class Stack:
 
 @asynccontextmanager
 async def running(
-    database_url: str, redis_url: str, qdrant_url: str, *, embed_upstream: str | None = None
+    database_url: str,
+    redis_url: str,
+    qdrant_url: str,
+    *,
+    embed_upstream: str | None = None,
+    script: Script | None = None,
+    **overrides: Any,
 ) -> AsyncIterator[Stack]:
-    mock = MockOllama(script=Script(chunks=ANSWER_CHUNKS), embed_upstream=embed_upstream)
+    """The gateway with its real lifespan in front of the mock Ollama; `overrides` are
+    Settings fields (e.g. `ollama_base_url` of a real Ollama, breaker timings)."""
+    mock = MockOllama(script=script or Script(chunks=ANSWER_CHUNKS), embed_upstream=embed_upstream)
     async with mock.serve() as mock_url:
         settings = Settings(  # type: ignore[call-arg]
             _env_file=None,
@@ -158,7 +167,7 @@ async def running(
             qdrant_url=qdrant_url,
             api_key_pepper=TEST_PEPPER,
             admin_token=TEST_ADMIN_TOKEN,
-            ollama_base_url=mock_url,
+            **{"ollama_base_url": mock_url, **overrides},
         )
         app = create_app(settings)
         qdrant = AsyncQdrantClient(url=qdrant_url, timeout=5, check_compatibility=False)
@@ -171,7 +180,7 @@ async def running(
                 if await qdrant.collection_exists(COLLECTION):  # a fresh store per test
                     await qdrant.delete_collection(COLLECTION)
                     await app.state.semantic.start()
-                yield Stack(http, app.state.redis, qdrant, mock)
+                yield Stack(http, app.state.redis, qdrant, mock, app)
         finally:
             await qdrant.close()
 

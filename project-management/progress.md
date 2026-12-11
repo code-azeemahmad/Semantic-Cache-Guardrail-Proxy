@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 6: Reliability and output checks (MVP) |
-| Next task | T6.7 **(exit)** Mock 500 → fallback → recovery; 30 concurrent → served / rejected split; nonexistent primary routes to fallback on real Ollama. Owner: settle the T6.7 numbers (tasks.md says 18/12 with a semaphore of 2; the recorded decision is `MAX_INFLIGHT=1`, implementation-plan.md says 17/13); ADR superseding ADR-002 (still open) |
+| Next task | T6.8 Tag **v0.1.0**; changelog. Owner: ADR superseding ADR-002 (still open) |
 | Last release | none |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -22,7 +22,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
-| 6 Reliability (v0.1.0) | In progress | 2026-12-11 | | T6.1–T6.6 done |
+| 6 Reliability (v0.1.0) | Exit passed | 2026-12-11 | | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tag pending (T6.8) |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
@@ -57,6 +57,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-11 (T6.7, Phase 6 exit)
+- Owner decision: an upstream HTTP 404 (Ollama "model not found") counts as a failure of that model, so it falls back before the first chunk and feeds the breaker; other 4xx stay ignored. Rationale: the gateway only sends model names from config, so a 404 means the configured model is missing. Without it the exit row "nonexistent primary routes to qwen2.5:0.5b" failed (real Ollama answers 404). `ProviderHTTPError.counts_as_failure`; design.md §6, failure-modes.md §2 and FM-12 updated (incl. a wrong `OLLAMA_BASE_URL` now opening both breakers → 503).
+- Exit numbers settled from config and implementation-plan.md: limits 1/16 → 17 served / 13 rejected (tasks.md said 18/12 with a semaphore of 2, stale since `MAX_INFLIGHT=1` was chosen; T6.3/T6.7 wording fixed). ADR-001 still says `MAX_INFLIGHT=2` (historical text, not edited).
+- `tests/integration/test_phase6_exit.py` (real lifespan, containers): (1) mock primary 500 → 10 fallback answers → breaker open, primary no longer called → after the 30 s cooldown (test clock injected into the router) 2 probes close it and the primary answers; (2) 30 concurrent, the mock holds model calls on a gate until all rejections are in → 17 served, 13 × 503 `overloaded` + `Retry-After`, slowest rejection 298 / 355 / 380 / 453 ms over four runs (server side 160–230 ms), shed requests never reach the model; (3) real Ollama, `PRIMARY_MODEL=no-such-model:1b` → 10 non-stream answers and one stream from qwen2.5:0.5b, primary breaker open. 3/3 green runs. One run right after the Phase 5 exit (heavy CPU embedding load) saw a 2.6 s rejection; isolated runs stay under 0.5 s.
+- Harness: mock Ollama `Script.fail_models` (failure for some models only) and `gate`; `running(script=..., **settings)`. Fix found by the exit run: `route_fallback` lost both model names to the log sanitizer (`failed_model` / `fallback_model` now allowed; config values only).
+- Tests: unit 1735 green (`test_ollama.py` 404 row, `test_router.py` 404 fallback, `test_logs.py`, `test_mock_ollama.py` +2); integration suite: a full run in parallel with a reviewer's run failed 5 tests on load (phase 2/4/5 exits, AT-3); each passes alone, and the Phase 5 exit (12/20 paraphrases, 0/46 near-misses) passed again. ruff, mypy --strict clean.
+- Reviews: PII audit PASS (Low: the fields' config-only origin rests on the callers). Reliability FAIL on a flaky first version of the exit test (timing-based overload split, 1 s real cooldown); both made deterministic (gate, test clock), plus the 404-counted assertion, async skip probe, stale "client 4xx" wording and FM-12 details.
 
 ### 2026-12-11 (T6.6)
 - `GET /readyz` (`api/health.py`): Redis ping (0.5 s), Postgres `SELECT 1` (2 s) and Ollama `health_check` (2.5 s) run together, each bounded and never raising (error class logged at debug as `readiness_check_failed`, `outcome` = the dependency; no error text anywhere). Redis also reads `degraded` while the rate gate is on its in-memory limiter; Qdrant reads the L2 flag, with `detail.qdrant` = the last failure's error class (ADR-015: a collection mismatch is now visible there). 503 `unavailable` only when Redis and Postgres are both down.

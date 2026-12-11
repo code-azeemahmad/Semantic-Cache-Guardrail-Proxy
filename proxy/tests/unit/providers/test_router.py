@@ -127,6 +127,7 @@ class TestChat:
             ProviderConnectionError("x"),
             ProviderTimeoutError("x"),
             ProviderHTTPError(500),
+            ProviderHTTPError(404),  # model missing on the server
             ProviderStreamError("x"),
         ],
     )

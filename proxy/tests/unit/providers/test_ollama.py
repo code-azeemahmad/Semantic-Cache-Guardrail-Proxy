@@ -148,7 +148,9 @@ async def test_error_event_mid_stream_raises_stream_error(client: httpx.AsyncCli
 
 @pytest.mark.parametrize(
     ("status", "counts_as_failure"),
-    [(500, True), (502, True), (503, False), (404, False), (400, False)],
+    # 404: the configured model is missing on the server (the gateway only sends model names
+    # from config), so it counts against that model and triggers the fallback (T6.7)
+    [(500, True), (502, True), (503, False), (404, True), (400, False), (422, False)],
 )
 async def test_http_status_errors_follow_breaker_failure_rules(
     client: httpx.AsyncClient, status: int, counts_as_failure: bool

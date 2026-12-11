@@ -1,8 +1,9 @@
 """The ModelProvider protocol, its result types and provider errors.
 
 The router (Phase 6) depends only on this module, never on Ollama specifics.
-`counts_as_failure` follows docs/design.md section 6: connection errors, timeouts and 5xx
-(except an overloaded 503) count toward the breaker; client 4xx do not.
+`counts_as_failure` follows docs/design.md section 6: connection errors, timeouts, 5xx
+(except an overloaded 503) and 404 (the configured model is missing on the server) count
+toward the breaker; other 4xx do not.
 """
 
 from collections.abc import AsyncIterator
@@ -13,6 +14,7 @@ from gateway.api.schemas import ChatCompletionRequest
 
 ChatChunk = dict[str, Any]  # one parsed OpenAI `chat.completion.chunk`
 OVERLOADED_STATUS = 503
+MODEL_MISSING_STATUS = 404  # Ollama: model not found; only config names are sent
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,9 @@ class ProviderHTTPError(ProviderError):
     def __init__(self, status_code: int) -> None:
         super().__init__(f"upstream returned HTTP {status_code}")
         self.status_code = status_code
-        self.counts_as_failure = status_code >= 500 and status_code != OVERLOADED_STATUS
+        self.counts_as_failure = (
+            status_code >= 500 and status_code != OVERLOADED_STATUS
+        ) or status_code == MODEL_MISSING_STATUS
 
 
 class BreakerOpenError(ProviderError):
