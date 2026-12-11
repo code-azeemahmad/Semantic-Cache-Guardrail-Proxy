@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     primary_model: str = "gemma2:2b"
     fallback_model: str = "qwen2.5:0.5b"
     embed_model: str = "nomic-embed-text"
+    embed_dim: int = Field(default=768, gt=0)  # EMBED_MODEL's output size; checked per call
     verifier_model: str = "qwen2.5:0.5b"
     # spaCy model for Presidio and the mismatch guard; installed as a dependency, never
     # downloaded at startup. md, not lg: lg needs ~800 MB more than the dev machine has.

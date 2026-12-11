@@ -44,6 +44,7 @@ def test_model_names_default_to_tech_stack_assignments() -> None:
     assert settings.fallback_model == "qwen2.5:0.5b"
     assert settings.embed_model == "nomic-embed-text"
     assert settings.verifier_model == "qwen2.5:0.5b"
+    assert settings.embed_dim == 768  # nomic-embed-text
 
 
 def test_env_var_overrides_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -114,7 +115,9 @@ def test_dev_allows_prompt_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     assert make().log_prompts is True
 
 
-@pytest.mark.parametrize("name", ["MAX_INFLIGHT", "MAX_QUEUE", "TTFT_TIMEOUT_S", "L2_TIMEOUT_MS"])
+@pytest.mark.parametrize(
+    "name", ["MAX_INFLIGHT", "MAX_QUEUE", "TTFT_TIMEOUT_S", "L2_TIMEOUT_MS", "EMBED_DIM"]
+)
 def test_non_positive_limits_are_rejected(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     monkeypatch.setenv(name, "0")
 

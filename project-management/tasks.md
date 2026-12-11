@@ -66,7 +66,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 
 ## Phase 5: Semantic cache L2 and mismatch guard (2 d)
 
-- [ ] T5.1 `embed()` via `/api/embed` with `search_query: ` prefix; dimension check
+- [x] T5.1 `embed()` via `/api/embed` with `search_query: ` prefix; dimension check
 - [ ] T5.2 `cache/semantic.py`: `ensure_collection()`, `search()`, `upsert()` with mandatory `tenant_id`, all filters, `expires_at > now`
 - [ ] T5.3 `cache/mismatch.py` (numbers incl. words, negations, comparators, entities); 40 unit cases
 - [ ] T5.4 Optional `cache/verifier.py` behind `verify_band > 0` (1.5 s timeout = miss)
