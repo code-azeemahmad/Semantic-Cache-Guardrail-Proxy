@@ -8,7 +8,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | --- | --- |
 | Current phase | Phase 7: Observability |
 | Next task | T7.1 `metrics/prom.py` with the metric list; `/metrics`. Owner: ADR superseding ADR-002 (still open) |
-| Last release | v0.1.0 (2026-12-11; tag pending the owner's go-ahead) |
+| Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
 
@@ -22,7 +22,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
-| 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; release commit ready, tag pending |
+| 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
 | 7 Observability | Not started | | | |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
@@ -63,6 +63,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 - Pre-tag docs-sync check: fixed `X-Cache-Similarity` and the 413 marked planned (api.md, design.md), relay paths and JSON stdlib logs (design.md), ADR-007 default marked provisional (database.md, `db/models.py` comment), ADR-001 amended line (`MAX_INFLIGHT=1`, CPU), failure-modes test columns (AT-1 / AT-6 / FM-14 e2e named as planned, real tests named), folder-structure tree, README status and hardware, runbook pre-flight (CPU, not GPU). Left for the owner: ADR superseding ADR-002 (dev-environment.md already describes the WSL2 CPU setup and cites it); T0.4 unticked (deferred to T1.0 by the owner); open-decision bookkeeping in docs/decisions/README.md (OD-1…OD-10 vs the three raised in progress.md).
 - Bug found by the check: a lone UTF-16 surrogate in any request string (valid JSON `"\ud800"`) made the guardrails fail closed (503 `guardrail_unavailable` + `Retry-After`, inviting a retry that can never succeed) and the upstream call raise `UnicodeEncodeError`. Now rejected at validation with 400 `invalid_request` "request contains text that is not valid Unicode" (fixed text, nothing echoed; `api/schemas.py`), and the Ollama chat body is sent as escaped ASCII JSON. Tests: `test_chat_cache.py` (content, stop, a `response_format` key → 400, model not called), `test_ollama.py` (escaped body).
 - Release checks: unit suite and ruff / mypy --strict green; full integration suite run alone: 153 passed (7 min 26 s). CI has not run on this branch chain (nothing pushed since Phase 1); `main` is still at the Phase 1 commit, so the tag sits on the stacked task branches.
+- Owner chose to tag now, locally: annotated tag `v0.1.0` on the release commit; open at tag time: ADR superseding ADR-002, CI on the chain, merge to `main`, pushing the tag.
 
 ### 2026-12-11 (T6.7, Phase 6 exit)
 - Owner decision: an upstream HTTP 404 (Ollama "model not found") counts as a failure of that model, so it falls back before the first chunk and feeds the breaker; other 4xx stay ignored. Rationale: the gateway only sends model names from config, so a 404 means the configured model is missing. Without it the exit row "nonexistent primary routes to qwen2.5:0.5b" failed (real Ollama answers 404). `ProviderHTTPError.counts_as_failure`; design.md §6, failure-modes.md §2 and FM-12 updated (incl. a wrong `OLLAMA_BASE_URL` now opening both breakers → 503).
