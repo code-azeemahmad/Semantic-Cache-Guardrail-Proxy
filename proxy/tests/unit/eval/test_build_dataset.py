@@ -40,7 +40,7 @@ def rows(n: int) -> list[Any]:
 
 
 def pair(a: str = "Is it 30 days?", b: str = "Is it 60 days?", **extra: str) -> dict[str, str]:
-    base = {"a": a, "b": b, "label": "different", "category": "numbers", "source": "test"}
+    base = {"a": a, "b": b, "label": "different", "category": "numbers", "source": "T0.0 test"}
     return {**base, **extra}
 
 
@@ -125,6 +125,7 @@ def test_serialize_is_byte_stable_and_keeps_unicode() -> None:
         (pair(a="   "), "empty"),
         (pair(b="Email jane.doe@example.com about 60 days?"), "PII"),
         (pair(b="Call 415-555-0134 about 60 days?"), "PII"),
+        (pair(source="Is the refund window 30 days?"), "source"),
     ],
 )
 def test_validate_rejects_bad_rows(bad: dict[str, str], message: str) -> None:

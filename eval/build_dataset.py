@@ -47,6 +47,8 @@ NEAR_MISS_CATEGORIES = frozenset(
 CATEGORIES = {"different": NEAR_MISS_CATEGORIES, "same": frozenset({"paraphrase"})}
 FIELDS = ("a", "b", "label", "category", "source")
 # Hand-written pairs must never carry personal data; a cheap tripwire, not a PII detector.
+# `source` lands in the committed eval/report/pairs.csv: a short tag, never text.
+SOURCE = re.compile(r"T\d+\.\d+ [\w -]{1,30}|mismatch-case:\d{4}-\d{2}-\d{2}")
 PII_LIKE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\b\d{3}[-. ]\d{3}[-. ]\d{4}\b")
 
 
@@ -137,6 +139,8 @@ def _row_errors(where: str, row: dict[str, Any], label: str) -> list[str]:
         errors.append(f"{where}: empty text")
     elif a == b:
         errors.append(f"{where}: a and b identical")
+    if not SOURCE.fullmatch(str(row["source"])):
+        errors.append(f"{where}: source must be a short tag like 'T8.1 hand-written'")
     if PII_LIKE.search(f"{a} {b}"):
         errors.append(f"{where}: PII-like text (use obviously fake values, or none)")
     return errors

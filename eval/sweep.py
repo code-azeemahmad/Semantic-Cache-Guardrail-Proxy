@@ -17,7 +17,7 @@ on (ties: the higher threshold). Then verifier configurations around it: thresho
 chosen - 0.05 up to chosen, bands 0.02 / 0.05 / 0.10.
 
 Outputs in `eval/report/`: sweep.csv (one row per configuration), pairs.csv (one row per pair:
-id, group, label, category, score, guard reason, verdict; no text), summary.json (setup, chosen
+id, group, label, category, score, guard reason, verdict, source; no text), summary.json (setup, chosen
 threshold, verifier latency). Vectors and verdicts (with each call's latency) are cached under `eval/data/cache/`
 (git-ignored), keyed by model and text, so a rerun reproduces the same numbers; `--no-cache`
 recomputes everything. Every run re-embeds a few cached texts and records the drift.
@@ -77,6 +77,7 @@ class Scored:
     score: float
     guard: str | None  # mismatch reason, None when the guard lets it through
     verdict: str | None = None  # verifier outcome, when it was asked
+    source: str = ""  # who wrote the pair (T5.3 / T8.1 / T8.2 held-out) or the QQP row
 
 
 # --- pure: acceptance and rates -------------------------------------------------------------
@@ -320,6 +321,7 @@ def score_pairs(
             category=p["category"],
             score=round(cosine(vectors[p["a"]], vectors[p["b"]]), 6),
             guard=guard_reason(p["b"], p["a"], entities),
+            source=p["source"],
         )
         for p in pairs
     ]

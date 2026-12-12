@@ -139,6 +139,32 @@ CASES: list[Case] = [
         R.DIRECTION,
     ),
     Case("Is Paris bigger than London?", "Is London bigger than Paris?", R.DIRECTION),
+    # negation by prefix (T8.2): a negating prefix on a word the other side has
+    Case(
+        "Is this medicine safe with alcohol?", "Is this medicine unsafe with alcohol?", R.NEGATION
+    ),
+    Case(
+        "Is the update compatible with Windows 10?",
+        "Is the update incompatible with Windows 10?",
+        R.NEGATION,
+    ),
+    Case("Is the coupon valid on sale items?", "Is the coupon invalid on sale items?", R.NEGATION),
+    Case(
+        "List the services that are available on weekends",
+        "List the services that are unavailable on weekends",
+        R.NEGATION,
+    ),
+    Case("Is the plan non-refundable?", "Is the plan refundable?", R.NEGATION),
+    Case("Is the data reversible?", "Is the data irreversible?", R.NEGATION),
+    # antonyms (T8.2): opposite poles of the same group on the two sides
+    Case("Does the hotel allow pets?", "Does the hotel forbid pets?", R.ANTONYM),
+    Case("How do I enable two-factor login?", "How do I disable two-factor login?", R.ANTONYM),
+    Case("Which months are warmer than June?", "Which months are colder than June?", R.ANTONYM),
+    Case("Can I check in 2 hours early?", "Can I check in 2 hours late?", R.ANTONYM),
+    Case("How do I increase the font size?", "How do I decrease the font size?", R.ANTONYM),
+    Case("Why was my request accepted?", "Why was my request declined?", R.ANTONYM),
+    Case("Is the shop open on Sunday?", "Is the shop closed on Sunday?", R.ANTONYM),
+    Case("How do I send money abroad?", "How do I receive money from abroad?", R.ANTONYM),
     # uncertain extraction is a miss
     Case("Who is Jane Smith?", "Who is Jane Smith?", R.UNCERTAIN, JANE, None),
     Case("Who is Jane Smith?", "Who is Jane Smith?", R.UNCERTAIN, None, JANE),
@@ -176,6 +202,15 @@ CASES: list[Case] = [
     Case("Is it 2.5 million users?", "Is it 2500000 users?", None),
     Case("How do I get to the airport?", "How can I get to the airport?", None),
     Case("Convert 5 celsius to fahrenheit", "Change 5 celsius into fahrenheit", None),
+    # T8.2: prefixed words and one-sided antonym words must not reject paraphrases
+    Case("How do I install the app?", "How can I install the app?", None),
+    Case("Is the hotel pet friendly?", "Does the hotel allow pets?", None),
+    Case("Why was my card declined?", "Why was my card rejected?", None),
+    Case("Does the plan include support?", "Is support included in the plan?", None),
+    Case("How do I unsubscribe?", "How can I unsubscribe?", None),
+    Case("Can I invite a friend?", "Can I invite my friend?", None),
+    Case("When does the sale end?", "When does the sale finish?", None),
+    Case("What is a unit test?", "What's a unit test?", None),
 ]
 
 
@@ -241,6 +276,7 @@ def test_reasons_are_fixed_labels() -> None:
         "numbers",
         "arithmetic",
         "negation",
+        "antonym",
         "comparison",
         "direction",
         "time",

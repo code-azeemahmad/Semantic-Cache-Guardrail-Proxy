@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 8: Evaluation |
-| Next task | T8.3 chart + `eval/report/report.md` (owner decision pending: guard antonym/affix negation before the final sweep?) |
+| Next task | T8.3 chart + `eval/report/report.md` |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
 | Blockers | None. Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
 | Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
@@ -24,7 +24,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
 | 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min; lifted to 1 h by ADR-017, 2026-12-12); Grafana memory fixed |
-| 8 Evaluation | In progress | 2026-12-12 | | T8.1 dataset (seed 20261212); T8.2 sweep: guard on, 0.95 chosen (QQP dup 25.0%, near-miss 2.0%); 0.90 gives near-miss 6.7% |
+| 8 Evaluation | In progress | 2026-12-12 | | T8.1 dataset (seed 20261212); T8.2 sweep, then guard negation fix (owner): guard on, **0.88 chosen** (QQP dup 45.5%, paraphrases 72.6%, near-miss 1.7%, 3/180) |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
 | 11 Admin UI (v1.1.0) | Not started | | | |
@@ -50,6 +50,9 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Verifier, real qwen2.5:0.5b alone (WSL CPU), 66 T5.3 eval pairs with the 1.5 s deadline: cold first call; latency; verdicts | cold 4.0 s; p50 337 / p95 609 / max 741 ms; near-misses 43/46 rejected (3 wrongly accepted), paraphrases 6/20 accepted | 1.5 s deadline; L2 budget 250 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
 | 2026-12-12 | Threshold sweep, guard on (nomic-embed-text, `en_core_web_md`, 2,200 pairs): QQP dup hit / paraphrase hit / QQP non-dup wrong / near-miss wrong / wrong share of eligible | **0.95 (chosen): 25.0% / 32% / 2.6% / 2.0% (3/150) / 1.3%**. 0.90 (current default): 39.8% / 58% / 8.4% / 6.7% (10/150) / 4.3%. 0.85: 50.6% / 72% / 12.0% / 10.7% / 6.2% | near-miss ≤ 2% (AT-9) | T8.2 |
+| 2026-12-12 | Sweep after the guard learned prefix negation + antonyms (owner decision), 2,242 pairs incl. 42 held out, guard on: QQP dup / paraphrase / QQP non-dup wrong / near-miss wrong / share | **0.88 (chosen): 45.5% / 72.6% / 9.2% / 1.7% (3/180) / 4.2%**. 0.90: 39.8% / 62.9% / 8.2% / 1.1% (2/180) / 3.7%. 0.87: 47.8% / 75.8% / 9.7% / 2.2% | near-miss ≤ 2% (AT-9) | T8.2 |
+| 2026-12-12 | Held-out pairs (30 near-misses, 12 paraphrases, written before the guard change) at 0.88, guard on | near-misses 1/30 served (normal vs abnormal: prefix not in the list); paraphrases 11/12 | | T8.2 |
+| 2026-12-12 | Cost of the new checks | newly reject 1/1,000 QQP duplicates, 0/62 paraphrases; catch 15 more near-misses | | T8.2 |
 | 2026-12-12 | Same, guard off | 0.95: 32.2% / 36% / 3.3% / 22.0%; 0.90: 56.0% / 66% / 13.4% / 52.7% | | T8.2 |
 | 2026-12-12 | Verifier qwen2.5:0.5b on 521 guard-passing pairs scored 0.90–1.00 (nomic loaded, 1.5 s deadline) | p50 331 / p95 518 ms, 0 timeouts; 79 YES / 442 NO; rejected all 10 near-misses the guard missed. Best config within 2%: 0.90 + band 0.05 → QQP dup 25.7% (vs 25.0% without it). A first run right after loading: p95 1,505 ms, 140/521 timeouts | 1.5 s deadline | T8.2 |
 | 2026-12-11 | MISS p95 vs an instant mock Ollama (whole request, so an upper bound on gateway overhead; same setup, 50 distinct prompts × 5 runs): median of run p95s; p50 median | 21.4 ms (19.5–22.0); 16.4 ms | < 60 ms | |
@@ -72,6 +75,22 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
 
 ## Log
+
+### 2026-12-12 (T8.2, guard negation fix; owner decision)
+- **Owner decision:** improve the guard's negation handling, then sweep again, instead of accepting 0.95.
+- **Held-out set first:** 30 near-misses and 12 paraphrases (`T8.2 held-out`), committed in 69b8858 before any guard change and not tuned to afterwards.
+- **`cache/mismatch.py`:**
+  - negation by prefix: un/in/im/il/ir/dis/non + a word of 4+ letters that only the other side has;
+  - "non" added to the negation words;
+  - new reason `antonym`, from a table of 23 opposite-pole groups. It rejects only when both sides use a group with different poles.
+
+  enable/disable needed its own group, because "disable" is dis + "able". 15 unit rows were added, 7 negation and 8 paraphrase guards. Tenant-isolation review: pass.
+- **Result:** the §3 rule now picks **0.88**. QQP duplicate hit rate goes from 25.0% to 45.5%; near-miss wrong hits are 3/180. The remaining leaks:
+  - debit/credit swapped (0.979);
+  - normal/abnormal (held out, 0.958);
+  - "20% off" vs "20% on top of" (0.892).
+- **Verifier:** 594 pairs in its window (205 new calls), p50 348 / p95 630 ms. No verifier configuration within 2% beats 0.88 without it.
+- **Reproducibility:** a cached rerun is byte-identical. `pairs.csv` now carries `source`.
 
 ### 2026-12-12 (T8.2)
 - `eval/sweep.py` runs the production L2 decision without Qdrant:

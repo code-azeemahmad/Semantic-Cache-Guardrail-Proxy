@@ -8,7 +8,7 @@ The semantic cache is only worth having if it is measured. This document defines
 | --- | --- | --- | --- |
 | Duplicates | 1,000 pairs | QQP, fixed seed | Sanity check (QQP means same intent, not same answer) |
 | Non-duplicates | 1,000 pairs | QQP, fixed seed | Sanity check |
-| Near-misses | ~150 pairs | Hand-written: numbers, negations, entities, comparatives, dates | **Decisive test** |
+| Near-misses | ~150 pairs (180 built) | Hand-written: numbers, negations, entities, comparatives, dates | **Decisive test** |
 | Domain paraphrases | ~50 pairs | Hand-written | Realistic hits |
 
 Built by `uv run --project proxy --group eval python eval/build_dataset.py` (T8.1). Every file under `eval/data/` uses one schema: `{"a", "b", "label": "same" | "different", "category", "source"}`.
@@ -17,8 +17,8 @@ Built by `uv run --project proxy --group eval python eval/build_dataset.py` (T8.
 | --- | --- | --- | --- |
 | `qqp_duplicates.jsonl` | 1,000 | No | QQP pairs with label 1, `source` `qqp:train:<idx>` |
 | `qqp_non_duplicates.jsonl` | 1,000 | No | QQP pairs with label 0 |
-| `near_misses.jsonl` | 150 | Yes | 46 seeded in T5.3 from the mismatch unit table, plus 104 hand-written in T8.1. Categories: numbers 32, negation 25, entities 26, comparison 21, time 20, arithmetic 15, direction 11 |
-| `paraphrases.jsonl` | 50 | Yes | 20 from T5.3 and 30 from T8.1, covering support, billing, shipping, how-to and facts |
+| `near_misses.jsonl` | 180 | Yes | 46 seeded in T5.3 from the mismatch unit table, 104 hand-written in T8.1, and 30 held out in T8.2. Categories: numbers 33, negation 43, entities 27, comparison 26, time 22, arithmetic 15, direction 14 |
+| `paraphrases.jsonl` | 62 | Yes | 20 from T5.3, 30 from T8.1 and 12 held out in T8.2, covering support, billing, shipping, how-to and facts |
 | `manifest.json` | | Yes | Seed, QQP source and revision, and per file the row count, category counts and sha256. It has no timestamps, so a rebuild is byte-identical |
 
 - **QQP source.** `nyu-mll/glue`, config `qqp`, split `train`, revision `bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c`. The builder fetches only `qqp/train-00000-of-00001.parquet` (`hf_hub_download`, cached under `~/.cache/huggingface`).
@@ -35,6 +35,7 @@ Built by `uv run --project proxy --group eval python eval/build_dataset.py` (T8.
 
   After any edit, rebuild so the manifest matches. A unit test fails if it doesn't.
 - **Adding a case.** Add single cases with the `/mismatch-case` skill. The T8.1 rows are deliberately **not** in the mismatch unit table: some are hard cases the guard may miss, such as lower-case entities, "a dozen" vs 10, last week vs next week, and increase vs decrease. The sweep measures them and the report lists the misses.
+- **Held-out rows (`source` `T8.2 held-out`).** These rows were committed (69b8858) before the guard learned prefix negation and antonyms, and the guard was not tuned to them afterwards. They check that the T8.2 guard change generalizes beyond the T8.1 leaks that motivated it. `pairs.csv` carries `source`, so the report can split results by origin.
 - **Phase 5 exit test.** `test_phase5_exit.py` uses only the T5.3 rows, so growing these files does not move that past gate.
 
 ## 2. Threshold sweep (`eval/sweep.py`)

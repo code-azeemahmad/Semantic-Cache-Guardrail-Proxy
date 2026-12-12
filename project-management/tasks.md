@@ -100,7 +100,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 ## Phase 8: Evaluation harness (1.5 d)
 
 - [x] T8.1 `eval/build_dataset.py`: QQP 1,000 + 1,000 (fixed seed), ~150 near-misses, ~50 paraphrases (2026-12-12: seed 20261212, pinned GLUE revision, 150 / 50 hand-written, manifest + `--check`)
-- [x] T8.2 `eval/sweep.py`: 0.80–0.98 step 0.01, guard off/on, verifier on best (2026-12-12: chosen 0.95 by the §3 rule; 0.90 fails AT-9 on the full set, 10/150; negation affixes and antonyms leak)
+- [x] T8.2 `eval/sweep.py`: 0.80–0.98 step 0.01, guard off/on, verifier on best (2026-12-12: first run chose 0.95, with 0.90 failing AT-9 at 10/150 because negation affixes and antonyms leaked; after the guard fix and held-out pairs, 0.88 is chosen: QQP dup 45.5%, near-miss 3/180)
 - [ ] T8.3 Chart + `eval/report/report.md`
 - [ ] T8.4 `eval/latency_bench.py`: 200 requests, p50/p95 per cache status
 - [ ] T8.5 Finalize ADR-007; migration if default threshold changes; README results
