@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 7: Observability |
-| Next task | T7.6 `/admin/requests` (keyset, max 200), `/admin/stats` |
+| Next task | T7.7 `loadtest/steady.js` |
 | Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -23,7 +23,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
-| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.5 done |
+| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.6 done |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
@@ -57,6 +57,17 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-12 (T7.6, admin request log and stats)
+- `GET /admin/requests` and `GET /admin/stats` (`api/admin_log.py`, `api/admin_log_schemas.py`, read queries in new `db/log_queries.py`). Same admin auth (checked before any parameter) and `no-store`. Query models forbid unknown parameters.
+- `/admin/requests`: filters tenant, outcome, cache status (`none` = ended before the cache step), `since` (inclusive) / `until` (exclusive); `limit` 1–200 (default 50); newest first with keyset pagination on `(created_at, id)`, fetching limit + 1 to know whether another page exists. The cursor is base64url of `created_at|id|filter-hash` (12 hex of sha256 over the normalised filter), parsed strictly; any other or reused-with-other-filters cursor is 400 `cursor: is invalid`. Rows have every column except the internal id.
+- `/admin/stats`: window default last 24 h, max 30 days (retention); counts by outcome × cache status, hit rate overall and by layer over rows that reached the cache step (same definition as the Grafana panel), exact p50/p95 per cache status (`percentile_cont`), guardrail counts by category/action (`jsonb_each_text` on `guardrail_flags`), token totals.
+- Postgres unreachable or a query past the 2 s command timeout → 503 `overloaded` "request log is temporarily unavailable", `Retry-After: 5`, logged `admin_request_log_unavailable` (error class only).
+- Shared changes: admin error responses now carry `Cache-Control: no-store` too (api.md promised it for every admin response; errors lacked it before); query-string validation errors name the field (`limit: is out of range`, `since: must include a time zone`) using the query field names only, and an unknown query parameter is the fixed `request has an unsupported query parameter` (never its name); `admin._sessions` → `admin.sessions` (shared with the new router).
+- Measured (500,000 rows over 14 days, Postgres 16, 2 s timeout on): a 200-row page 3–6 ms whether newest, one tenant or 10 days deep; stats 1 day 30–43 ms, 7 days 96 ms (one tenant) / 271 ms (all), 14 days 245 / 645 ms. Stats time grows with rows in the window; a 30-day window at this volume would approach the 2 s timeout (then a clean 503; api.md says to narrow the window).
+- Tests: unit `test_admin_log.py` (59: cursor round trip and 12 forged/damaged forms, filter binding, window defaults and limits, stats arithmetic incl. no-cache and empty cases, auth before validation, tenant key / near-miss token 401 with no-store, fixed-text 400s, unreachable DB and query timeout 503, one-extra-row paging, extreme times, the unavailable event's fields, PII-shaped input in names/values/cursor absent from responses and logs); integration `test_admin_log.py` (6 on Postgres 16: 7 rows with tied timestamps walked in 4 pages without loss or repeats, row fields, combined filters, stats against known rows incl. tenant scoping of the guardrail breakdown, default window, empty window). Unit 1919 green; ruff, mypy --strict clean; integration admin API, admin log and request log 27/27.
+- Reviews: tenant isolation PASS (applied: tenant-key and near-miss-token tests, guardrail tenant-scoping test, cursor bound to its filter); PII audit PASS (applied: times bounded to 2000–9000 so `until=0001-01-01` is a 400, not a 500 from date arithmetic; stats error text allow-listed; log-event and PII no-echo tests; its INFO note was a real regression, fixed: merging the query field names into the body list made an unknown body field `tenant_id` read `tenant_id: is invalid` instead of `invalid request`, caught by the existing admin integration test). Not applied: re-validating labels on read (rows are folded to labels when written, `build_row`).
+- Left as is: the other admin endpoints still answer 500 when Postgres is down (pre-existing; only the new read endpoints map it to 503).
 
 ### 2026-12-12 (T7.5, Grafana alerts)
 - Two scrape-time gauges so the alerts have something to read: `queue_capacity` (`AdmissionLimiter.max_queue`, so the queue rule never hard-codes `MAX_QUEUE`) and `ratelimit_degraded` (`RateLimitGate.degraded`, before only in `/readyz`). Dashboard: queue panel shows depth against capacity; new Rate limits stat (Redis / in memory).

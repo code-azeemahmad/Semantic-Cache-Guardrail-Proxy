@@ -21,7 +21,8 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
       logs.py                   # [1] structlog JSON with the field allow-list
       provisioning.py           # [2] logic behind scripts/seed.py and scripts/create_key.py
       api/                      # [1] chat.py, relay.py, upstream.py, sse.py, request_id.py, schemas.py, errors.py,
-                                # app_state.py; [2] admin.py, admin_schemas.py, auth.py; [6] health.py (/readyz); [7] metrics.py (/metrics)
+                                # app_state.py; [2] admin.py, admin_schemas.py, auth.py; [6] health.py (/readyz); [7] metrics.py (/metrics),
+                                # admin_log.py + admin_log_schemas.py (/admin/requests, /admin/stats)
       pipeline/                 # [4] context.py, orchestrator.py, eligibility.py; [5] l2.py; [6] buffered.py
       auth/                     # [2] key hashing, lookup, generation, tenant state (read-through caches)
       ratelimit/                # [2] token_bucket.lua, limiter.py, tokens.py, keys.py, gate.py, degraded.py
@@ -29,7 +30,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
       cache/                    # [4] keys, exact, replay; [5] semantic, mismatch, verifier, entities
       providers/                # [1] base, ollama, models; [5] embeddings; [6] breaker, router, concurrency
       metrics/                  # [7] prom.py (metric definitions and helpers), __init__.py
-      db/                       # [2] models, session, repo; [7] request_row (log row, facts), log_writer
+      db/                       # [2] models, session, repo; [7] request_row (log row, facts), log_writer, log_queries (admin reads)
       scheduler/                # [7] run.py (jobs and loop), __init__.py
     tests/
       unit/                     # pure logic

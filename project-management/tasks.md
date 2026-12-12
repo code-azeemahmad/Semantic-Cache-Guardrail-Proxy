@@ -92,7 +92,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T7.3 `scheduler/run.py`: expired Qdrant points every 15 min; daily prune > 30 days
 - [x] T7.4 `compose.observability.yaml`, Prometheus 5 s scrape, provisioned Grafana dashboard
 - [x] T7.5 Grafana alerts (breaker, 5xx, queue, Redis degraded)
-- [ ] T7.6 `/admin/requests` (keyset, max 200), `/admin/stats`
+- [x] T7.6 `/admin/requests` (keyset, max 200), `/admin/stats`
 - [ ] T7.7 `loadtest/steady.js`
 - [ ] T7.8 **(exit)** 5-min steady run consistent in Grafana and stats; killed Postgres does not slow requests
 

@@ -16,16 +16,19 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from gateway.api.admin_log_schemas import LOG_FIELD_NAMES, LOG_VALIDATOR_MESSAGES
 from gateway.api.admin_schemas import ADMIN_FIELD_NAMES
 from gateway.api.admin_schemas import VALIDATOR_MESSAGES as ADMIN_VALIDATOR_MESSAGES
 from gateway.api.schemas import FIELD_NAMES as CHAT_FIELD_NAMES
 from gateway.api.schemas import MAX_STOP_SEQUENCES
 from gateway.api.schemas import VALIDATOR_MESSAGES as CHAT_VALIDATOR_MESSAGES
 
-FIELD_NAMES = CHAT_FIELD_NAMES | ADMIN_FIELD_NAMES
-VALIDATOR_MESSAGES = CHAT_VALIDATOR_MESSAGES | ADMIN_VALIDATOR_MESSAGES
+FIELD_NAMES = CHAT_FIELD_NAMES | ADMIN_FIELD_NAMES  # request bodies
+QUERY_FIELD_NAMES = LOG_FIELD_NAMES  # query strings (admin request log)
+VALIDATOR_MESSAGES = CHAT_VALIDATOR_MESSAGES | ADMIN_VALIDATOR_MESSAGES | LOG_VALIDATOR_MESSAGES
 
 HTTP_SERVER_ERROR = 500
+ADMIN_PATH_PREFIX = "/admin/"
 
 logger = structlog.get_logger(__name__)
 
@@ -180,8 +183,10 @@ def error_response(request: Request, error: GatewayError) -> JSONResponse:
     if facts is not None:
         facts.error_code = error.code  # a fixed label, for the request log
     body = error_body(error, _request_id(request))
-    headers = {"Retry-After": str(error.retry_after_s)} if error.retry_after_s else None
-    return JSONResponse(status_code=error.status_code, content=body, headers=headers)
+    headers = {"Retry-After": str(error.retry_after_s)} if error.retry_after_s else {}
+    if request.url.path.startswith(ADMIN_PATH_PREFIX):
+        headers["Cache-Control"] = "no-store"  # every admin response, errors too (api.md)
+    return JSONResponse(status_code=error.status_code, content=body, headers=headers or None)
 
 
 # Reason per pydantic error type; pydantic's own `msg` is never shown (it can quote input).
@@ -197,6 +202,7 @@ TYPE_REASONS = {
     "literal_error": "has an unsupported value",
     "string_too_long": "is too long",
     "string_pattern_mismatch": "has an unsupported format",
+    "timezone_aware": "must include a time zone",
     **dict.fromkeys(
         [
             "bool_parsing",
@@ -219,6 +225,8 @@ NOT_AN_OBJECT = "request body must be a JSON object"
 INVALID_JSON = "request body is not valid JSON"
 STOP_MESSAGE = f"must be a string or a list of at most {MAX_STOP_SEQUENCES} strings"
 UNKNOWN_REASON = "is invalid"
+UNKNOWN_QUERY_PARAMETER = "request has an unsupported query parameter"
+REQUEST_PARTS = ("body", "query")  # FastAPI's location prefix, not part of the field path
 
 
 def validation_message(exc: RequestValidationError) -> str:
@@ -228,12 +236,16 @@ def validation_message(exc: RequestValidationError) -> str:
         return InvalidRequestError.default_message
     first = errors[0]
     kind = str(first.get("type", ""))
-    path = [part for part in first.get("loc", ()) if part != "body"]
+    loc = tuple(first.get("loc", ()))
+    path = [part for part in loc if part not in REQUEST_PARTS]
+    if kind == "extra_forbidden" and loc[:1] == ("query",):
+        return UNKNOWN_QUERY_PARAMETER  # never the parameter's name: it is client input
     if kind == "json_invalid":
         return INVALID_JSON
     if not path and kind in ("model_attributes_type", "model_type", "dict_type"):
         return NOT_AN_OBJECT
-    location = _location(path)
+    names = QUERY_FIELD_NAMES if loc[:1] == ("query",) else FIELD_NAMES
+    location = _location(path, names)
     if location == "stop":
         return f"stop: {STOP_MESSAGE}"
     reason = TYPE_REASONS.get(kind) or _validator_reason(first) or UNKNOWN_REASON
@@ -242,11 +254,11 @@ def validation_message(exc: RequestValidationError) -> str:
     return f"{location}: {reason}"
 
 
-def _location(path: list[Any]) -> str:
+def _location(path: list[Any], names: frozenset[str]) -> str:
     """Schema field names and list indexes only, up to the first other part."""
     kept: list[str] = []
     for part in path:
-        if isinstance(part, int) or part in FIELD_NAMES:
+        if isinstance(part, int) or part in names:
             kept.append(str(part))
         else:
             break
