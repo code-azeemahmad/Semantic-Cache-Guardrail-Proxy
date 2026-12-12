@@ -6,7 +6,7 @@ Per-phase work breakdown with exit criteria ("done when"). Task IDs (`T<phase>.<
 
 - `uv init proxy`; deps FastAPI, uvicorn, httpx, pydantic-settings, structlog; dev deps ruff, mypy, pytest, pytest-asyncio, respx, pytest-cov.
 - `deploy/compose.yaml`: Redis 7, pinned Qdrant (≥ 1.11; v1.20.3 pinned in Phase 0), Postgres 16; named volumes; healthchecks.
-- Set Ollama variables ([dev-environment.md](dev-environment.md)), `ollama list`, verify `host.docker.internal` from a container, `ollama ps`.
+- Set Ollama variables ([dev-environment.md](dev-environment.md)), `ollama list`, verify container → Ollama reachability (on this machine: host networking, ADR-016), `ollama ps`.
 - `.env.example`, `config.py`, Makefile (targets per DA-8), `.pre-commit-config.yaml` (ruff, mypy, gitleaks), CI for lint + unit tests.
 - Confirm `docs/requirements.md`, `docs/design.md`, ADR-001 and ADR-002 (drafted in this doc set) still match.
 - **Done when:** a fresh clone runs `make up && make test` and CI is green.
@@ -95,6 +95,6 @@ Per-phase work breakdown with exit criteria ("done when"). Task IDs (`T<phase>.<
 ## Start here
 
 1. Create the repo and WSL2 environment; get `make up` working.
-2. Set the Ollama variables, verify `host.docker.internal` from a container, run `ollama ps`.
+2. Set the Ollama variables, verify container → Ollama reachability (host networking here, ADR-016), run `ollama ps`.
 3. Build Phase 1 and test it with the OpenAI SDK and mock Ollama.
 4. Only then add tenants and limits (Phase 2).

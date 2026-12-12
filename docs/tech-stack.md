@@ -2,7 +2,7 @@
 
 Pin exact versions when Phase 0 starts, from the official docs listed at the end. Record the pins here and in `uv.lock` / Compose.
 
-## 1. Models (Ollama on the Windows host)
+## 1. Models (Ollama in WSL2, CPU; ADR-016)
 
 | Role | Model | Notes |
 | --- | --- | --- |

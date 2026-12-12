@@ -41,6 +41,7 @@ Each has a working assumption so work is not blocked. Answering one may change t
 | OD-7 | Always-on public endpoint, or recorded demo with on-demand runs? | On-demand runs + recorded demo | PRD DoD, deployment |
 | OD-9 | Where do nightly backups go (same disk is not a real backup)? | Separate Windows drive or cloud folder, path TBD | runbook |
 | OD-10 | Repository license (public repo)? | MIT | README |
+| OD-12 | A stuck-PII-worker threshold independent of the queue wait (raised in T3.8)? | No: the queue-wait bound and shedding of ADR-010 stand alone | ADR-010 (would amend), failure-modes |
 
 ## Decided
 
@@ -51,3 +52,4 @@ Open decisions the owner has answered, with where the answer now lives.
 | OD-11 | Auth cache during a Postgres outage (raised in T7.8): entries expired 300 s after fill even while in use, so every key got 503 within 5 minutes of an outage | Serve stale while Postgres is down (owner, 2026-12-12): fresh 300 s, kept 1 h, compare-and-set write-back | [ADR-017](ADR-017-auth-cache-serve-stale.md), failure-modes FM-3, database.md, runbook section 4 |
 | OD-8 | Alert channel: email or Discord webhook? | Discord webhook (owner, 2026-12-12), as provisioned in T7.5; `ALERT_DISCORD_WEBHOOK_URL` in `.env` | deployment.md section 5, runbook section 3, design.md section 9 |
 | (T4.2) | Unset `temperature`: cache-ineligible, or should the gateway pin one for cacheable requests? | Confirmed ineligible, never cached (owner, 2026-12-12): Ollama samples at its own default (~0.8), so the answer is not reproducible; the gateway does not invent a temperature | design.md section 4 (eligibility, `temperature` rule) |
+| (T3.8) | The documented 256 KB request body cap (413) was not enforced: add a task or mark it planned? | Enforce it (owner, 2026-12-12): `api/body_limit.py`, every route that reads a body | api.md section 1, design.md step 1, security.md |

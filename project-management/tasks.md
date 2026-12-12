@@ -17,7 +17,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 
 ## Phase 1: Passthrough proxy with streaming (1.5 d)
 
-- [~] T1.0 (from T0.4) Ollama host: owner writes the ADR superseding ADR-002 (Ollama in WSL2, CPU only); Ollama env vars; container → Ollama reachability (`host.docker.internal` or WSL IP); `ollama ps` and CPU latency check, revisit `TTFT_TIMEOUT_S`; record in progress.md — **done 2026-12-10 except the ADR**: owner decided CPU-only on this laptop (no NVIDIA GPU present); Ollama stays a WSL systemd service; models gemma2:2b / qwen2.5:0.5b / nomic-embed-text measured; ADR superseding ADR-002 still to be written by the owner (`/new-adr`)
+- [x] T1.0 (from T0.4) Ollama host: owner writes the ADR superseding ADR-002 (Ollama in WSL2, CPU only); Ollama env vars; container → Ollama reachability (`host.docker.internal` or WSL IP); `ollama ps` and CPU latency check, revisit `TTFT_TIMEOUT_S`; record in progress.md — **done 2026-12-10 except the ADR**: owner decided CPU-only on this laptop (no NVIDIA GPU present); Ollama stays a WSL systemd service; models gemma2:2b / qwen2.5:0.5b / nomic-embed-text measured; ADR-016 (supersedes ADR-002) written 2026-12-12
 - [x] T1.1 App factory + lifespan with shared `httpx.AsyncClient` (2 s / 120 s / pool 20)
 - [x] T1.2 Chat request schema (validation rules from api.md) and `GatewayError` + handler
 - [x] T1.2a Error-message hardening (PII audit of T1.2): fixed default messages per `GatewayError` subclass, guardrail errors built from a category enum; validation messages from an allowlist (no raw pydantic `value_error` text, `loc` limited to schema names/indexes); Starlette `HTTPException` (404/405/body parse) mapped to the OpenAI shape; clearer `stop` union message
@@ -95,6 +95,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T7.6 `/admin/requests` (keyset, max 200), `/admin/stats`
 - [x] T7.7 `loadtest/steady.js`
 - [x] T7.8 **(exit)** 5-min steady run consistent in Grafana and stats; killed Postgres does not slow requests
+- [x] T7.9 (open items before Phase 8, 2026-12-12) every admin route 503 when Postgres is down (`api/admin_db.py`); 256 KB body cap, 413 (`api/body_limit.py`); `/metrics` bearer token (`METRICS_TOKEN`, Compose secret for Prometheus); gateway-not-scraped alert; auth serves stale entries while Postgres is down (OD-11, ADR-017); ADR-016; OD-8 and unset temperature decided
 
 ## Phase 8: Evaluation harness (1.5 d)
 

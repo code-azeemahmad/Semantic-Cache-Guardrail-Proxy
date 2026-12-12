@@ -9,8 +9,8 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Current phase | Phase 8: Evaluation |
 | Next task | T8.1 `eval/build_dataset.py` |
 | Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
-| Blockers | Owner's ADR superseding ADR-002; `make` not installed in the WSL distro (Claude Code ran the targets' commands directly). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
-| Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
+| Blockers | None. Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
+| Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
 
 ## Phase tracker
 

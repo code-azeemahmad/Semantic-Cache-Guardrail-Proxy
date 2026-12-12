@@ -1,6 +1,6 @@
 # API
 
-OpenAI-compatible public API, a token-protected admin API, and unauthenticated operational endpoints that are never public. FastAPI generates the OpenAPI schema; the V1.1 dashboard generates its TypeScript types from it.
+OpenAI-compatible public API, a token-protected admin API, and operational endpoints that take no client key (`/metrics` needs `METRICS_TOKEN`) and are never public. FastAPI generates the OpenAPI schema; the V1.1 dashboard generates its TypeScript types from it.
 
 ## 1. Public endpoints (client API key)
 
@@ -26,7 +26,7 @@ Accepted fields: `model`, `messages`, `stream`, `temperature`, `top_p`, `max_tok
 | `model` | `default` or an allow-listed Ollama name; unknown → 400 `model_not_allowed`; fallback cannot be requested directly |
 | Unsupported features (`tools`, `tool_choice`, `functions`, `function_call`, `logprobs`, `top_logprobs`, `audio`, images, `n > 1`) | 400 `invalid_request`, never silently ignored |
 
-Prompt longer than `max_prompt_tokens` (default ~3,000) → 400 `prompt_too_long`. Body over 256 KB (declared `Content-Length` or bytes actually received) → 413 `request_too_large`, before the body is parsed (`api/body_limit.py`; every route). Any string holding a lone UTF-16 surrogate (valid JSON such as `"\ud800"`, not text) → 400 `invalid_request` "request contains text that is not valid Unicode".
+Prompt longer than `max_prompt_tokens` (default ~3,000) → 400 `prompt_too_long`. Body over 256 KB (declared `Content-Length` or bytes actually received) → 413 `request_too_large`, before the body is parsed (`api/body_limit.py`; every route that reads a body). Any string holding a lone UTF-16 surrogate (valid JSON such as `"\ud800"`, not text) → 400 `invalid_request` "request contains text that is not valid Unicode".
 
 Cache control extension: `extra_body={"cache": "default" | "bypass" | "refresh"}` or header `X-Cache-Control: bypass`.
 
@@ -60,7 +60,7 @@ Streaming responses also set `Cache-Control: no-cache` and `X-Accel-Buffering: n
 | GET | `/admin/tenants` | List tenants (up to 1000, oldest first) with `tokens_today` from the UTC-day budget counter; `null` if Redis is down | 2 |
 | PATCH | `/admin/tenants/{id}` | Change status (`{status}`: `active` / `suspended`). Commits, then overwrites Redis `tenant:{id}` with the committed state, so `/v1` sees it on the next request (suspended → 403 `tenant_suspended`, [ADR-009](decisions/ADR-009-immediate-tenant-state.md)); after 3 quick attempts, 503 + `Retry-After` if Redis cannot be written: retry (until then the old status may apply up to 300 s) | 2 |
 | POST | `/admin/tenants/{id}/keys` | Create key (`{name}`, 1–100 chars); 201 with the full key in `key`, returned **once** (never stored, logged or shown again) | 2 |
-| DELETE | `/admin/keys/{key_id}` | Revoke key: sets `revoked_at` once (idempotent), then overwrites its Redis `apikey:` entry with a revoked record (immediate effect, wins over cache write-backs). after 3 quick attempts, 503 + `Retry-After` if Redis cannot be written: retry (until then a cached key may stay valid up to 300 s) | 2 |
+| DELETE | `/admin/keys/{key_id}` | Revoke key: sets `revoked_at` once (idempotent), then overwrites its Redis `apikey:` entry with a revoked record (immediate effect, wins over cache write-backs). after 3 quick attempts, 503 + `Retry-After` if Redis cannot be written: retry (until then a cached key may stay valid up to 300 s, 1 h if Postgres is also down: ADR-017) | 2 |
 | GET / PUT | `/admin/tenants/{id}/policy` | Read or replace the whole policy; every field required. PUT overwrites `tenant:{id}` like PATCH (applies on the next request; same 503 rule). Ranges: rpm 1–100000, burst 1–10000, daily_token_budget 1–10⁹, max_prompt_tokens 1–32768, similarity_threshold 0.5–1.0, verify_band 0–0.5, max_cache_temperature 0–2, TTLs 1 s–30 days, modes as in database.md; banned_patterns ≤ 50 regexes of 1–200 chars that compile under both Python `re` and RE2 (no lookaround, no backreferences; they run in linear time) | 2 |
 | POST | `/admin/tenants/{id}/cache/flush` | Flush the tenant's cache: `cache_ns = cache_ns + 1` (atomic), then overwrite `tenant:{id}` with the committed state under the same lock as PATCH/PUT, so cached answers stop being served on the next request. 200 with the tenant (new `cache_ns`). Old `exact:` entries are never read again and expire by TTL (a flush is not an erasure: the values stay in Redis until then; they never hold PII, ADR-005). Same 503 rule as PATCH (until a retry succeeds, answers cached before the flush may be served up to 300 s); a retry flushes once more, which is harmless | 4 |
 | GET | `/admin/requests` | Request log, newest first (`api/admin_log.py`). Query: `tenant_id`, `outcome` (database.md values), `cache_status` (database.md values, or `none` for requests that ended before the cache step), `since` (inclusive) / `until` (exclusive) with a time zone, years 2000–9000, `limit` 1–200 (default 50), `cursor`. `{"data": [row, ...], "next_cursor": str \| null}`; a row has every `requests` column except the internal `id` (labels, counts and timings; never prompt text). Keyset pagination on `(created_at, id)`: pass `next_cursor` back unchanged with the same filters (opaque; it carries a hash of the filters, so a changed filter, or anything else, is 400 `cursor: is invalid`); it is null on the last page. Measured: a 200-row page 3–6 ms on 500,000 rows, at any depth | 7 |
@@ -71,7 +71,7 @@ Every admin endpoint: Postgres unreachable or a query past its 2 s timeout → 5
 
 The playground only ever returns the given tenant's own redacted entries.
 
-## 3. Operational endpoints (no auth, never public)
+## 3. Operational endpoints (no client key; `/metrics` needs `METRICS_TOKEN`; never public)
 
 | Route | Behavior |
 | --- | --- |

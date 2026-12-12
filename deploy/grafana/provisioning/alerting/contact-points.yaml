@@ -1,4 +1,4 @@
-# Discord webhook (OD-8 working assumption). The URL is a secret: it comes from
+# Discord webhook (OD-8 decided: Discord). The URL is a secret: it comes from
 # ALERT_DISCORD_WEBHOOK_URL in .env through the grafana service's environment, and Grafana
 # expands $ALERT_DISCORD_WEBHOOK_URL here when it loads the file.
 apiVersion: 1

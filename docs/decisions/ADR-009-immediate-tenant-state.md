@@ -1,6 +1,6 @@
 # ADR-009: Tenant status and policy take effect on the next request
 
-- **Status:** Accepted (owner's choice, 2026-12-10)
+- **Status:** Accepted (owner's choice, 2026-12-10); amended by [ADR-017](ADR-017-auth-cache-serve-stale.md) (entries fresh 300 s, kept 1 h, compare-and-set write-back instead of SET NX)
 - **Date:** 2026-12-10
 - **Phase:** 2
 

@@ -14,15 +14,15 @@ The gateway adds privacy and safety **controls**. It reduces risk; it does not g
 | Metrics | Tenant IDs, traffic and capacity read by anyone who reaches the port | Medium | Separate `METRICS_TOKEN` bearer, constant-time compare, never public |
 | GPU capacity | Abuse / overload | High | Rate limit, budget, semaphore, bounded queue, body and `max_tokens` caps |
 | Model behavior | Prompt injection | Medium | Weighted heuristics (flag/block), output checks; documented as risk signals |
-| Ollama, stores | Direct access | High | Not published; Ollama firewall-restricted; Qdrant API key; non-default Postgres password |
+| Ollama, stores | Direct access | High | Not published; Ollama on 127.0.0.1 only (ADR-016); Qdrant API key; non-default Postgres password |
 
 ## 2. Authentication and keys
 
 - Client keys: `sk-` + 32 random bytes (`secrets.token_bytes`) as fixed-width base62, 43 chars, so every key is 46 chars (`gateway/auth/keys.py`). Shown once on creation. Stored as HMAC-SHA256 lowercase hex with `API_KEY_PEPPER` (at least 32 chars, checked at startup; generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`). The display prefix is the first 8 chars (`sk-` + 5 random chars): for identification only, not unique, never used for lookup. Tokens that are not well-formed are rejected before hashing. Never log a raw key; `IssuedKey` hides it from `repr`, and settings validation errors never echo input values.
 - **Rotating the pepper invalidates every key.** Document this in the runbook; rotation means re-issuing all keys.
-- Revocation: `DELETE /admin/keys/{id}` sets `revoked_at`, then overwrites `apikey:{hash}` with a revoked record so it takes effect immediately (a cached key would otherwise stay valid up to 300 s). If Redis cannot be written the call is 503 and must be retried.
+- Revocation: `DELETE /admin/keys/{id}` sets `revoked_at`, then overwrites `apikey:{hash}` with a revoked record so it takes effect immediately (a cached key would otherwise stay valid up to 300 s, or 1 h if Postgres is also down, ADR-017). If Redis cannot be written the call is 503 and must be retried.
 - Lookup (`auth/lookup.py`): one fixed 401 message for missing, malformed, unknown and revoked keys; lookup only by `key_hash`; unknown keys are not cached; the proxy refuses to start without `API_KEY_PEPPER` or `DATABASE_URL`, and malformed store URLs fail with fixed text (`REDIS_URL` and `DATABASE_URL` are secrets in settings). Cache write-backs are compare-and-set on the read's start time, and admin writes are stamped after the commit, so revocation records written by the admin API always win a race. While Postgres is down a stale entry (up to 1 h old) is served; the accepted risk is a revocation whose Redis overwrite failed followed by a Postgres outage ([ADR-017](decisions/ADR-017-auth-cache-serve-stale.md)). The log sanitizer redacts any value containing `sk-`.
-- Admin: `ADMIN_TOKEN` (≥ 32 chars, checked in settings) compared with `hmac.compare_digest`, also when the header is malformed; unset token closes the admin API. Metrics: `METRICS_TOKEN` (≥ 32 chars), same comparison (`api/bearer.py`); unset closes `/metrics`. Prometheus reads it from the Compose secret `metrics_token` (`/run/secrets/metrics_token`, `credentials_file`), so it is never in `prometheus.yml`. Admin routes, `/metrics` and `/readyz` are blocked on the public hostname by a Cloudflare rule.
+- Admin: `ADMIN_TOKEN` (≥ 32 chars, checked in settings) compared with `hmac.compare_digest`, also when the header is malformed; unset token closes the admin API. Metrics: `METRICS_TOKEN` (≥ 32 chars, must differ from `ADMIN_TOKEN`: settings refuse to start otherwise), same comparison (`api/bearer.py`); unset closes `/metrics`. Prometheus reads it from the Compose secret `metrics_token` (`/run/secrets/metrics_token`, `credentials_file`), so it is never in `prometheus.yml`. Admin routes, `/metrics` and `/readyz` are blocked on the public hostname by a Cloudflare rule.
 
 ## 3. Tenant isolation (by construction)
 
@@ -57,7 +57,7 @@ The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subag
 
 - Containers non-root; images pinned; multi-stage build.
 - No published host ports for Redis, Qdrant, Postgres in production; public traffic only via cloudflared.
-- Ollama never exposed; if bound to `0.0.0.0` for Docker, Windows Defender Firewall restricts 11434 to local and Docker traffic.
+- Ollama never exposed: it listens on the WSL2 loopback (127.0.0.1) only and containers reach it with host networking, so no firewall rule is involved ([ADR-016](decisions/ADR-016-ollama-and-docker-in-wsl2.md)).
 - Grafana: anonymous access off, strong `GRAFANA_ADMIN_PASSWORD`, behind Cloudflare Access.
 - CI on a public repo uses GitHub-hosted runners only (no self-hosted runner on the home PC).
 
@@ -72,7 +72,7 @@ The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subag
 - [ ] Redis, Qdrant and Postgres not published on host ports in production; Qdrant API key set; non-default Postgres password
 - [ ] Grafana anonymous access off, strong password, behind Cloudflare Access
 - [ ] Containers non-root, images pinned, Dependabot on, gitleaks and pip-audit in CI, `.env` git-ignored
-- [ ] Ollama never exposed directly; if bound beyond localhost for Docker, restricted by Windows Firewall
+- [ ] Ollama never exposed directly: listens on 127.0.0.1 only (ADR-016)
 - [ ] Documented limits: injection heuristics and PII detection reduce risk but do not eliminate it; personal names, street addresses and places are not detected as PII, so they can be cached and served within a tenant ([ADR-011](decisions/ADR-011-structured-pii-only.md)); cached answers can be stale until TTL or flush
 
 ## 8. Security tests

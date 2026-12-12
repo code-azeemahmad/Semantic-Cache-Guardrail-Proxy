@@ -6,9 +6,9 @@ Deploy on the PC that already runs the models; expose it through a free Cloudfla
 
 | Environment | How it runs |
 | --- | --- |
-| Local dev | Ollama native on Windows; `make up` (WSL2) starts Redis, Qdrant, Postgres; proxy via `uv run uvicorn --reload`; `LOG_PROMPTS=true` allowed |
+| Local dev | Ollama as a systemd service in WSL2, CPU ([ADR-016](decisions/ADR-016-ollama-and-docker-in-wsl2.md)); `make up` (WSL2) starts Redis, Qdrant, Postgres; proxy via `uv run uvicorn --reload`; `LOG_PROMPTS=true` allowed |
 | CI | GitHub Actions, service containers and testcontainers, mock Ollama |
-| Production demo | Same PC; full Compose stack with `compose.prod.yaml` and cloudflared; proxy reaches Ollama at `host.docker.internal:11434`; `LOG_PROMPTS` forced off |
+| Production demo | Same PC; full Compose stack with `compose.prod.yaml` and cloudflared; proxy reaches Ollama at `127.0.0.1:11434` with host networking (ADR-016; container networking finalized in Phase 10); `LOG_PROMPTS` forced off |
 
 ## 2. Containers
 
