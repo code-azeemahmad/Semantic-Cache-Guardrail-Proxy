@@ -11,6 +11,7 @@ The gateway adds privacy and safety **controls**. It reduces risk; it does not g
 | Correctness | Semantic wrong hit returns a wrong answer | Critical | Mismatch guard, eval-chosen threshold, low default TTL, per-tenant flush, `cache=bypass` |
 | API keys | Theft, brute force, logging | High | 32 random bytes, HMAC with pepper, shown once, never logged |
 | Admin API | Unauthorized tenant/key changes | High | Separate `ADMIN_TOKEN`, constant-time compare, never public |
+| Metrics | Tenant IDs, traffic and capacity read by anyone who reaches the port | Medium | Separate `METRICS_TOKEN` bearer, constant-time compare, never public |
 | GPU capacity | Abuse / overload | High | Rate limit, budget, semaphore, bounded queue, body and `max_tokens` caps |
 | Model behavior | Prompt injection | Medium | Weighted heuristics (flag/block), output checks; documented as risk signals |
 | Ollama, stores | Direct access | High | Not published; Ollama firewall-restricted; Qdrant API key; non-default Postgres password |
@@ -21,7 +22,7 @@ The gateway adds privacy and safety **controls**. It reduces risk; it does not g
 - **Rotating the pepper invalidates every key.** Document this in the runbook; rotation means re-issuing all keys.
 - Revocation: `DELETE /admin/keys/{id}` sets `revoked_at`, then overwrites `apikey:{hash}` with a revoked record so it takes effect immediately (a cached key would otherwise stay valid up to 300 s). If Redis cannot be written the call is 503 and must be retried.
 - Lookup (`auth/lookup.py`): one fixed 401 message for missing, malformed, unknown and revoked keys; lookup only by `key_hash`; unknown keys are not cached; the proxy refuses to start without `API_KEY_PEPPER` or `DATABASE_URL`, and malformed store URLs fail with fixed text (`REDIS_URL` and `DATABASE_URL` are secrets in settings). Cache write-backs are `SET NX`, so revocation records written by the admin API always win a race. The log sanitizer redacts any value containing `sk-`.
-- Admin: `ADMIN_TOKEN` (≥ 32 chars, checked in settings) compared with `hmac.compare_digest`, also when the header is malformed; unset token closes the admin API. Admin routes, `/metrics` and `/readyz` are blocked on the public hostname by a Cloudflare rule.
+- Admin: `ADMIN_TOKEN` (≥ 32 chars, checked in settings) compared with `hmac.compare_digest`, also when the header is malformed; unset token closes the admin API. Metrics: `METRICS_TOKEN` (≥ 32 chars), same comparison (`api/bearer.py`); unset closes `/metrics`. Prometheus reads it from the Compose secret `metrics_token` (`/run/secrets/metrics_token`, `credentials_file`), so it is never in `prometheus.yml`. Admin routes, `/metrics` and `/readyz` are blocked on the public hostname by a Cloudflare rule.
 
 ## 3. Tenant isolation (by construction)
 

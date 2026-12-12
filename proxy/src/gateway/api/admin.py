@@ -1,12 +1,11 @@
 """Admin API: tenants, keys, policies, cache flush (docs/api.md section 2).
 
-`Authorization: Bearer <ADMIN_TOKEN>`, compared with hmac.compare_digest; with no ADMIN_TOKEN
-configured every admin call is 401. Never routed through the public hostname (Phase 10).
+`Authorization: Bearer <ADMIN_TOKEN>`, compared in constant time (api/bearer.py); with no
+ADMIN_TOKEN configured every admin call is 401. Never routed through the public hostname (Phase 10).
 Plaintext keys appear only in the key-creation response; logs carry IDs only.
 """
 
 import asyncio
-import hmac
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -29,6 +28,7 @@ from gateway.api.admin_schemas import (
     TenantStatusUpdate,
     TenantUsage,
 )
+from gateway.api.bearer import bearer_matches
 from gateway.api.errors import (
     AuthenticationError,
     ConflictError,
@@ -45,7 +45,6 @@ from gateway.config import Settings
 from gateway.db import repo
 from gateway.ratelimit.keys import budget_key, utc_day
 
-BEARER_SCHEME = "Bearer "
 MAX_TENANTS_LISTED = 1000
 CACHE_WRITE_RETRY_AFTER_S = 5
 CACHE_WRITE_ATTEMPTS = 3
@@ -73,12 +72,7 @@ async def require_admin(request: Request) -> None:
     if expected is None:
         logger.warning("admin_disabled")
         raise AuthenticationError()
-    values = request.headers.getlist("authorization")
-    given = values[0][len(BEARER_SCHEME) :] if len(values) == 1 else ""
-    valid_shape = len(values) == 1 and values[0].startswith(BEARER_SCHEME)
-    # Compare even for a bad shape, so timing does not reveal which check failed.
-    matches = hmac.compare_digest(given.encode(), expected.get_secret_value().encode())
-    if not (valid_shape and matches):
+    if not bearer_matches(request.headers.getlist("authorization"), expected):
         logger.info("admin_rejected")
         raise AuthenticationError()
 

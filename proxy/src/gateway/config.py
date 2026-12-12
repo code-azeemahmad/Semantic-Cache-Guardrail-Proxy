@@ -47,6 +47,7 @@ class Settings(BaseSettings):
 
     # Secrets: optional until the phase that uses them makes them required
     admin_token: SecretStr | None = None
+    metrics_token: SecretStr | None = None  # Prometheus scrape bearer; unset → /metrics is 401
     api_key_pepper: SecretStr | None = None
     grafana_admin_password: SecretStr | None = None
     tunnel_token: SecretStr | None = None
@@ -79,7 +80,7 @@ class Settings(BaseSettings):
     def upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
 
-    @field_validator("api_key_pepper", "admin_token")
+    @field_validator("api_key_pepper", "admin_token", "metrics_token")
     @classmethod
     def secret_is_long_enough(cls, value: SecretStr | None) -> SecretStr | None:
         # Fixed message: never echo the value. Same minimum as gateway.auth.keys.

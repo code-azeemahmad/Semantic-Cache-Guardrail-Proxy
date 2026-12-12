@@ -22,6 +22,9 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prom-data:/prometheus
+    # Bearer token for the /metrics scrape (prometheus.yml credentials_file).
+    secrets:
+      - metrics_token
     # memswap_limit = mem_limit: no swap for the container. A container pinned at its limit
     # with swap allowed thrashes it and steals CPU from the CPU-only model (T7.8, see below).
     mem_limit: 256m
@@ -75,3 +78,8 @@ services:
 volumes:
   prom-data:
   grafana-data:
+
+secrets:
+  # Taken from METRICS_TOKEN in .env, the same value the proxy checks (docs/security.md).
+  metrics_token:
+    environment: METRICS_TOKEN

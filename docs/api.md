@@ -77,7 +77,7 @@ The playground only ever returns the given tenant's own redacted entries.
 | --- | --- |
 | `GET /healthz` | Always 200 |
 | `GET /readyz` | `{"status": "ok" \| "degraded" \| "unavailable", "dependencies": {"redis", "postgres", "qdrant", "ollama"}}`, each `ok` or `degraded`. Redis is `degraded` when its ping fails or the rate limiter is on its in-memory fallback; Qdrant when the semantic cache is off (with `"detail": {"qdrant": "<error class>"}`, e.g. a collection-shape mismatch, ADR-015). Each check is bounded (Redis 0.5 s, Postgres 2 s, Ollama 2.5 s); no error text is returned. Qdrant is not probed: it reflects the semantic cache's own flag, which only traffic refreshes (a recovery shows after the next request's background retry). The Ollama check shares the upstream connection pool, so under full load it can read `degraded` while Ollama is busy, not down. 200 unless Postgres and Redis are both down: then 503 with `status: unavailable` |
-| `GET /metrics` | No auth (keep it off the public network, like `/readyz`). Prometheus text exposition (prometheus-client's latest format, `text/plain; version=1.0.0; charset=utf-8`); metric list and labels in [design.md §9](design.md#9-observability) |
+| `GET /metrics` | `Authorization: Bearer <METRICS_TOKEN>`, compared in constant time (`api/bearer.py`, shared with the admin token); missing, wrong or unset token → 401 `invalid_api_key` (logged as `metrics_rejected` / `metrics_disabled`). Keep it off the public network anyway, like `/readyz`. Prometheus text exposition (prometheus-client's latest format, `text/plain; version=1.0.0; charset=utf-8`); metric list and labels in [design.md §9](design.md#9-observability) |
 
 ## 4. Errors
 

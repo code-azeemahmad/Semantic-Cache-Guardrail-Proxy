@@ -5,7 +5,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 ## [Unreleased]
 
 ### Added
-- `GET /metrics`: Prometheus metrics for requests by tenant, status and cache outcome, latency, cache hits by layer, streaming time to first token and tokens per second, model queue wait and depth, guardrail events, circuit breaker state, fallbacks, rate-limit rejections and semantic-cache similarity. No auth: keep it off the public network.
+- `GET /metrics`: Prometheus metrics for requests by tenant, status and cache outcome, latency, cache hits by layer, streaming time to first token and tokens per second, model queue wait and depth, guardrail events, circuit breaker state, fallbacks, rate-limit rejections and semantic-cache similarity. Requires `Authorization: Bearer <METRICS_TOKEN>` (401 without it, or when `METRICS_TOKEN` is unset); Prometheus reads the token from a Compose secret. Keep it off the public network anyway.
 - Request log: every authenticated chat request is recorded in Postgres (`requests`): tenant, key, models, cache outcome, status and outcome, latency, time to first token, queue wait, tokens and guardrail categories, never prompt or answer text. Written in the background in batches, so a slow or stopped database does not slow requests; during an outage up to 10,000 rows wait, then the oldest are dropped.
 - Scheduler (`python -m gateway.scheduler.run`, same image): deletes expired semantic-cache entries every 15 minutes and request-log rows older than 30 days once a day.
 - `make obs-up`: Prometheus (5 s scrape of `/metrics`) and Grafana with a ready-made "Gateway overview" dashboard (traffic by status and cache outcome, hit rate by layer, latency and time to first token, tokens per second, queue, breaker state, fallbacks, guardrail events, rate-limit rejections, semantic-cache similarity), filterable by tenant. Both listen on localhost only; the Grafana admin password comes from `GRAFANA_ADMIN_PASSWORD`, anonymous access is off.
@@ -17,6 +17,8 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - `GET /admin/stats`: for a time window (default the last 24 hours, at most 30 days) and optionally one tenant: requests by outcome and cache status, cache hit rate overall and by layer, p50/p95 latency by cache status, guardrail findings by category and action, and token totals.
 
 ### Changed
+- Request bodies over 256 KB are rejected with 413 `request_too_large` before they are parsed, whether the size is declared or streamed.
+- Every admin endpoint answers 503 `overloaded` with `Retry-After: 5` when Postgres is down (some answered 500 before).
 - Grafana's container memory limit is 512 MB (was 256 MB), and neither Grafana nor Prometheus may swap. At 256 MB Grafana thrashed swap and used several CPU cores, which slowed the model on CPU-only hosts.
 - Admin error responses now also carry `Cache-Control: no-store`, like successful ones.
 - Database migration 0003: `requests.cache_status` may be null, and `outcome` adds `invalid_request` and `error`.

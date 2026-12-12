@@ -13,6 +13,7 @@ from gateway.auth.tenant_state import TenantPolicy, TenantState
 
 TEST_PEPPER = "test-pepper-0123456789abcdef-0123456789"
 TEST_ADMIN_TOKEN = "admin-token-0123456789abcdef-0123456789"  # noqa: S105 - test value
+TEST_METRICS_TOKEN = "metrics-token-0123456789abcdef-01234567"  # noqa: S105 - test value
 TEST_TENANT_ID = uuid.UUID("00000000-0000-4000-8000-0000000000aa")
 TEST_KEY_ID = uuid.UUID("00000000-0000-4000-8000-0000000000bb")
 TEST_ISSUED: IssuedKey = generate_key(TEST_PEPPER)

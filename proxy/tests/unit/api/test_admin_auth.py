@@ -8,6 +8,7 @@ from fastapi import Depends
 from fastapi.testclient import TestClient
 
 import gateway.api.admin as admin
+import gateway.api.bearer as bearer
 from gateway.config import Settings
 from gateway.logs import configure_logging
 from gateway.main import create_app
@@ -76,13 +77,13 @@ def test_every_admin_route_requires_the_token() -> None:
 
 def test_comparison_is_constant_time(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[bytes, bytes]] = []
-    real = admin.hmac.compare_digest
+    real = bearer.hmac.compare_digest
 
     def spy(a: Any, b: Any) -> bool:
         calls.append((a, b))
         return real(a, b)
 
-    monkeypatch.setattr(admin.hmac, "compare_digest", spy)
+    monkeypatch.setattr(bearer.hmac, "compare_digest", spy)
     with client() as http:
         http.get("/admin-probe", headers={"Authorization": f"Bearer {ADMIN_TOKEN}"})
         http.get("/admin-probe", headers={"Authorization": "nonsense"})

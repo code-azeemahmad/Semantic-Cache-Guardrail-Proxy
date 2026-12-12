@@ -168,6 +168,22 @@ def test_prometheus_scrapes_the_dev_proxy_every_5_seconds() -> None:
     assert job["static_configs"][0]["targets"] == [f"127.0.0.1:{port.group(1)}"]
 
 
+def test_prometheus_sends_the_metrics_token_from_a_compose_secret() -> None:
+    (job,) = load_yaml(PROMETHEUS)["scrape_configs"]
+    compose = load_yaml(COMPOSE)
+    prometheus = compose["services"]["prometheus"]
+
+    assert job["authorization"] == {
+        "type": "Bearer",
+        "credentials_file": "/run/secrets/metrics_token",
+    }
+    assert "credentials" not in job["authorization"]  # never inline in the config
+    assert prometheus["secrets"] == ["metrics_token"]
+    assert compose["secrets"]["metrics_token"] == {"environment": "METRICS_TOKEN"}
+    assert "METRICS_TOKEN=\n" in (ROOT / ".env.example").read_text()
+    assert "secrets" not in compose["services"]["grafana"]  # only the scraper gets it
+
+
 @pytest.mark.parametrize("service", ["prometheus", "grafana"])
 def test_images_are_pinned_and_nothing_is_published_beyond_loopback(service: str) -> None:
     spec = load_yaml(COMPOSE)["services"][service]

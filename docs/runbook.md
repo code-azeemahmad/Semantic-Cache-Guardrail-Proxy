@@ -8,7 +8,7 @@ Operating procedures for the local and production-demo stack. Commands assume a 
 | --- | --- |
 | Start dev stores | `make up` |
 | Start prod stack | `$DC pull && $DC up -d` (migrate runs first via `depends_on`) |
-| Add observability (dev) | `make obs-up`, then Grafana at `http://localhost:3000` (user `admin`, `GRAFANA_ADMIN_PASSWORD`), dashboard Gateway → Gateway overview; Prometheus at `http://localhost:9090` (target `gateway` is up only while `make dev` runs) |
+| Add observability (dev) | `make obs-up`, then Grafana at `http://localhost:3000` (user `admin`, `GRAFANA_ADMIN_PASSWORD`), dashboard Gateway → Gateway overview; Prometheus at `http://localhost:9090` (target `gateway` is up only while `make dev` runs and both sides have the same `METRICS_TOKEN`; a 401 there means they differ or it is unset) |
 | Stop | `make down` / `$DC down` (never `down -v` unless you intend to delete volumes) |
 | Health | `curl -s localhost:8000/readyz` (LAN only) |
 
@@ -60,6 +60,7 @@ Alerts go to Discord through `ALERT_DISCORD_WEBHOOK_URL` in `.env` (restart Graf
 | Secret | Procedure | Impact |
 | --- | --- | --- |
 | `ADMIN_TOKEN` | Update `.env`, restart proxy (and dashboard) | Admin clients need the new token |
+| `METRICS_TOKEN` | Update `.env`, restart proxy, `make obs-up` (recreates Prometheus with the new secret) | Scrapes get 401 in between (the gateway-down alert may fire) |
 | `API_KEY_PEPPER` | Update `.env`, restart, **re-issue every key** | All existing keys become invalid |
 | `ALERT_DISCORD_WEBHOOK_URL` | Delete the webhook in Discord, create a new one, update `.env`, `make obs-up` | No alert delivery in between |
 | `TUNNEL_TOKEN` | Rotate in Cloudflare, update `.env`, restart cloudflared | Brief public outage |
