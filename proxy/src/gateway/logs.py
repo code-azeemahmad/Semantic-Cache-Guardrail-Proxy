@@ -67,6 +67,7 @@ SAFE_FIELDS = frozenset(
         "count",  # request_log_dropped, scheduler_job_done: an int
         "job",  # scheduler job name: a fixed label
         "more",  # scheduler_job_done: bool, work left
+        "age_s",  # key_served_stale / tenant_served_stale: int seconds (ADR-017)
     }
 )
 SAFE_EVENT = re.compile(r"[a-z][a-z0-9_.]*")

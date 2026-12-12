@@ -154,6 +154,13 @@ def test_cache_flush_log_keeps_the_new_namespace() -> None:
     assert sanitize(None, "info", event) == event
 
 
+@pytest.mark.parametrize("event_name", ["key_served_stale", "tenant_served_stale"])
+def test_served_stale_log_keeps_the_entry_age(event_name: str) -> None:
+    event = {"event": event_name, "age_s": 3000}
+
+    assert sanitize(None, "warning", event) == event
+
+
 def test_fallback_log_keeps_both_model_names() -> None:
     # config values only (PRIMARY_MODEL / FALLBACK_MODEL); found dropped in the T6.7 exit run
     event = {
