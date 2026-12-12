@@ -8,7 +8,7 @@ Operating procedures for the local and production-demo stack. Commands assume a 
 | --- | --- |
 | Start dev stores | `make up` |
 | Start prod stack | `$DC pull && $DC up -d` (migrate runs first via `depends_on`) |
-| Add observability (dev) | `make obs-up` |
+| Add observability (dev) | `make obs-up`, then Grafana at `http://localhost:3000` (user `admin`, `GRAFANA_ADMIN_PASSWORD`), dashboard Gateway → Gateway overview; Prometheus at `http://localhost:9090` (target `gateway` is up only while `make dev` runs) |
 | Stop | `make down` / `$DC down` (never `down -v` unless you intend to delete volumes) |
 | Health | `curl -s localhost:8000/readyz` (LAN only) |
 
@@ -51,7 +51,8 @@ Before starting: Ollama running (dev: systemd inside WSL2, CPU only; see [dev-en
 | `ADMIN_TOKEN` | Update `.env`, restart proxy (and dashboard) | Admin clients need the new token |
 | `API_KEY_PEPPER` | Update `.env`, restart, **re-issue every key** | All existing keys become invalid |
 | `TUNNEL_TOKEN` | Rotate in Cloudflare, update `.env`, restart cloudflared | Brief public outage |
-| `GRAFANA_ADMIN_PASSWORD`, DB/Qdrant credentials | Update `.env` and service config, restart | — |
+| `GRAFANA_ADMIN_PASSWORD` | Update `.env`, then `read -rs NEW` (keeps it out of shell history) and `docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.observability.yaml exec grafana grafana cli admin reset-admin-password "$NEW"` (the env var is applied only when Grafana first creates its database) | Grafana sessions end |
+| DB/Qdrant credentials | Update `.env` and service config, restart | — |
 
 ## 6. Backup and restore
 

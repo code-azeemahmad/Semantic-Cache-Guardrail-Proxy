@@ -1,6 +1,7 @@
 # Targets are named in docs/dev-environment.md section 8 (DA-8). Run from the repo root.
 UV := uv run --project proxy
 COMPOSE := docker compose --env-file .env -f deploy/compose.yaml
+COMPOSE_OBS := $(COMPOSE) -f deploy/compose.observability.yaml
 
 .PHONY: up down dev migrate lint typecheck test test-int test-e2e obs-up eval bench load-steady load-overload backup
 
@@ -9,8 +10,10 @@ up:
 	$(COMPOSE) up -d --wait
 	$(COMPOSE) --profile migrate run --rm --build migrate
 
+# --remove-orphans also stops Prometheus and Grafana without loading their file, which needs
+# GRAFANA_ADMIN_PASSWORD set.
 down:
-	$(COMPOSE) down
+	$(COMPOSE) down --remove-orphans
 
 dev:
 	$(UV) uvicorn gateway.main:app --reload --port 8000 --no-access-log --ws none
@@ -34,8 +37,10 @@ test-e2e:
 migrate:
 	$(UV) alembic -c proxy/alembic.ini upgrade head
 
+# Prometheus (127.0.0.1:9090) and Grafana (127.0.0.1:3000) on top of the stores; scrapes `make dev`.
 obs-up:
-	@echo "not yet implemented (Phase 7: observability)"; exit 1
+	@test -f .env || { echo "Missing .env: copy .env.example to .env and fill in values."; exit 1; }
+	$(COMPOSE_OBS) up -d --wait
 eval:
 	@echo "not yet implemented (Phase 8: evaluation)"; exit 1
 bench:

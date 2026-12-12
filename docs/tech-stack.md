@@ -72,6 +72,7 @@ The spaCy model is a pinned wheel URL dependency in `proxy/pyproject.toml` (inst
 | SQLAlchemy[asyncio] / asyncpg / Alembic | 2.1.10 / 0.32.0 / 1.20.1 | 2026-12-10 |
 | redis (redis-py, `redis.asyncio`) | 8.2.0 (RESP3 on the wire by default) | 2026-12-10 |
 | fakeredis (dev) | 2.41.0 | 2026-12-10 |
+| PyYAML (dev: deploy config tests) | 6.0.4 | 2026-12-12 |
 | testcontainers[postgres,qdrant,redis] (dev) | 4.15.0 (use `testcontainers.community.*`) | 2026-12-11 (qdrant extra) |
 | qdrant-client | 1.20.0 (REST, `check_compatibility=False`: both sides pinned; within one minor of the v1.20.3 server) | 2026-12-11 |
 | presidio-analyzer / presidio-anonymizer | 2.2.366 / 2.2.366 | 2026-12-10 |
@@ -81,7 +82,7 @@ The spaCy model is a pinned wheel URL dependency in `proxy/pyproject.toml` (inst
 | Redis image | `redis:7.4.12` | 2026-12-10 |
 | Qdrant image | `qdrant/qdrant:v1.20.3` | 2026-12-10 |
 | Postgres image | `postgres:16.16` | 2026-12-10 |
-| Prometheus / Grafana images | | |
+| Prometheus / Grafana images | `prom/prometheus:v3.17.0` / `grafana/grafana:13.4.0` | 2026-12-12 |
 | cloudflared image | | |
 
 ## 5. Official references to pin from

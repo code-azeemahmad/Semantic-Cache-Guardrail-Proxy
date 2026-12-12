@@ -7,7 +7,7 @@ Windows 11 (7.5 GB RAM), Docker Desktop, RTX 5060 (8 GB, not visible to WSL2). O
 - Develop in a **WSL2 Ubuntu** terminal; keep the repo in the Linux filesystem (any path under `~`, e.g. `~/semantic-gateway` or `~/projects/Semantic-Cache-Guardrail-Proxy`), not under `/mnt/c`. File I/O and bind mounts are much faster, and shell scripts and the Makefile work as written.
 - Run Claude Code from the repo root inside WSL2 so `.claude/hooks/*.sh` run under bash (DA-6). Hooks need `python3` (preinstalled on Ubuntu) and `uv`.
 - `git config core.autocrlf input`; `.gitattributes` forces LF so containers and hooks never see CRLF.
-- Ollama runs as a systemd service inside the same WSL2 distro, on CPU (no GPU is visible to WSL here; see the Ollama-host ADR from T1.0, superseding [ADR-002](decisions/ADR-002-ollama-on-host.md)). Redis, Qdrant, Postgres and observability in Docker Desktop; in dev the proxy runs with `uv run` on WSL2.
+- Ollama runs as a systemd service inside the same WSL2 distro, on CPU (no GPU is visible to WSL here; see the Ollama-host ADR from T1.0, superseding [ADR-002](decisions/ADR-002-ollama-on-host.md)). Redis, Qdrant, Postgres and observability in Docker (on this machine Docker Engine inside the WSL2 distro, not Docker Desktop; see section 3 on networking); in dev the proxy runs with `uv run` on WSL2.
 
 ## 2. Ollama server variables (WSL2 systemd)
 
@@ -33,7 +33,7 @@ Why these values: the WSL2 VM has 3.6 GB RAM shared with the Docker stores, so o
 
 Dev (Phase 1 onward): the proxy runs with `uv run` on WSL2 and uses `OLLAMA_BASE_URL=http://localhost:11434`.
 
-From a container, `localhost` is the container and Ollama listens on `127.0.0.1` only: `host.docker.internal` and the WSL IP both fail; `--network host` works. Container networking for the proxy is decided in Phase 10. **Never expose Ollama to the internet.**
+From a container, `localhost` is the container and Ollama listens on `127.0.0.1` only: `host.docker.internal` and the WSL IP both fail; `--network host` works. Container networking for the proxy is decided in Phase 10. Prometheus and Grafana (`make obs-up`) use host networking for the same reason: the Docker engine on this machine runs inside the WSL2 distro (`docker info` reports Ubuntu, not Docker Desktop), so `network_mode: host` is the distro's loopback and Prometheus reaches `make dev` at `127.0.0.1:8000` without the proxy listening on any other address. Under Docker Desktop, host networking would be its own VM's network and the scrape would fail. **Never expose Ollama to the internet.**
 
 ## 4. Verify the Ollama install
 
@@ -68,7 +68,7 @@ All names in `.env.example` (values only in `.env`): `ENV`, `OLLAMA_BASE_URL`, `
 | `make migrate` | `alembic upgrade head` from WSL; needs `DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@localhost:5432/DB` in `.env` (inside Compose, `migrate` builds its URL from `POSTGRES_*`; keep the password URL-safe) |
 | `make lint` / `make typecheck` | ruff format check + ruff check / mypy --strict |
 | `make test` / `make test-int` / `make test-e2e` | Unit / integration / e2e (real Ollama) |
-| `make obs-up` | Add Prometheus + Grafana (Phase 7) |
+| `make obs-up` | Add Prometheus (127.0.0.1:9090) + Grafana (127.0.0.1:3000); `make down` stops them too |
 | `make eval` / `make bench` | Threshold sweep / latency bench (Phase 8) |
 | `make load-steady` / `make load-overload` | k6 scripts (Phase 9) |
 | `make backup` | `scripts/backup.sh` (Phase 10) |

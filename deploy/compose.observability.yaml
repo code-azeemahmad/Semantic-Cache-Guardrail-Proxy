@@ -1,0 +1,64 @@
+# Dev observability: Prometheus (5 s scrape of the gateway's /metrics) and Grafana with a
+# provisioned datasource and dashboard. Layered on compose.yaml (same project):
+#   make obs-up   (docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.observability.yaml up -d --wait)
+#
+# Networking: in dev the proxy runs on WSL2 with `make dev`, listening on 127.0.0.1:8000 only
+# (it serves /metrics and /admin, which must stay off the network). The Docker engine runs
+# inside WSL2, so host networking puts both containers on the WSL loopback: Prometheus scrapes
+# 127.0.0.1:8000 and Grafana reads 127.0.0.1:9090, and each listens on 127.0.0.1 only.
+# Production wiring (proxy in Compose, Grafana behind Cloudflare Access) is Phase 10.
+name: semantic-gateway
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=1GB
+      - --web.listen-address=127.0.0.1:9090
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom-data:/prometheus
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3000"
+      # Applied only when Grafana creates its database (first start); to rotate later see
+      # docs/runbook.md section 5.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  prom-data:
+  grafana-data:

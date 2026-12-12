@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 7: Observability |
-| Next task | T7.4 `compose.observability.yaml`, Prometheus 5 s scrape, provisioned Grafana dashboard |
+| Next task | T7.5 Grafana alerts (breaker, 5xx, queue, Redis degraded) |
 | Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -23,7 +23,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
-| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.3 done |
+| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.4 done |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
@@ -57,6 +57,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-12 (T7.4, Prometheus and Grafana)
+- `deploy/compose.observability.yaml` (layered on `compose.yaml`, `make obs-up`; `make down` stops it too): `prom/prometheus:v3.17.0` (5 s scrape, 15 d / 1 GB retention) and `grafana/grafana:13.4.0` (anonymous off, sign-up off, telemetry off, admin password from `GRAFANA_ADMIN_PASSWORD`), 256 MB each. Provisioned datasource (uid `prometheus`, `timeInterval` 5s) and read-only dashboard `deploy/grafana/dashboards/gateway.json` ("Gateway overview", 4 rows / 19 panels covering all 12 metrics, `$tenant` variable on the `requests_total` panels).
+- Networking: the Docker engine here runs inside the WSL2 distro (`docker info`: Ubuntu, `docker0` present), not Docker Desktop as several docs say. A container reaches a WSL process only if it listens on 0.0.0.0 (measured: `host-gateway` → 0.0.0.0 bind 200, 127.0.0.1 bind refused), and `make dev` binds 127.0.0.1. So both services use host networking and listen on 127.0.0.1; the proxy (with `/metrics` and `/admin`) stays on loopback. Production wiring is Phase 10.
+- Tests: `tests/unit/test_observability_config.py` (13): dashboard queries use only metrics and labels `prom.py` exports, every design metric has a panel (caught a missing `cache_hits_total` panel), one datasource uid, `$tenant` only on `requests_total`, provider path is mounted, scrape target = `make dev` port at 5 s, pinned images, loopback only, password from `.env`, anonymous off. PyYAML 6.0.4 added as a pinned dev dependency (was transitive). `promtool check config` SUCCESS; `docker compose config --quiet` passes and refuses a missing `GRAFANA_ADMIN_PASSWORD`.
+- Live check (no `.env` in this checkout, so not through `make dev`): a scratch exporter drove the real `prom.py` helpers with synthetic traffic on 127.0.0.1:8000; the stack ran as a throwaway Compose project (volumes removed after, so no scratch password stays in a real Grafana volume). Up and healthy in 70 s (first start); listeners 127.0.0.1:9090/3000 only; target `gateway` up, 8.6 ms scrape; Grafana 401 without or with a wrong password; dashboard provisioned in folder Gateway; all 23 panel queries returned data through Grafana's `/api/ds/query`; hit rate 0.434 for a 0.4 synthetic mix, `cache_hits_total` / hit requests 1.006; `grafana cli admin reset-admin-password` (runbook rotation step) works; memory 57 MB Prometheus, 151 MB Grafana. The real-traffic check is the T7.8 exit run.
+- Docs sync review: one real bug fixed. `make down` first loaded the observability file, whose `${GRAFANA_ADMIN_PASSWORD:?}` fails on the empty value `.env.example` ships, so `down` broke for anyone without a Grafana password. It is now `$(COMPOSE) down --remove-orphans` (base file only); tested: a running Prometheus was removed with an empty password. Also: dev-environment.md workflow line no longer says observability runs in Docker Desktop; README status; runbook reads the new Grafana password with `read -rs`. Left for the owner: the other "Docker Desktop" mentions (dev-environment.md §6 heading and lines 3/56, architecture.md diagram, README prerequisites, requirements.md) describe a setup this machine does not use.
 
 ### 2026-12-12 (T7.3, scheduler)
 - `scheduler/run.py`: `Job(name, interval_s, action, timeout_s=300)`, `run_jobs(jobs, stop)` (each job once at start, then every interval; failures and timeouts logged by class and retried next interval; stop cancels a running job), `main()` (settings, logging, engine, `SemanticCache.from_url`, SIGTERM/SIGINT → stop, closes both). Jobs: `expire_semantic` every 15 min (`SemanticCache.delete_expired(now)`: count then filter delete on `expires_at <= now`, the tenant-less write security.md allows, fixed-text `SemanticCacheUnavailableError`), `prune_request_log` daily (`repo.prune_requests_batch`, 5,000 rows per DELETE by id, one transaction each, cutoff now − 30 days). Log fields `job` (fixed label) added to SAFE_FIELDS.
