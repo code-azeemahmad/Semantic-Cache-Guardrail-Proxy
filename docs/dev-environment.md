@@ -77,7 +77,7 @@ All names in `.env.example` (values only in `.env`): `ENV`, `OLLAMA_BASE_URL`, `
 | `make lint` / `make typecheck` | ruff format check + ruff check / mypy --strict |
 | `make test` / `make test-int` / `make test-e2e` | Unit / integration / e2e (real Ollama) |
 | `make obs-up` | Add Prometheus (127.0.0.1:9090) + Grafana (127.0.0.1:3000); `make down` stops them too |
-| `make eval` / `make bench` | Threshold sweep / latency bench (Phase 8) |
+| `make eval` / `make bench` | Threshold sweep (T8.2: builds the dataset if the QQP sample is missing, then `eval/sweep.py`; needs Ollama with `EMBED_MODEL` and `VERIFIER_MODEL`, no stores) / latency bench (Phase 8) |
 | `make load-steady` | `loadtest/steady.js` in the `grafana/k6:2.4.0` image on the host network against `make dev` (T7.7). Needs `API_KEY` (a tenant key) in the environment; optional `ADMIN_TOKEN` + `TENANT_ID` flush that tenant's cache first. Settings by environment only, the key never on the command line ([testing.md](testing.md) section 2). Summary JSON in git-ignored `loadtest/results/` |
 | `make load-overload` | k6 overload script (Phase 9) |
 | `make backup` | `scripts/backup.sh` (Phase 10) |

@@ -46,8 +46,24 @@ Built by `uv run --project proxy --group eval python eval/build_dataset.py` (T8.
   - hit rate = accepted duplicates / duplicates
   - wrong-hit rate = accepted non-duplicates / non-duplicates (reported separately for QQP and near-miss sets)
   - wrong hits as a share of all eligible requests
-- Output: CSV plus a hit-rate vs wrong-hit-rate chart (matplotlib) in `eval/report/`.
+- Output: CSV in `eval/report/` (T8.2). The hit-rate vs wrong-hit-rate chart (matplotlib) is drawn from it for the report (T8.3).
 - Reproducible: same seed → same numbers.
+
+**Implementation (T8.2): `make eval`, or `uv run --project proxy --group eval python eval/sweep.py`.**
+- **Requests.** Each labelled pair is one eligible request against one stored candidate: `a` is the cached prompt, `b` the query. The 2,200 pairs are the denominator of "wrong hits as a share of eligible requests".
+- **Same decision as production (`pipeline/l2.py`), without Qdrant:**
+  - text: `normalize_text`;
+  - vector: the gateway's `OllamaEmbedder` (prefix and dimension check);
+  - score: cosine similarity, accepted at score ≥ threshold (Qdrant's `score_threshold`);
+  - guard: `check_mismatch(b, a, …)` with the NER-only `SPACY_MODEL`;
+  - verifier: the gateway's `Verifier` (1.5 s deadline), asked only when `should_verify`, after the guard. Anything but YES is a miss.
+- **Hit rate** is reported separately for QQP duplicates (the choice criterion) and for domain paraphrases.
+- **Verifier configurations.** Guard on, thresholds from chosen − 0.05 up to chosen, bands 0.02 / 0.05 / 0.10.
+- **Outputs in `eval/report/`** (committed; ids, scores, guard reasons and verdicts, no text):
+  - `sweep.csv`: one row per configuration;
+  - `pairs.csv`: one row per pair;
+  - `summary.json`: setup (models, Ollama version, CPU, memory, seed, manifest hash), chosen row, verifier latency, embedding drift.
+- **Cache.** Vectors and verdicts (with each call's latency) are cached in git-ignored `eval/data/cache/`, keyed by model and text, so a rerun is byte-identical in about 30 s. `--no-cache` recomputes everything (about 5 min of embeddings and 3 min of verifier on the dev machine). Each run re-embeds 20 cached texts and records the largest drift.
 
 ## 3. Choosing the threshold
 

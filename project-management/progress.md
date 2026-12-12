@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 8: Evaluation |
-| Next task | T8.2 `eval/sweep.py` |
+| Next task | T8.3 chart + `eval/report/report.md` (owner decision pending: guard antonym/affix negation before the final sweep?) |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
 | Blockers | None. Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
 | Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
@@ -24,7 +24,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
 | 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min; lifted to 1 h by ADR-017, 2026-12-12); Grafana memory fixed |
-| 8 Evaluation | In progress | 2026-12-12 | | T8.1 dataset built and reproducible (seed 20261212) |
+| 8 Evaluation | In progress | 2026-12-12 | | T8.1 dataset (seed 20261212); T8.2 sweep: guard on, 0.95 chosen (QQP dup 25.0%, near-miss 2.0%); 0.90 gives near-miss 6.7% |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
 | 11 Admin UI (v1.1.0) | Not started | | | |
@@ -49,6 +49,9 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Qdrant v1.20.3 (testcontainers, through Docker's published port), 2,000 points in 10 tenants, 768 dims, 200 calls each: `SemanticCache.search` / `upsert` (wait) | search p50 14.1 / p95 20.0 / max 29.6 ms; upsert p50 15.5 / p95 23.5 / max 71.4 ms | L2 budget 250 ms (embed + Qdrant) | |
 | 2026-12-11 | Verifier, real qwen2.5:0.5b alone (WSL CPU), 66 T5.3 eval pairs with the 1.5 s deadline: cold first call; latency; verdicts | cold 4.0 s; p50 337 / p95 609 / max 741 ms; near-misses 43/46 rejected (3 wrongly accepted), paraphrases 6/20 accepted | 1.5 s deadline; L2 budget 250 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
+| 2026-12-12 | Threshold sweep, guard on (nomic-embed-text, `en_core_web_md`, 2,200 pairs): QQP dup hit / paraphrase hit / QQP non-dup wrong / near-miss wrong / wrong share of eligible | **0.95 (chosen): 25.0% / 32% / 2.6% / 2.0% (3/150) / 1.3%**. 0.90 (current default): 39.8% / 58% / 8.4% / 6.7% (10/150) / 4.3%. 0.85: 50.6% / 72% / 12.0% / 10.7% / 6.2% | near-miss ≤ 2% (AT-9) | T8.2 |
+| 2026-12-12 | Same, guard off | 0.95: 32.2% / 36% / 3.3% / 22.0%; 0.90: 56.0% / 66% / 13.4% / 52.7% | | T8.2 |
+| 2026-12-12 | Verifier qwen2.5:0.5b on 521 guard-passing pairs scored 0.90–1.00 (nomic loaded, 1.5 s deadline) | p50 331 / p95 518 ms, 0 timeouts; 79 YES / 442 NO; rejected all 10 near-misses the guard missed. Best config within 2%: 0.90 + band 0.05 → QQP dup 25.7% (vs 25.0% without it). A first run right after loading: p95 1,505 ms, 140/521 timeouts | 1.5 s deadline | T8.2 |
 | 2026-12-11 | MISS p95 vs an instant mock Ollama (whole request, so an upper bound on gateway overhead; same setup, 50 distinct prompts × 5 runs): median of run p95s; p50 median | 21.4 ms (19.5–22.0); 16.4 ms | < 60 ms | |
 | | Backup restore tested | | before v1.0.0 | |
 | 2026-12-11 | L2 step on real nomic-embed-text + NER + Qdrant 1.20.3 (one stored entry per eval pair, verifier off) | threshold 0.90: paraphrases 12/20 hit, near-misses 0/46; 0.85: 15/20 and 1/46; lookup p50 ~55 ms, p95 58–103 ms | wrong hits 0; L2 step < 250 ms | T5.5 |
@@ -69,6 +72,25 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
 
 ## Log
+
+### 2026-12-12 (T8.2)
+- `eval/sweep.py` runs the production L2 decision without Qdrant:
+  - the real `OllamaEmbedder`, `check_mismatch` with the NER-only spaCy model, and the real `Verifier`;
+  - acceptance at score ≥ threshold, as Qdrant's `score_threshold`;
+  - the verifier only inside the band, after the guard.
+- Outputs `eval/report/sweep.csv`, `pairs.csv` and `summary.json`, with no text in any of them. Vectors and verdicts are cached under `eval/data/cache/` (git-ignored). Each run re-embeds 20 texts: max drift 2e-16.
+- Reproducibility: a cached rerun is byte-identical in 28 s. `make eval` builds the dataset if the QQP sample is missing.
+- Results: see Measurements. By the §3 rule the threshold is **0.95** (guard on): QQP duplicate hit 25.0%, near-miss wrong 3/150. **The current default 0.90 fails AT-9 on the full set: 10/150 (6.7%)**, versus 0/46 on the T5.3 rows.
+- Guard misses by category (near-misses the guard lets through, at any score):
+  - negation 12/25 and entities 4/26;
+  - comparison 2/21;
+  - arithmetic, direction and time 1 each;
+  - numbers 0/32.
+
+  The leaks at ≥ 0.90 are prefix negations and antonyms: safe/unsafe, compatible/incompatible, valid/invalid, available/unavailable, allow/forbid, enable/disable, warmer/colder, early/late, debit/credit swapped.
+- Cost of the guard: it rejects 418/1,000 QQP duplicates (entities 117, comparison 111, numbers 106, direction 44). QQP "duplicate" means same intent, not same answer (§1), so part of that is correct.
+- Verifier: precise but conservative. At best it adds 0.7 points of hit rate (0.90 + band 0.05) for a call of ~330 ms (p50) on borderline requests, and timeouts under memory pressure. Not worth enabling on this data; the final word goes in ADR-007 (T8.5).
+- 16 new unit tests (`tests/unit/eval/test_sweep.py`, pure logic). `sweep.py` uses no numpy, so CI can import it without the eval group.
 
 ### 2026-12-12 (T8.1)
 - `eval/build_dataset.py` builds the dataset. QQP comes from `nyu-mll/glue`, `qqp` train split at revision `bcdcba79`. It fetches that one parquet file with `hf_hub_download`: `load_dataset` also pulled the test split and stalled on this connection. Cleaning keeps 363,782 of 363,846 rows (dropped: empty, identical, or over 500 chars). It takes 1,000 per label with `random.Random(20261212)` after sorting by `idx`. Builds in ~13 s once cached.

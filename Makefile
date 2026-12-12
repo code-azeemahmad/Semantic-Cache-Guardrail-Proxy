@@ -41,8 +41,12 @@ migrate:
 obs-up:
 	@test -f .env || { echo "Missing .env: copy .env.example to .env and fill in values."; exit 1; }
 	$(COMPOSE_OBS) up -d --wait
+# Threshold sweep (docs/evaluation.md): needs Ollama with EMBED_MODEL and VERIFIER_MODEL, no
+# stores. Builds the dataset first if the QQP sample is missing (git-ignored).
+EVAL := $(UV) --group eval python
 eval:
-	@echo "not yet implemented (Phase 8: evaluation)"; exit 1
+	@test -f eval/data/qqp_duplicates.jsonl || $(EVAL) eval/build_dataset.py
+	$(EVAL) eval/sweep.py
 bench:
 	@echo "not yet implemented (Phase 8: evaluation)"; exit 1
 # k6 in Docker on the host network (reaches `make dev` at 127.0.0.1:8000). Settings and the
