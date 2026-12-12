@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from gateway.auth.freshness import DirectoryBackoff
 from gateway.auth.keys import IssuedKey, generate_key
 from gateway.auth.lookup import Authenticator, KeyRecord, StoreUnavailableError
 from gateway.auth.read_through import Cached, wall_clock_ms
@@ -107,6 +108,7 @@ def make_authenticator(
     tenant_cache: InMemoryTenantCache | None = None,
     tenant_directory: InMemoryTenantDirectory | None = None,
     clock_ms: Callable[[], int] = wall_clock_ms,
+    backoff: DirectoryBackoff | None = None,
 ) -> Authenticator:
     """Knows TEST_KEY for TEST_TENANT_ID (active, default policy) unless given other stores.
     Every tenant named in the key directory gets an active row unless a tenant directory is
@@ -125,4 +127,5 @@ def make_authenticator(
         tenant_cache=tenant_cache if tenant_cache is not None else InMemoryTenantCache(),
         tenant_directory=tenant_directory,
         clock_ms=clock_ms,
+        backoff=backoff,
     )

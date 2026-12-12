@@ -24,7 +24,7 @@ from gateway.api.errors import AuthenticationError, OverloadedError, TenantSuspe
 from gateway.auth.errors import StoreUnavailableError
 from gateway.auth.freshness import DirectoryBackoff
 from gateway.auth.keys import hash_key, is_well_formed
-from gateway.auth.read_through import Cache, Directory, read_through, wall_clock_ms
+from gateway.auth.read_through import Cache, Directory, monotonic_ms, read_through, wall_clock_ms
 from gateway.auth.tenant_state import TenantPolicy, TenantState, tenant_key
 
 __all__ = ["StoreUnavailableError"]  # re-exported: older imports use gateway.auth.lookup
@@ -83,6 +83,7 @@ class Authenticator:
         tenant_cache: Cache[TenantState],
         tenant_directory: Directory[TenantState],
         clock_ms: Callable[[], int] = wall_clock_ms,
+        backoff: DirectoryBackoff | None = None,
     ) -> None:
         self._pepper = pepper
         self._cache = cache
@@ -91,7 +92,7 @@ class Authenticator:
         self._tenant_directory = tenant_directory
         self._clock_ms = clock_ms
         # Both directories are the same Postgres: one failure backs off both lookups.
-        self._backoff = DirectoryBackoff()
+        self._backoff = backoff if backoff is not None else DirectoryBackoff(monotonic_ms)
 
     async def authenticate(self, authorization: str | None) -> Principal:
         token = _token(authorization)

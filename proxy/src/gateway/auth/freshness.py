@@ -8,6 +8,7 @@ entry can be served. If the clock moves back, entries stamped "in the future" ar
 every request (and not replaced) until they expire: slower, never wrong.
 """
 
+from collections.abc import Callable
 from typing import Final
 
 AUTH_CACHE_FRESH_S: Final = 300
@@ -28,16 +29,20 @@ def age_s(fetched_at_ms: int, now_ms: int) -> int:
 
 
 class DirectoryBackoff:
-    """Remembers a failed directory read for DIRECTORY_RETRY_S (one process, ADR-001)."""
+    """Remembers a failed directory read for DIRECTORY_RETRY_S (one process, ADR-001).
 
-    def __init__(self) -> None:
-        self._retry_at_ms = 0
+    Timed on a monotonic clock (passed in; production: read_through.monotonic_ms), so a wall
+    clock step cannot stretch it."""
 
-    def ready(self, now_ms: int) -> bool:
-        return now_ms >= self._retry_at_ms
+    def __init__(self, clock_ms: Callable[[], int]) -> None:
+        self._clock_ms = clock_ms
+        self._retry_at_ms: int | None = None
 
-    def failed(self, now_ms: int) -> None:
-        self._retry_at_ms = now_ms + DIRECTORY_RETRY_S * 1000
+    def ready(self) -> bool:
+        return self._retry_at_ms is None or self._clock_ms() >= self._retry_at_ms
+
+    def failed(self) -> None:
+        self._retry_at_ms = self._clock_ms() + DIRECTORY_RETRY_S * 1000
 
     def succeeded(self) -> None:
-        self._retry_at_ms = 0
+        self._retry_at_ms = None

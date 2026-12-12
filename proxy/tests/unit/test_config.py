@@ -101,6 +101,32 @@ def test_short_admin_token_is_rejected_without_echoing_it(
     assert "tooshort-admin" not in str(excinfo.value)
 
 
+def test_short_metrics_token_is_rejected_without_echoing_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("METRICS_TOKEN", "tooshort-metrics")
+
+    with pytest.raises(ValidationError) as excinfo:
+        make()
+
+    assert "at least 32 characters" in str(excinfo.value)
+    assert "tooshort-metrics" not in str(excinfo.value)
+
+
+def test_metrics_token_must_differ_from_the_admin_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shared = "same-token-for-both-0123456789abcdef"
+    monkeypatch.setenv("ADMIN_TOKEN", shared)
+    monkeypatch.setenv("METRICS_TOKEN", shared)
+
+    with pytest.raises(ValidationError) as excinfo:
+        make()
+
+    assert "METRICS_TOKEN must differ from ADMIN_TOKEN" in str(excinfo.value)
+    assert shared not in str(excinfo.value)
+
+
 def test_prod_forces_prompt_logging_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENV", "prod")
     monkeypatch.setenv("LOG_PROMPTS", "true")

@@ -7,7 +7,7 @@ from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from gateway.auth.errors import StoreUnavailableError
+from gateway.auth.errors import DirectoryDataError, StoreUnavailableError
 from gateway.auth.redis_json import RedisJsonCache
 from gateway.auth.tenant_state import TenantState
 from gateway.db.repo import find_tenant_state
@@ -43,4 +43,4 @@ class PostgresTenantDirectory:
                 {"status": status, "cache_ns": cache_ns, "policy": policy}
             )
         except ValidationError as exc:  # a row the gateway cannot read is not a usable policy
-            raise StoreUnavailableError from exc
+            raise DirectoryDataError from exc

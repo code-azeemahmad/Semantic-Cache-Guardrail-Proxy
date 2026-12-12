@@ -5,7 +5,9 @@ written back with compare-and-set on the read's start time, so it never replaces
 written since (e.g. by an admin route). Directory down → a stale hit is served (logged
 `<store>_served_stale`); with no entry at all, StoreUnavailableError for the caller to map
 (503). After a directory failure, stale hits are served without retrying it for
-DIRECTORY_RETRY_S. Cache down → directory only. Misses are not cached.
+DIRECTORY_RETRY_S. A row Postgres returns but the gateway cannot use (DirectoryDataError) is
+503 for that caller alone: no stale value, no backoff. Cache down → directory only. Misses
+are not cached.
 """
 
 import time
@@ -15,7 +17,7 @@ from typing import Protocol
 
 import structlog
 
-from gateway.auth.errors import StoreUnavailableError
+from gateway.auth.errors import DirectoryDataError, StoreUnavailableError
 from gateway.auth.freshness import DirectoryBackoff, age_s, is_fresh
 
 logger = structlog.get_logger(__name__)
@@ -27,9 +29,30 @@ class Cached[V]:
     fetched_at_ms: int  # when the Postgres read (or admin write) that produced it started
 
 
-def wall_clock_ms() -> int:
-    """Epoch milliseconds: entries outlive the process, so a monotonic clock will not do."""
-    return time.time_ns() // 1_000_000
+class StampClock:
+    """Epoch milliseconds for entry stamps, never smaller than the last one it returned.
+
+    Entries outlive the process, so stamps are wall time. But ordering must survive a wall
+    clock step back: a Postgres read stamped 1000, then a step back to 500, then an admin
+    revoke stamped 510 would let the read's write-back (1000 > 510) replace the revocation.
+    Never going backwards keeps "stamped after the commit" true in one process (ADR-001);
+    during a step back stamps crawl (+1 per call) until the wall clock catches up."""
+
+    def __init__(self, wall_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000) -> None:
+        self._wall_ms = wall_ms
+        self._last = 0
+
+    def __call__(self) -> int:
+        self._last = max(self._wall_ms(), self._last + 1)
+        return self._last
+
+
+# One per process: the request path and the admin routes must share it.
+wall_clock_ms = StampClock()
+
+
+def monotonic_ms() -> int:
+    return time.monotonic_ns() // 1_000_000
 
 
 class Cache[V](Protocol):
@@ -63,12 +86,17 @@ async def read_through[V](
     read_started_ms = clock_ms()
     if hit is not None and is_fresh(hit.fetched_at_ms, read_started_ms):
         return hit.value
-    if hit is not None and not backoff.ready(read_started_ms):
+    if hit is not None and not backoff.ready():
         return _serve_stale(hit, read_started_ms, store)
     try:
         found = await directory.find(key)
+    except DirectoryDataError:
+        # Postgres is up but this row is unusable: fail closed for this caller only (no stale
+        # value, no backoff that would skip Postgres for everyone else).
+        logger.warning(f"{store}_directory_invalid")
+        raise
     except StoreUnavailableError:
-        backoff.failed(clock_ms())
+        backoff.failed()
         if hit is not None:
             return _serve_stale(hit, read_started_ms, store)
         logger.warning(f"{store}_directory_unavailable")

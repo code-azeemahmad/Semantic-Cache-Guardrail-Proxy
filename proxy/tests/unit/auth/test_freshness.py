@@ -2,6 +2,8 @@
 
 import pytest
 
+from gateway.api import admin
+from gateway.auth import lookup, read_through
 from gateway.auth.freshness import (
     AUTH_CACHE_FRESH_S,
     DIRECTORY_RETRY_S,
@@ -9,6 +11,7 @@ from gateway.auth.freshness import (
     age_s,
     is_fresh,
 )
+from gateway.auth.read_through import StampClock
 
 T0 = 1_765_000_000_000
 
@@ -33,19 +36,42 @@ def test_age_is_whole_seconds_and_never_negative() -> None:
 
 
 def test_backoff_holds_for_the_retry_period_after_a_failure() -> None:
-    backoff = DirectoryBackoff()
-    assert backoff.ready(T0)
+    now = [T0]
+    backoff = DirectoryBackoff(lambda: now[0])
+    assert backoff.ready()
 
-    backoff.failed(T0)
+    backoff.failed()
 
-    assert not backoff.ready(T0 + DIRECTORY_RETRY_S * 1000 - 1)
-    assert backoff.ready(T0 + DIRECTORY_RETRY_S * 1000)
+    now[0] = T0 + DIRECTORY_RETRY_S * 1000 - 1
+    assert not backoff.ready()
+    now[0] = T0 + DIRECTORY_RETRY_S * 1000
+    assert backoff.ready()
 
 
 def test_a_success_clears_the_backoff() -> None:
-    backoff = DirectoryBackoff()
-    backoff.failed(T0)
+    backoff = DirectoryBackoff(lambda: T0)
+    backoff.failed()
 
     backoff.succeeded()
 
-    assert backoff.ready(T0)
+    assert backoff.ready()
+
+
+def test_stamps_never_go_backwards_when_the_wall_clock_does() -> None:
+    wall = [T0]
+    clock = StampClock(lambda: wall[0])
+    first = clock()
+
+    wall[0] = T0 - 500  # NTP steps back half a second
+    after_step = [clock(), clock()]
+    wall[0] = T0 + 10
+    caught_up = clock()
+
+    assert first == T0
+    assert after_step == [T0 + 1, T0 + 2]
+    assert caught_up == T0 + 10
+
+
+def test_the_request_path_and_admin_share_one_stamp_clock() -> None:
+    assert admin.wall_clock_ms is lookup.wall_clock_ms is read_through.wall_clock_ms
+    assert isinstance(read_through.wall_clock_ms, StampClock)

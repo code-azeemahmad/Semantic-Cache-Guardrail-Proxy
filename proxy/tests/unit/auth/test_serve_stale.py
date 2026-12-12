@@ -1,6 +1,7 @@
 """Auth through a Postgres outage: fresh, stale and missing entries (OD-11, ADR-017,
 docs/failure-modes.md FM-3)."""
 
+import uuid
 from dataclasses import dataclass
 
 import fakeredis
@@ -8,9 +9,13 @@ import pytest
 import structlog
 
 from gateway.api.errors import AuthenticationError, OverloadedError, TenantSuspendedError
-from gateway.auth.freshness import AUTH_CACHE_FRESH_S, DIRECTORY_RETRY_S
+from gateway.auth.errors import DirectoryDataError
+from gateway.auth.freshness import AUTH_CACHE_FRESH_S, DIRECTORY_RETRY_S, DirectoryBackoff
 from gateway.auth.key_cache import RedisKeyCache
+from gateway.auth.keys import generate_key
 from gateway.auth.lookup import Authenticator, KeyRecord
+from gateway.auth.read_through import StampClock
+from gateway.auth.tenant_state import TenantState
 from gateway.auth.tenant_store import RedisTenantCache
 from tests.fakes.auth import (
     ACTIVE,
@@ -61,7 +66,9 @@ def stack() -> Stack:
     key_rows, tenant_rows = InMemoryKeyDirectory(), InMemoryTenantDirectory()
     key_rows.add(TEST_ISSUED, TEST_TENANT_ID, TEST_KEY_ID)
     tenant_rows.add(TEST_TENANT_ID)
-    auth = make_authenticator(keys, key_rows, tenants, tenant_rows, clock_ms=clock)
+    auth = make_authenticator(
+        keys, key_rows, tenants, tenant_rows, clock_ms=clock, backoff=DirectoryBackoff(clock)
+    )
     return Stack(clock, keys, key_rows, tenants, tenant_rows, auth)
 
 
@@ -189,3 +196,81 @@ async def test_through_redis_an_outage_longer_than_5_minutes_keeps_a_known_key_w
     for minutes in (4, 6, 30, 59):
         clock.now = T0 + minutes * 60 * 1000
         assert (await auth.authenticate(BEARER)).tenant_id == TEST_TENANT_ID
+
+
+async def test_a_wall_clock_step_back_cannot_let_a_write_back_undo_a_revocation() -> None:
+    """Review M1: read stamped 1000, clock steps back, revoke stamped after the commit."""
+    wall = [T0]
+    clock = StampClock(lambda: wall[0])
+    cache = RedisKeyCache(fakeredis.FakeAsyncRedis(server=fakeredis.FakeServer()))
+    active = KeyRecord(tenant_id=TEST_TENANT_ID, key_id=TEST_KEY_ID, revoked=False)
+
+    read_started = clock()  # a request starts its Postgres read, sees the key active
+    wall[0] = T0 - 500  # NTP steps the clock back
+    await cache.store_revoked(HASH, active, clock())  # the admin revoke commits
+    await cache.put(HASH, active, read_started)  # the request's write-back lands last
+
+    hit = await cache.get(HASH)
+    assert hit is not None and hit.value.revoked
+
+
+class OneBadTenantDirectory(InMemoryTenantDirectory):
+    """Postgres is up; tenant BAD's policy row cannot be read."""
+
+    def __init__(self, bad: str) -> None:
+        super().__init__()
+        self.bad = bad
+
+    async def find(self, key: str) -> TenantState | None:
+        if key == self.bad:
+            self.finds += 1
+            raise DirectoryDataError
+        return await super().find(key)
+
+
+async def test_one_tenants_unreadable_row_never_affects_another_tenant() -> None:
+    """Review M2: a data error is not an outage, so it must not arm the shared backoff."""
+    clock = Clock()
+    bad = uuid.uuid4()
+    key_rows = InMemoryKeyDirectory()
+    key_rows.add(TEST_ISSUED, TEST_TENANT_ID, TEST_KEY_ID)
+    other = generate_key(TEST_PEPPER)
+    key_rows.add(other, bad, uuid.uuid4())
+    tenant_rows = OneBadTenantDirectory(str(bad))
+    tenant_rows.add(TEST_TENANT_ID)
+    tenants = InMemoryTenantCache(clock_ms=clock)
+    tenants.entries[str(bad)] = ACTIVE  # stale entry for the bad tenant
+    tenants.stamps[str(bad)] = T0 - FRESH_MS
+    auth = make_authenticator(
+        InMemoryKeyCache(clock_ms=clock),
+        key_rows,
+        tenants,
+        tenant_rows,
+        clock_ms=clock,
+        backoff=DirectoryBackoff(clock),
+    )
+    await auth.authenticate(BEARER)  # the good tenant, cached fresh
+    s_finds = tenant_rows.finds
+
+    with pytest.raises(OverloadedError):  # bad row: 503 for that tenant, no stale value
+        await auth.authenticate(f"Bearer {other.plaintext}")
+    clock.now += FRESH_MS  # the good tenant's entry is now stale
+    await auth.authenticate(BEARER)
+
+    assert tenant_rows.finds == s_finds + 2  # the good tenant was re-read, not served stale
+    assert tenants.stamps[TENANT] == clock.now
+
+
+async def test_a_data_error_is_logged_as_invalid_not_unavailable() -> None:
+    s = stack()
+    bad = OneBadTenantDirectory(TENANT)
+    auth = make_authenticator(
+        s.keys, s.key_rows, s.tenants, bad, clock_ms=s.clock, backoff=DirectoryBackoff(s.clock)
+    )
+
+    with structlog.testing.capture_logs() as logs, pytest.raises(OverloadedError):
+        await auth.authenticate(BEARER)
+
+    events = [log["event"] for log in logs]
+    assert "tenant_directory_invalid" in events
+    assert "tenant_directory_unavailable" not in events

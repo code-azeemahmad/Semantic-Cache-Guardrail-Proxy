@@ -165,7 +165,8 @@ async def create_key(request: Request, tenant_id: uuid.UUID, body: KeyCreate) ->
 async def revoke_key(request: Request, key_id: uuid.UUID) -> KeyOut:
     """Postgres first (source of truth), then overwrite the Redis entry with a revoked record
     so the key stops working now. If Redis cannot be written, 503: the call is idempotent and
-    must be retried, because a cached active entry could otherwise live up to 300 s."""
+    must be retried, because a cached active entry could otherwise live up to 300 s (up to 1 h
+    if Postgres goes down too, ADR-017)."""
     async with db_session(request) as session:
         revoked = await repo.revoke_api_key(session, key_id)
     if revoked is None:
@@ -189,7 +190,8 @@ async def _store_revoked(cache: RedisKeyCache, key_hash: str, record: KeyRecord)
         event="admin_revoke_cache_unavailable",
         log_fields={"key_id": str(record.key_id)},
         message="key revoked in the database but the key cache was not updated; retry: "
-        "the key may stay valid for up to 300 seconds until this call succeeds",
+        "the key may stay valid for up to 300 seconds (1 hour if the database also fails) "
+        "until this call succeeds",
     )
 
 
@@ -207,11 +209,13 @@ def _tenant_state_lock(request: Request) -> asyncio.Lock:
 
 STALE_TENANT_STATE_MESSAGE = (
     "tenant saved in the database but the tenant cache could not be refreshed; retry: "
-    "the old status and policy may apply for up to 300 seconds until this call succeeds"
+    "the old status and policy may apply for up to 300 seconds (1 hour if the database also "
+    "fails) until this call succeeds"
 )
 STALE_CACHE_NS_MESSAGE = (
     "cache flushed in the database but the tenant cache could not be refreshed; retry: "
-    "cached answers from before the flush may be served for up to 300 seconds until this "
+    "cached answers from before the flush may be served for up to 300 seconds (1 hour if the "
+    "database also fails) until this "
     "call succeeds"
 )
 
@@ -252,7 +256,8 @@ async def _write_cache_or_503(
     log_fields: dict[str, str],
     message: str,
 ) -> None:
-    """A few quick attempts; then 503, because the stale cache entry may live up to 300 s.
+    """A few quick attempts; then 503, because the stale cache entry may live up to 300 s
+    (1 h if Postgres also fails, ADR-017).
     The admin calls that use this are idempotent, so the client retries."""
     for attempt in range(1, CACHE_WRITE_ATTEMPTS + 1):
         try:

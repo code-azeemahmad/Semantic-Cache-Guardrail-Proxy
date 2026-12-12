@@ -89,6 +89,15 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
+    def metrics_token_is_not_the_admin_token(self) -> Self:
+        # The metrics token sits in Prometheus' secret file; it must never grant admin rights.
+        admin, metrics = self.admin_token, self.metrics_token
+        if admin is not None and metrics is not None:
+            if admin.get_secret_value() == metrics.get_secret_value():
+                raise ValueError("METRICS_TOKEN must differ from ADMIN_TOKEN")
+        return self
+
+    @model_validator(mode="after")
     def breaker_thresholds_are_consistent(self) -> Self:
         if self.breaker_min_calls > self.breaker_window:
             raise ValueError("BREAKER_MIN_CALLS must not exceed BREAKER_WINDOW")
