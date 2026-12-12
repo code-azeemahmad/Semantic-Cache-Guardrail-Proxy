@@ -66,7 +66,7 @@ The `.claude/hooks/arch-guard.sh` hook and the `tenant-isolation-reviewer` subag
 - [ ] Tenant ID only from the authenticated key; every Redis key and Qdrant query includes it; isolation test in CI
 - [ ] Raw PII never stored: PII requests not cached, prompts not logged in production, log-scan test
 - [ ] Guardrail block messages name the category and never echo matched text
-- [ ] Request body size limit and `max_tokens` cap; rate limits and budgets on by default for new tenants
+- [ ] Request body size limit (256 KB → 413, `api/body_limit.py`) and `max_tokens` cap; rate limits and budgets on by default for new tenants
 - [ ] `/admin`, `/metrics`, `/readyz` not reachable through the public hostname
 - [ ] Redis, Qdrant and Postgres not published on host ports in production; Qdrant API key set; non-default Postgres password
 - [ ] Grafana anonymous access off, strong password, behind Cloudflare Access

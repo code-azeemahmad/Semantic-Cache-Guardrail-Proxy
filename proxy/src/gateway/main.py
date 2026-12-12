@@ -18,6 +18,7 @@ from sqlalchemy.exc import ArgumentError
 
 from gateway.api.admin import router as admin_router
 from gateway.api.admin_log import router as admin_log_router
+from gateway.api.body_limit import BodyLimitMiddleware
 from gateway.api.chat import router as v1_router
 from gateway.api.errors import install_error_handlers
 from gateway.api.health import router as health_router
@@ -259,6 +260,7 @@ def create_app(
     if log_writer is not None:
         app.state.log_writer = log_writer
     install_error_handlers(app)
+    app.add_middleware(BodyLimitMiddleware)  # 413 over MAX_BODY_BYTES, via the error handler
     app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)
     app.include_router(admin_router)

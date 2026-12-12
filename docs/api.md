@@ -26,7 +26,7 @@ Accepted fields: `model`, `messages`, `stream`, `temperature`, `top_p`, `max_tok
 | `model` | `default` or an allow-listed Ollama name; unknown → 400 `model_not_allowed`; fallback cannot be requested directly |
 | Unsupported features (`tools`, `tool_choice`, `functions`, `function_call`, `logprobs`, `top_logprobs`, `audio`, images, `n > 1`) | 400 `invalid_request`, never silently ignored |
 
-Prompt longer than `max_prompt_tokens` (default ~3,000) → 400 `prompt_too_long`. Body over 256 KB → 413 (planned: not enforced in v0.1.0). Any string holding a lone UTF-16 surrogate (valid JSON such as `"\ud800"`, not text) → 400 `invalid_request` "request contains text that is not valid Unicode".
+Prompt longer than `max_prompt_tokens` (default ~3,000) → 400 `prompt_too_long`. Body over 256 KB (declared `Content-Length` or bytes actually received) → 413 `request_too_large`, before the body is parsed (`api/body_limit.py`; every route). Any string holding a lone UTF-16 surrogate (valid JSON such as `"\ud800"`, not text) → 400 `invalid_request` "request contains text that is not valid Unicode".
 
 Cache control extension: `extra_body={"cache": "default" | "bypass" | "refresh"}` or header `X-Cache-Control: bypass`.
 
@@ -95,7 +95,7 @@ One `GatewayError` hierarchy, one handler, OpenAI's shape. No stack traces to cl
 | 403 | `blocked_by_guardrail`, `tenant_suspended` | Tenant suspended (`tenant is suspended`), checked right after the key. Policy block: `request blocked by guardrail: <category>` with category `pii`, `prompt_injection` or `banned_pattern`, never the matched text |
 | 404 | `not_found` | Unknown route (`invalid_request_error`). Any other framework 4xx becomes 400 `invalid_request` |
 | 405 | `method_not_allowed` | Wrong method for a route, with `Allow` (`invalid_request_error`) |
-| 413 | `request_too_large` | Body over the limit (256 KB); planned, not enforced in v0.1.0 |
+| 413 | `request_too_large` | Body over the limit (256 KB), declared or received; checked while the body is read, before parsing and auth |
 | 429 | `rate_limited`, `budget_exceeded` | With `Retry-After` |
 | 502 | `upstream_error` | Ollama returned an error status (other than 503) or a malformed/failed stream; or, in `buffered` output mode, a blank answer |
 | 502 | `output_blocked` | `buffered` output mode and `pii_mode=block`: the answer contains PII; nothing of it is returned |
