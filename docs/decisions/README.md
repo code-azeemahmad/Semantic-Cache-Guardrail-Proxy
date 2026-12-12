@@ -37,6 +37,6 @@ Each has a working assumption so work is not blocked. Answering one may change t
 | OD-5 | Claim support for local PII formats (e.g. Pakistani phone numbers, CNIC) with custom recognizers and tests? | No; English defaults only | security, design, tasks (T3) |
 | OD-6 | Buy a domain (~$10–12/yr) or use quick tunnels with changing URLs? | Quick tunnel until v1.0.0 | deployment |
 | OD-7 | Always-on public endpoint, or recorded demo with on-demand runs? | On-demand runs + recorded demo | PRD DoD, deployment |
-| OD-8 | Alert channel: email or Discord webhook? | Discord webhook | deployment, runbook |
+| OD-8 | Alert channel: email or Discord webhook? | Discord webhook (implemented in T7.5 as the provisioned contact point; switching to email means an SMTP block and a new contact point) | deployment, runbook, design §9 |
 | OD-9 | Where do nightly backups go (same disk is not a real backup)? | Separate Windows drive or cloud folder, path TBD | runbook |
 | OD-10 | Repository license (public repo)? | MIT | README |

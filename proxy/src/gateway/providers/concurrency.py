@@ -63,6 +63,11 @@ class AdmissionLimiter:
         return self._inflight
 
     @property
+    def max_queue(self) -> int:
+        """Most callers that may wait (for the queue_capacity gauge)."""
+        return self._max_queue
+
+    @property
     def waiting(self) -> int:
         """Callers queued for a slot (a gauge for Phase 7; the verifier skips when above 0)."""
         return self._waiting

@@ -40,7 +40,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
   dashboard/                    # [11] V1.1 Next.js
   loadtest/                     # [7/9] steady.js, overload.js
   deploy/                       # [0] compose.yaml; [7] compose.observability.yaml, prometheus/prometheus.yml,
-                                #     grafana/provisioning/{datasources,dashboards}/, grafana/dashboards/gateway.json;
+                                #     grafana/provisioning/{datasources,dashboards,alerting}/, grafana/dashboards/gateway.json;
                                 # [10] compose.prod.yaml, redis/, cloudflared/
   scripts/                      # [2] seed.py, create_key.py; [0] pull_models.sh; [10] backup.sh
   docs/                         # specs (this doc set), decisions/, failure-modes.md, runbook.md

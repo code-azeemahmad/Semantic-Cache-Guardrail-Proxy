@@ -29,10 +29,12 @@ Before starting: Ollama running (dev: systemd inside WSL2, CPU only; see [dev-en
 
 | Alert | First checks | Action |
 | --- | --- | --- |
-| Breaker open > 2 min | `ollama ps`, Ollama logs, `breaker_state` panel | Check `journalctl -u ollama` for OOM; `sudo systemctl restart ollama`; verify the model name |
+| Breaker not closed for 2 min (open, or half-open waiting for a successful call) | `ollama ps`, Ollama logs, Breaker state panel; half-open with no traffic stays firing until a request succeeds | Check `journalctl -u ollama` for OOM; `sudo systemctl restart ollama`; verify the model name |
 | 5xx rate > 5% for 5 min | `/readyz`, `requests_total{status}` by code, structlog by `request_id` | 503 = capacity/both breakers; 502/504 = Ollama behavior |
-| Queue at max for 2 min | `queue_depth`, `queue_wait_seconds`, tenant traffic | Lower tenant `rpm`/`burst`; check CPU load; `OLLAMA_NUM_PARALLEL` is 1 by design (RAM) |
-| Redis degraded mode on | `$DC ps redis`, Redis logs, memory; `ratelimit_degraded` in proxy logs | Restart Redis; proxy recovers without restart (`ratelimit_recovered` within 5 s of Redis answering). Meanwhile tenants get half their burst and rate, and daily budgets are not enforced |
+| Model queue full for 2 min | Queue depth and capacity panel, `queue_wait_seconds`, tenant traffic | Lower tenant `rpm`/`burst`; check CPU load; `OLLAMA_NUM_PARALLEL` is 1 by design (RAM) |
+| Rate limits in memory (Redis down) | `$DC ps redis`, Redis logs, memory; `ratelimit_degraded` in proxy logs and the Rate limits panel (it changes only when a request arrives) | Restart Redis; proxy recovers without restart (`ratelimit_recovered` within 5 s of Redis answering). Meanwhile tenants get half their burst and rate, and daily budgets are not enforced |
+
+Alerts go to Discord through `ALERT_DISCORD_WEBHOOK_URL` in `.env` (restart Grafana after changing it: `make obs-up` recreates it). Unset, they only show in Grafana → Alerting, and the `discord` contact point shows a delivery error. Grafana keeps its notification log across restarts: an alert already sent (or already attempted) goes to a new webhook only at its next repeat (4 h) or when it fires again. Alerts are quiet when there is no traffic or the proxy is not scraped; Prometheus → Status → Targets shows whether `gateway` is up.
 
 ## 4. Common incidents
 
@@ -50,6 +52,7 @@ Before starting: Ollama running (dev: systemd inside WSL2, CPU only; see [dev-en
 | --- | --- | --- |
 | `ADMIN_TOKEN` | Update `.env`, restart proxy (and dashboard) | Admin clients need the new token |
 | `API_KEY_PEPPER` | Update `.env`, restart, **re-issue every key** | All existing keys become invalid |
+| `ALERT_DISCORD_WEBHOOK_URL` | Delete the webhook in Discord, create a new one, update `.env`, `make obs-up` | No alert delivery in between |
 | `TUNNEL_TOKEN` | Rotate in Cloudflare, update `.env`, restart cloudflared | Brief public outage |
 | `GRAFANA_ADMIN_PASSWORD` | Update `.env`, then `read -rs NEW` (keeps it out of shell history) and `docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.observability.yaml exec grafana grafana cli admin reset-admin-password "$NEW"` (the env var is applied only when Grafana first creates its database) | Grafana sessions end |
 | DB/Qdrant credentials | Update `.env` and service config, restart | — |

@@ -529,8 +529,8 @@
     {
       "type": "timeseries",
       "id": 16,
-      "title": "Queue depth",
-      "description": "Requests waiting for a model slot, read at scrape time.",
+      "title": "Queue depth and capacity",
+      "description": "Requests waiting for a model slot and the most that may wait, read at scrape time. Waiting = capacity means new requests are shed (503).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -550,6 +550,15 @@
           "refId": "A",
           "expr": "queue_depth",
           "legendFormat": "waiting"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "queue_capacity",
+          "legendFormat": "capacity (MAX_QUEUE)"
         }
       ],
       "fieldConfig": {
@@ -606,6 +615,83 @@
     {
       "type": "stat",
       "id": 18,
+      "title": "Rate limits",
+      "description": "In memory = Redis is down: half burst and rate per tenant, no daily budgets (ADR-006). Changes only when a request arrives.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 3,
+        "x": 21,
+        "y": 32
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "ratelimit_degraded",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Redis",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "in memory (Redis down)",
+                  "color": "red",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "textMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 19,
       "title": "Breaker state",
       "description": "0 closed, 1 half-open, 2 open; read from the router at scrape time.",
       "datasource": {
@@ -614,7 +700,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 5,
         "x": 16,
         "y": 32
       },
@@ -691,7 +777,7 @@
     },
     {
       "type": "timeseries",
-      "id": 19,
+      "id": 20,
       "title": "Fallback calls/s",
       "description": "Calls sent to the fallback model (primary failed before the first chunk, or its breaker is open).",
       "datasource": {
@@ -725,7 +811,7 @@
     },
     {
       "type": "timeseries",
-      "id": 20,
+      "id": 21,
       "title": "Breaker state over time",
       "description": "0 closed, 1 half-open, 2 open.",
       "datasource": {
@@ -761,7 +847,7 @@
     },
     {
       "type": "row",
-      "id": 21,
+      "id": 22,
       "title": "Guardrails and limits",
       "collapsed": false,
       "gridPos": {
@@ -774,7 +860,7 @@
     },
     {
       "type": "timeseries",
-      "id": 22,
+      "id": 23,
       "title": "Guardrail events/s by type and action",
       "description": "",
       "datasource": {
@@ -808,7 +894,7 @@
     },
     {
       "type": "timeseries",
-      "id": 23,
+      "id": 24,
       "title": "Rate-limit rejections/s by reason",
       "description": "rate = token bucket, budget = daily token budget (both 429).",
       "datasource": {

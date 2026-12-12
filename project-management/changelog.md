@@ -10,6 +10,9 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - Scheduler (`python -m gateway.scheduler.run`, same image): deletes expired semantic-cache entries every 15 minutes and request-log rows older than 30 days once a day.
 - `make obs-up`: Prometheus (5 s scrape of `/metrics`) and Grafana with a ready-made "Gateway overview" dashboard (traffic by status and cache outcome, hit rate by layer, latency and time to first token, tokens per second, queue, breaker state, fallbacks, guardrail events, rate-limit rejections, semantic-cache similarity), filterable by tenant. Both listen on localhost only; the Grafana admin password comes from `GRAFANA_ADMIN_PASSWORD`, anonymous access is off.
 
+- Grafana alerts, delivered to a Discord webhook (`ALERT_DISCORD_WEBHOOK_URL`): circuit breaker not closed for 2 minutes, more than 5% 5xx for 5 minutes, model queue full for 2 minutes, rate limits in memory because Redis is down. Without a webhook they show in Grafana only.
+- Metrics `queue_capacity` (`MAX_QUEUE`) and `ratelimit_degraded` (1 while Redis is down and limits are in memory), with dashboard panels.
+
 ### Changed
 - Database migration 0003: `requests.cache_status` may be null, and `outcome` adds `invalid_request` and `error`.
 

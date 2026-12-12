@@ -44,6 +44,12 @@ services:
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # No plugin downloads at start (the dashboard uses only built-in panels).
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # Discord webhook for alerts (provisioning/alerting/contact-points.yaml). Grafana refuses
+      # to start with an empty URL, so unset falls back to a loopback port nothing listens on:
+      # alerts still evaluate and show in Grafana, and each delivery fails (contact point error).
+      ALERT_DISCORD_WEBHOOK_URL: ${ALERT_DISCORD_WEBHOOK_URL:-http://127.0.0.1:9/alert-webhook-not-configured}
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro

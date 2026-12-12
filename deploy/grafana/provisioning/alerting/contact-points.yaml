@@ -1,0 +1,15 @@
+# Discord webhook (OD-8 working assumption). The URL is a secret: it comes from
+# ALERT_DISCORD_WEBHOOK_URL in .env through the grafana service's environment, and Grafana
+# expands $ALERT_DISCORD_WEBHOOK_URL here when it loads the file.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: discord
+    receivers:
+      - uid: gateway-discord
+        type: discord
+        disableResolveMessage: false
+        settings:
+          url: $ALERT_DISCORD_WEBHOOK_URL
+          use_discord_username: false

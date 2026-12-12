@@ -50,11 +50,13 @@ LABEL_NAMES: Final[Mapping[str, tuple[str, ...]]] = {
     "upstream_tokens_per_second": ("model",),
     "queue_wait_seconds": (),
     "queue_depth": (),
+    "queue_capacity": (),
     "guardrail_events_total": ("type", "action"),
     "breaker_state": ("model",),
     "fallback_total": (),
     "rate_limited_total": ("reason",),
     "l2_similarity": (),
+    "ratelimit_degraded": (),
 }
 METRIC_NAMES: Final = tuple(LABEL_NAMES)
 
@@ -81,6 +83,7 @@ _QUEUE_WAIT: Final = Histogram(
     "queue_wait_seconds", "Wait for a model slot (admitted calls)", buckets=QUEUE_WAIT_BUCKETS_S
 )
 _QUEUE_DEPTH: Final = Gauge("queue_depth", "Requests waiting for a model slot")
+_QUEUE_CAPACITY: Final = Gauge("queue_capacity", "Most requests that may wait (MAX_QUEUE)")
 _GUARDRAIL: Final = Counter(
     "guardrail_events_total", "Guardrail findings by category and action", ["type", "action"]
 )
@@ -91,6 +94,9 @@ _FALLBACK: Final = Counter("fallback_total", "Calls sent to the fallback model")
 _RATE_LIMITED: Final = Counter("rate_limited_total", "Requests refused by limits", ["reason"])
 _L2_SIMILARITY: Final = Histogram(
     "l2_similarity", "Best L2 candidate's cosine similarity", buckets=SIMILARITY_BUCKETS
+)
+_RATELIMIT_DEGRADED: Final = Gauge(
+    "ratelimit_degraded", "1 while rate limits come from memory because Redis is down"
 )
 
 
@@ -145,6 +151,14 @@ def record_queue_wait(seconds: float) -> None:
 
 def set_queue_depth(waiting: int) -> None:
     _QUEUE_DEPTH.set(waiting)
+
+
+def set_queue_capacity(max_queue: int) -> None:
+    _QUEUE_CAPACITY.set(max_queue)
+
+
+def set_ratelimit_degraded(degraded: bool) -> None:
+    _RATELIMIT_DEGRADED.set(1 if degraded else 0)
 
 
 def record_guardrail(categories: Mapping[GuardCategory, GuardAction]) -> None:

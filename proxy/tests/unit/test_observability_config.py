@@ -1,9 +1,10 @@
-"""Dev observability configs (T7.4) agree with the code and keep Grafana and Prometheus local.
+"""Dev observability configs (T7.4, T7.5) agree with the code and keep Grafana and Prometheus local.
 
 The dashboard may only query metrics and labels that `metrics/prom.py` exports, must cover
 every design.md section 9 metric, and must use the provisioned datasource. The compose file
 must pin images, bind to loopback, take the Grafana password from `.env` and keep anonymous
-access off.
+access off. The alert rules (T7.5) query only exported metrics, match the documented
+conditions, and deliver to a webhook that comes from `.env`.
 """
 
 import json
@@ -23,6 +24,7 @@ DATASOURCE = DEPLOY / "grafana" / "provisioning" / "datasources" / "prometheus.y
 PROVIDER = DEPLOY / "grafana" / "provisioning" / "dashboards" / "gateway.yaml"
 PROMETHEUS = DEPLOY / "prometheus" / "prometheus.yml"
 COMPOSE = DEPLOY / "compose.observability.yaml"
+ALERTING = DEPLOY / "grafana" / "provisioning" / "alerting"
 
 HISTOGRAM_SUFFIXES = ("_bucket", "_sum", "_count")
 PROMQL_WORDS = {
@@ -36,6 +38,8 @@ PROMQL_WORDS = {
     "on",
     "without",
     "scalar",
+    "max",
+    "and",
 }
 
 
@@ -189,3 +193,71 @@ def test_grafana_takes_its_password_from_env_and_disables_anonymous_access() -> 
     assert env["GF_SECURITY_ADMIN_PASSWORD"].startswith("${GRAFANA_ADMIN_PASSWORD:?")
     assert env["GF_AUTH_ANONYMOUS_ENABLED"] == "false"
     assert env["GF_USERS_ALLOW_SIGN_UP"] == "false"
+
+
+# T7.5: the four alerts in docs/deployment.md section 5 and runbook section 3.
+EXPECTED_ALERTS = {
+    "gateway-breaker-not-closed": ("2m", "gt", 0),
+    "gateway-5xx-ratio": ("5m", "gt", 0.05),
+    "gateway-queue-full": ("2m", "gt", 0.999),
+    "gateway-ratelimit-degraded": ("0s", "gt", 0),
+}
+
+
+def alert_rules() -> list[dict[str, Any]]:
+    (group,) = load_yaml(ALERTING / "rules.yaml")["groups"]
+    rules: list[dict[str, Any]] = group["rules"]
+    return rules
+
+
+def query(rule: dict[str, Any]) -> dict[str, Any]:
+    (data,) = [d for d in rule["data"] if d["datasourceUid"] != "__expr__"]
+    return data
+
+
+def test_the_four_documented_alerts_have_their_thresholds_and_durations() -> None:
+    found = {}
+    for rule in alert_rules():
+        (threshold,) = [d for d in rule["data"] if d["refId"] == rule["condition"]]
+        (condition,) = threshold["model"]["conditions"]
+        evaluator = condition["evaluator"]
+        found[rule["uid"]] = (rule["for"], evaluator["type"], evaluator["params"][0])
+
+    assert found == EXPECTED_ALERTS
+
+
+def test_alert_queries_use_exported_metrics_labels_and_the_provisioned_datasource() -> None:
+    (source,) = load_yaml(DATASOURCE)["datasources"]
+    known = set().union(*(series_for(name) for name in prom.METRIC_NAMES))
+    allowed = {"le"} | {label for labels in prom.LABEL_NAMES.values() for label in labels}
+
+    for rule in alert_rules():
+        data = query(rule)
+        expr = data["model"]["expr"]
+        assert data["datasourceUid"] == source["uid"]
+        assert data["model"]["instant"] is True
+        assert metric_names(expr) <= known, expr
+        assert label_names(expr) <= allowed, expr
+        assert rule["noDataState"] == "OK"  # no traffic or proxy not running: quiet
+        assert rule["dashboardUid"] == dashboard()["uid"]
+        assert re.fullmatch(r"[A-Za-z0-9_-]{1,40}", rule["uid"])
+
+
+def test_alerts_route_to_the_discord_contact_point() -> None:
+    (contact,) = load_yaml(ALERTING / "contact-points.yaml")["contactPoints"]
+    (policy,) = load_yaml(ALERTING / "policies.yaml")["policies"]
+    (receiver,) = contact["receivers"]
+
+    assert policy["receiver"] == contact["name"]
+    assert receiver["type"] == "discord"
+    assert receiver["settings"]["url"] == "$ALERT_DISCORD_WEBHOOK_URL"  # secret stays in .env
+
+
+def test_an_unset_webhook_still_gives_grafana_a_url() -> None:
+    # Grafana refuses to start with an empty Discord URL ("could not find webhook url").
+    env = load_yaml(COMPOSE)["services"]["grafana"]["environment"]
+    value = env["ALERT_DISCORD_WEBHOOK_URL"]
+
+    match = re.fullmatch(r"\$\{ALERT_DISCORD_WEBHOOK_URL:-(.+)\}", value)
+    assert match is not None, value
+    assert match.group(1).startswith("http://127.0.0.1:")

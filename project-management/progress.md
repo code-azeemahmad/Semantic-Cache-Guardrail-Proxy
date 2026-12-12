@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 7: Observability |
-| Next task | T7.5 Grafana alerts (breaker, 5xx, queue, Redis degraded) |
+| Next task | T7.6 `/admin/requests` (keyset, max 200), `/admin/stats` |
 | Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -23,7 +23,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
-| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.4 done |
+| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.5 done |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
@@ -57,6 +57,15 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-12 (T7.5, Grafana alerts)
+- Two scrape-time gauges so the alerts have something to read: `queue_capacity` (`AdmissionLimiter.max_queue`, so the queue rule never hard-codes `MAX_QUEUE`) and `ratelimit_degraded` (`RateLimitGate.degraded`, before only in `/readyz`). Dashboard: queue panel shows depth against capacity; new Rate limits stat (Redis / in memory).
+- `deploy/grafana/provisioning/alerting/`: `rules.yaml` (folder Gateway, 10 s evaluation, instant query + threshold, no data = OK), `contact-points.yaml` (Discord, URL `$ALERT_DISCORD_WEBHOOK_URL`, OD-8 working assumption), `policies.yaml` (root → discord, group by folder and alert name, 30 s / 5 min / 4 h). Rules: breaker not closed (`max by (model) (breaker_state) > 0`) 2 min, critical; 5xx share over 1 min windows > 5% held 5 min while there is traffic, critical; `queue_depth / queue_capacity > 0.999` 2 min, warning; `ratelimit_degraded > 0` at once, warning.
+- Design choice: "breaker not closed" instead of the doc's "open": the breaker turns half-open after each cooldown (30 s at first) and re-opens on a failed probe, so an "open for 2 min" rule would keep restarting its 2 min clock during an outage. The live run below confirmed the rule held through 30 s open/half-open flips.
+- Found live: Grafana refuses to start when the Discord URL is empty ("could not find webhook url property in settings"); compose now falls back to `http://127.0.0.1:9/alert-webhook-not-configured` (alerts evaluate; each delivery fails with a visible contact-point error; regression test). Also off: Grafana's plugin downloads at start (`GF_PLUGINS_PREINSTALL_DISABLED`), which failed on this network and are not needed by the dashboard.
+- Tests: `test_prom.py` +1, `test_metrics_endpoint.py` +2 (capacity = settings `MAX_QUEUE`; degraded follows the gate through a real request with Redis down), `test_observability_config.py` +4 (17: the four rules' thresholds and durations, queries use exported metrics/labels and the provisioned datasource, routing to the Discord contact point with the env URL, unset webhook still a URL). Unit 1860 green; ruff, mypy --strict clean.
+- Live check (throwaway Compose project, synthetic exporter driving the four failure states, a local sink standing in for Discord): rules and contact point provisioned; Rate limits fired 11 s after start, Breaker and Queue at ~2 min (Breaker firing for the primary only, the fallback stayed closed), 5xx at ~5 min; all four Discord-format messages (`content`, `embeds`, `username`) reached the sink. Unset webhook on a fresh Grafana: alert fired and the contact point recorded `dial tcp 127.0.0.1:9: i/o timeout` (URL redacted by Grafana). Grafana keeps its notification log across restarts (re-pointing the webhook does not resend an already-sent alert until its 4 h repeat); noted in the runbook.
+- Not added: a "gateway not scraped" alert (no data is OK by design so dev stays quiet; worth adding for production in Phase 10).
 
 ### 2026-12-12 (T7.4, Prometheus and Grafana)
 - `deploy/compose.observability.yaml` (layered on `compose.yaml`, `make obs-up`; `make down` stops it too): `prom/prometheus:v3.17.0` (5 s scrape, 15 d / 1 GB retention) and `grafana/grafana:13.4.0` (anonymous off, sign-up off, telemetry off, admin password from `GRAFANA_ADMIN_PASSWORD`), 256 MB each. Provisioned datasource (uid `prometheus`, `timeInterval` 5s) and read-only dashboard `deploy/grafana/dashboards/gateway.json` ("Gateway overview", 4 rows / 19 panels covering all 12 metrics, `$tenant` variable on the `requests_total` panels).

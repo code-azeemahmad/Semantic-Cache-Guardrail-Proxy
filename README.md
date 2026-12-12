@@ -2,7 +2,7 @@
 
 An OpenAI-compatible LLM gateway in front of local [Ollama](https://ollama.com). Client apps change only their `base_url` and API key; every chat request then gets tenant authentication, rate limits and token budgets, PII and prompt-injection guardrails, a two-layer cache (exact match in Redis, semantic match in Qdrant with a mismatch guard), a circuit breaker with model fallback, load shedding, and metrics.
 
-> **Status:** v0.1.0 (MVP, Phases 0–6): auth, limits, guardrails, L1 + L2 cache, fallback and load shedding. Phase 7 (observability) in progress: metrics, request log, scheduler, Prometheus + Grafana dashboard done; alerts next. See [`project-management/progress.md`](project-management/progress.md) and [`project-management/changelog.md`](project-management/changelog.md).
+> **Status:** v0.1.0 (MVP, Phases 0–6): auth, limits, guardrails, L1 + L2 cache, fallback and load shedding. Phase 7 (observability) in progress: metrics, request log, scheduler, Prometheus + Grafana dashboard and alerts done; admin request log and stats endpoints next. See [`project-management/progress.md`](project-management/progress.md) and [`project-management/changelog.md`](project-management/changelog.md).
 
 ```python
 from openai import OpenAI

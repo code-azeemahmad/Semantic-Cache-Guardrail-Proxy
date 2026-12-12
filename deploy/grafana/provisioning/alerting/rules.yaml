@@ -1,0 +1,171 @@
+# Grafana-managed alert rules (T7.5; docs/deployment.md section 5, runbook section 3).
+# Each rule: A = instant PromQL query, C = threshold on A. No data (no traffic, proxy not
+# scraped) is OK, so the alerts stay quiet while `make dev` is not running.
+apiVersion: 1
+groups:
+- orgId: 1
+  name: gateway
+  folder: Gateway
+  interval: 10s
+  rules:
+  - uid: gateway-breaker-not-closed
+    title: Breaker not closed for 2 min
+    condition: C
+    for: 2m
+    noDataState: OK
+    execErrState: Error
+    labels:
+      severity: critical
+    annotations:
+      summary: Circuit breaker for {{ $labels.model }} has not closed for 2 minutes
+      description: Open, or half-open waiting for a successful trial call. An open breaker turns half-open
+        after its cooldown and re-opens on a failed trial, so 'not closed' is the condition that stays
+        true through an outage. Half-open with no traffic also stays true until a request proves the model
+        healthy.
+      runbook: docs/runbook.md section 3 (Alerts and responses)
+    dashboardUid: gateway-overview
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: max by (model) (breaker_state)
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        datasource:
+          type: __expr__
+          uid: __expr__
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0
+  - uid: gateway-5xx-ratio
+    title: 5xx above 5% for 5 min
+    condition: C
+    for: 5m
+    noDataState: OK
+    execErrState: Error
+    labels:
+      severity: critical
+    annotations:
+      summary: More than 5% of chat requests have failed with 5xx for 5 minutes
+      description: 503 = capacity or both breakers open; 502/504 = Ollama behaviour. Silent with no traffic.
+      runbook: docs/runbook.md section 3 (Alerts and responses)
+    dashboardUid: gateway-overview
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: sum(rate(requests_total{status=~"5.."}[1m])) / sum(rate(requests_total[1m])) and sum(rate(requests_total[1m]))
+          > 0
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        datasource:
+          type: __expr__
+          uid: __expr__
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0.05
+  - uid: gateway-queue-full
+    title: Model queue full for 2 min
+    condition: C
+    for: 2m
+    noDataState: OK
+    execErrState: Error
+    labels:
+      severity: warning
+    annotations:
+      summary: 'The model queue has been at MAX_QUEUE for 2 minutes: new requests are shed with 503'
+      description: queue_depth equals queue_capacity (MAX_QUEUE); every request beyond it gets 503 overloaded.
+      runbook: docs/runbook.md section 3 (Alerts and responses)
+    dashboardUid: gateway-overview
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: max(queue_depth) / max(queue_capacity)
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        datasource:
+          type: __expr__
+          uid: __expr__
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0.999
+  - uid: gateway-ratelimit-degraded
+    title: Rate limits in memory (Redis down)
+    condition: C
+    for: 0s
+    noDataState: OK
+    execErrState: Error
+    labels:
+      severity: warning
+    annotations:
+      summary: 'Redis is down: rate limits are in memory and daily budgets are not enforced'
+      description: Tenants get half their burst and rate (ADR-006). The gauge changes only when a request
+        arrives, so the alert starts and clears with traffic.
+      runbook: docs/runbook.md section 3 (Alerts and responses)
+    dashboardUid: gateway-overview
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: max(ratelimit_degraded)
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        datasource:
+          type: __expr__
+          uid: __expr__
+        conditions:
+        - evaluator:
+            type: gt
+            params:
+            - 0

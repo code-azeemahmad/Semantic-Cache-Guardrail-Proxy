@@ -145,6 +145,28 @@ def test_breaker_gauge_and_fallback_counter(
     assert value("fallback_total") == fallbacks + 3
 
 
+def test_queue_capacity_is_max_queue_from_settings(client: TestClient) -> None:
+    client.get("/metrics")
+
+    assert value("queue_capacity") == client.app.state.settings.max_queue  # type: ignore[attr-defined]
+
+
+def test_ratelimit_degraded_follows_the_gate(
+    provider: FakeProvider, server: fakeredis.FakeServer, guards: GuardRunner
+) -> None:
+    healthy = build(provider, server, guards)
+    with TestClient(healthy, headers=AUTH_HEADERS) as client:
+        client.post(URL, json=body())
+        client.get("/metrics")
+        assert value("ratelimit_degraded") == 0
+
+    down = build(provider, server, guards, limiter=RecordingLimiter(down=True))
+    with TestClient(down, headers=AUTH_HEADERS) as client:
+        assert client.post(URL, json=body()).status_code == 200  # in-memory limits
+        client.get("/metrics")
+        assert value("ratelimit_degraded") == 1
+
+
 def test_breaker_gauge_shows_half_open_after_the_cooldown_without_a_request(
     server: fakeredis.FakeServer, guards: GuardRunner
 ) -> None:

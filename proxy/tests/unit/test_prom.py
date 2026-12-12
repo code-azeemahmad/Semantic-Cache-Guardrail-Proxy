@@ -149,3 +149,13 @@ def test_render_is_prometheus_text() -> None:
     body, content_type = prom.render()
     assert content_type.startswith("text/plain")
     assert b"# TYPE requests_total counter" in body
+
+
+def test_queue_capacity_and_ratelimit_degraded_are_plain_gauges() -> None:
+    prom.set_queue_capacity(16)
+    prom.set_ratelimit_degraded(True)
+    assert value("queue_capacity") == 16
+    assert value("ratelimit_degraded") == 1
+
+    prom.set_ratelimit_degraded(False)
+    assert value("ratelimit_degraded") == 0
