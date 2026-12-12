@@ -235,7 +235,10 @@ EXPECTED_ALERTS = {
     "gateway-5xx-ratio": ("5m", "gt", 0.05),
     "gateway-queue-full": ("2m", "gt", 0.999),
     "gateway-ratelimit-degraded": ("0s", "gt", 0),
+    "gateway-not-scraped": ("1m", "lt", 1),
 }
+# Series Prometheus writes itself for each scrape (not exported by prom.py), with their labels.
+SCRAPE_SERIES = {"up": {"job"}}
 
 
 def alert_rules() -> list[dict[str, Any]]:
@@ -249,7 +252,7 @@ def query(rule: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def test_the_four_documented_alerts_have_their_thresholds_and_durations() -> None:
+def test_the_documented_alerts_have_their_thresholds_and_durations() -> None:
     found = {}
     for rule in alert_rules():
         (threshold,) = [d for d in rule["data"] if d["refId"] == rule["condition"]]
@@ -262,8 +265,9 @@ def test_the_four_documented_alerts_have_their_thresholds_and_durations() -> Non
 
 def test_alert_queries_use_exported_metrics_labels_and_the_provisioned_datasource() -> None:
     (source,) = load_yaml(DATASOURCE)["datasources"]
-    known = set().union(*(series_for(name) for name in prom.METRIC_NAMES))
+    known = set().union(*(series_for(name) for name in prom.METRIC_NAMES)) | set(SCRAPE_SERIES)
     allowed = {"le"} | {label for labels in prom.LABEL_NAMES.values() for label in labels}
+    allowed |= set().union(*SCRAPE_SERIES.values())
 
     for rule in alert_rules():
         data = query(rule)
@@ -275,6 +279,14 @@ def test_alert_queries_use_exported_metrics_labels_and_the_provisioned_datasourc
         assert rule["noDataState"] == "OK"  # no traffic or proxy not running: quiet
         assert rule["dashboardUid"] == dashboard()["uid"]
         assert re.fullmatch(r"[A-Za-z0-9_-]{1,40}", rule["uid"])
+
+
+def test_the_not_scraped_alert_watches_the_gateway_job() -> None:
+    (job,) = load_yaml(PROMETHEUS)["scrape_configs"]
+    (rule,) = [r for r in alert_rules() if r["uid"] == "gateway-not-scraped"]
+
+    assert query(rule)["model"]["expr"] == f'max(up{{job="{job["job_name"]}"}})'
+    assert rule["labels"]["severity"] == "critical"
 
 
 def test_alerts_route_to_the_discord_contact_point() -> None:

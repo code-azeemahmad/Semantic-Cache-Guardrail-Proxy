@@ -1,6 +1,7 @@
 # Grafana-managed alert rules (T7.5; docs/deployment.md section 5, runbook section 3).
 # Each rule: A = instant PromQL query, C = threshold on A. No data (no traffic, proxy not
-# scraped) is OK, so the alerts stay quiet while `make dev` is not running.
+# scraped) is OK, so the alerts stay quiet while `make dev` is not running; the exception is
+# gateway-not-scraped, which watches Prometheus' own `up` series for the gateway job.
 apiVersion: 1
 groups:
 - orgId: 1
@@ -169,3 +170,44 @@ groups:
             type: gt
             params:
             - 0
+  - uid: gateway-not-scraped
+    title: Gateway not scraped for 1 min
+    condition: C
+    for: 1m
+    noDataState: OK
+    execErrState: Error
+    labels:
+      severity: critical
+    annotations:
+      summary: Prometheus has failed to scrape the gateway's /metrics for 1 minute
+      description: The proxy is down or unreachable, or the scrape is refused (401 when METRICS_TOKEN differs
+        between .env and the running proxy, or is unset). Every other alert is blind while this fires. In dev
+        it also fires while `make dev` is stopped and Prometheus is up.
+      runbook: docs/runbook.md section 3 (Alerts and responses)
+    dashboardUid: gateway-overview
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 600
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: max(up{job="gateway"})
+        instant: true
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        datasource:
+          type: __expr__
+          uid: __expr__
+        conditions:
+        - evaluator:
+            type: lt
+            params:
+            - 1
