@@ -7,9 +7,9 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 7: Observability |
-| Next task | T7.7 `loadtest/steady.js` |
+| Next task | T7.8 **(exit)** 5-min steady run consistent in Grafana and stats; killed Postgres does not slow requests |
 | Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
-| Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
+| Blockers | Owner's ADR superseding ADR-002; `make` not installed in the WSL distro (Claude Code ran the targets' commands directly). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
 
 ## Phase tracker
@@ -23,7 +23,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
-| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.6 done |
+| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.7 done |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
@@ -55,8 +55,18 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | NER-only `en_core_web_md` copy | +38 MB RSS (379 → 417 MB with the PII copy), 3.6 s load, ~6 ms per prompt pair | fits 3.6 GB VM | T5.5 |
 | 2026-12-11 | AT-2 Qdrant stopped (in-process harness, 40 MISS each) | MISS p95 128 ms up, 68 ms down: added -60 ms (L2 skipped at once after the first failure) | added p95 < 300 ms | T5.6 |
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
+| 2026-12-12 | `steady.js` 5 VUs × 5 min, real gemma2:2b + nomic + spaCy guardrails, MAX_INFLIGHT 1 (i7-1355U / WSL ~5.8 GiB, swappiness 10), `THINK_S` 15, warm hot set | 91 requests, 0 shed, checks 100%; hit rate 0.637; HIT-L1 p50 25 / p95 57 ms; MISS p50 4.1 / p95 6.9 s; `/admin/stats` for the window: 103 = 91 + 12 warm-up, 58 L1 / 45 miss, exactly k6 + warm-up; available memory ≥ 1,047 MB throughout (5 s samples) | thresholds pass | T7.7 |
+| 2026-12-12 | Resident memory, whole stack (RSS) | gemma2:2b runner ~2.0 GB (4096 ctx), nomic ~0.4 GB, gateway ~0.65 GB, Redis + Postgres + Qdrant ~0.15 GB | fits VM | T7.7 |
+| 2026-12-12 | gemma2:2b decode, same prompt, back to back (CPU) | 8–15 tok/s once warm; first call after idle down to 1.3 tok/s while swapped (swappiness 60) | | T7.7 |
 
 ## Log
+
+### 2026-12-12 (T7.7, steady-load script)
+- `loadtest/steady.js` (k6): 5 VUs × 5 min, 60% of requests from 12 hot one-sentence prompts, 40% never-repeated prompts (40 topics × 12 phrasings), 30% streamed, `temperature` 0, `max_tokens` 48. Each VU pauses `THINK_S` 15 s ±25% and staggers its first request. `setup()` optionally flushes the tenant's cache, checks `/v1/models`, and warms the 12 hot prompts. Custom metrics by `X-Cache`, thresholds (checks > 99%, failed < 1%, shed < 1%, HIT-L1 p95 < 250 ms, MISS p95 < 30 s), a compact summary and `loadtest/results/steady-summary.json` (git-ignored). `make load-steady` runs it in `grafana/k6:2.4.0` on the host network; settings by environment name only.
+- Result (measurements table): all thresholds pass; `/admin/stats` for the window matches k6 plus the 12 warm-up requests exactly (103 requests, 58 L1, 45 misses). Privacy check: no key, admin token or prompt text in the k6 output, summary JSON or gateway log.
+- How the pacing was found: THINK_S 5 shed 12% (a miss costs ~5 s on CPU, not the ~2 s measured on a 16-token answer, and the one model slot with a 10 s queue sheds at three queued misses); lower `max_tokens` was rejected because gemma2 uses 18–45 tokens on the hot prompts and a truncated answer is never cached; THINK_S 10 with a cold cache shed 1.8%, all in the miss-heavy first minutes, hence the warm-up and THINK_S 15. A pause of exactly 5 s also hit uvicorn's 5 s keep-alive timeout (one `EOF`), hence the jitter.
+- Environment incidents, all host-side: (1) on the 3.6 GB VM the stack did not fit (~3.7 GB without the fallback); a fallback load got Ollama's runner OOM-killed, and the VM restart earlier the same day is probably the same cause. The owner raised the VM to ~5.8 GiB + 4 GB swap. (2) At `vm.swappiness` 60, ~490 MB of the idle gateway sat in swap with 1–2 GB free; PII scans and L2 lookups timed out, the slow requests opened the primary's breaker, and a run shed 95%. The owner set swappiness 10. Both written up in dev-environment.md section 6.
+- Gateway finding (FM-16, no code change): a model that is not loaded never loads through the gateway. Its embed and first-token deadlines disconnect, and Ollama aborts a load whose client left, so every request falls back. Runbook: load models directly in Ollama before traffic. Possible later work (owner): a startup warm-up, or `/readyz` reporting models missing from `ollama ps`.
 
 ### 2026-12-12 (T7.6, admin request log and stats)
 - `GET /admin/requests` and `GET /admin/stats` (`api/admin_log.py`, `api/admin_log_schemas.py`, read queries in new `db/log_queries.py`). Same admin auth (checked before any parameter) and `no-store`. Query models forbid unknown parameters.

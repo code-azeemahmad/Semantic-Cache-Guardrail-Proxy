@@ -12,7 +12,16 @@ Operating procedures for the local and production-demo stack. Commands assume a 
 | Stop | `make down` / `$DC down` (never `down -v` unless you intend to delete volumes) |
 | Health | `curl -s localhost:8000/readyz` (LAN only) |
 
-Before starting: Ollama running (dev: systemd inside WSL2, CPU only; see [dev-environment.md](dev-environment.md)), and `ollama ps` lists the primary, fallback and embedding models.
+Before starting: Ollama running (dev: systemd inside WSL2, CPU only; see [dev-environment.md](dev-environment.md)), and `ollama ps` lists the primary, fallback and embedding models. If a model is missing from `ollama ps` (after an Ollama or VM restart, or an OOM kill), load it directly, not through the gateway, whose timeouts cancel a cold load (FM-16):
+
+```bash
+curl -s localhost:11434/api/embed -d '{"model":"nomic-embed-text","input":"search_query: warm"}' >/dev/null
+curl -s localhost:11434/api/generate -d '{"model":"gemma2:2b","prompt":"ok","stream":false,"options":{"num_predict":1}}' >/dev/null
+```
+
+(Use the names in `PRIMARY_MODEL`, `FALLBACK_MODEL` and `EMBED_MODEL`.) On the 3.6 GB VM the fallback could not load beside the other two without an OOM kill; see dev-environment.md section 6 for the memory and swappiness the stack needs.
+
+Steady load (dev, T7.7): with `make dev` running and the models loaded, `API_KEY=<tenant key> make load-steady` (5 VUs, 5 min; add `ADMIN_TOKEN` and `TENANT_ID` to flush that tenant's cache first). Use a dedicated tenant: its default policy (60 requests/minute, 200k tokens/day) covers one run. Pass the key through the environment, never as an argument. Details and how to compare with Grafana and `/admin/stats`: [testing.md](testing.md) section 2.
 
 ## 2. Tenants and keys
 

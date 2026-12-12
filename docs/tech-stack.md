@@ -34,7 +34,7 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | Redis 7, Qdrant ≥ 1.11, PostgreSQL 16 | Stores (Docker, pinned tags) | MVP |
 | Prometheus, Grafana | Metrics storage, dashboard, alerts | V1 (see DA-1 / OD-1) |
 | pytest, pytest-asyncio, respx, fakeredis, testcontainers, pytest-cov (DA-5) | Tests | All |
-| k6 | Load tests (`steady.js`, `overload.js`) | V1 |
+| k6 (Docker image `grafana/k6:2.4.0`, no local install) | Load tests (`steady.js` from T7.7, `overload.js`) | V1 |
 | ruff, mypy, pre-commit, GitHub Actions, gitleaks, pip-audit | Quality and CI | All |
 | matplotlib, pandas, datasets | Eval charts, QQP loading | Eval only (separate dependency group) |
 | Cloudflare Tunnel (cloudflared), Cloudflare Access | Public HTTPS, auth in front of Grafana/UI | Deploy |

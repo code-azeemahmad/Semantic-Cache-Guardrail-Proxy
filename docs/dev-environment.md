@@ -27,7 +27,7 @@ sudo systemctl daemon-reload && sudo systemctl restart ollama
 systemctl show ollama -p Environment   # verify
 ```
 
-Why these values: the WSL2 VM has 3.6 GB RAM shared with the Docker stores, so one request at a time and a 4096 context; `KEEP_ALIVE=-1` keeps models resident because a cold load on CPU takes 20–215 s. The proxy rejects prompts above ~3,000 tokens.
+Why these values: the WSL2 VM (3.6 GB RAM until T7.7, now ~5.8 GiB; section 6) is shared with the Docker stores, so one request at a time and a 4096 context; `KEEP_ALIVE=-1` keeps models resident because a cold load on CPU takes 20–215 s. The proxy rejects prompts above ~3,000 tokens.
 
 ## 3. Reaching Ollama
 
@@ -51,9 +51,13 @@ Use native `/api/embed` for embeddings and OpenAI-compatible `/v1/chat/completio
 
 After loading the primary, fallback and embedding models, run `ollama ps` (expect `100% CPU`) and `journalctl -u ollama --since -10min | grep -i oom` (expect nothing). If Ollama is OOM-killed, unload models or lower `OLLAMA_MAX_LOADED_MODELS`. Record the result in `project-management/progress.md`.
 
-## 6. Docker Desktop resources
+## 6. WSL2 memory and swap
 
-Docker Desktop's WSL2 VM is capped by `%UserProfile%\.wslconfig` (none here: default half of the 7.5 GB host, 3.6 GB). Ollama shares that memory. Starting container limits: Redis 600 MB, Qdrant 1 GB, Postgres 512 MB, proxy 1.5 GB.
+The WSL2 VM is capped by `%UserProfile%\.wslconfig`. The Windows default (half the host, 3.6 GB) is too small for the whole stack: in T7.7 the gemma2:2b runner (~2.0 GB at 4096 context), nomic-embed-text (~0.4 GB), the gateway (~0.65 GB, mostly spaCy `en_core_web_md` + Presidio), the three stores (~0.15 GB) and tooling came to ~3.7 GB before the fallback model, and a fallback load got Ollama OOM-killed. Since T7.7 the VM has ~5.8 GiB RAM and 4 GB swap (`memory=` / `swap=` in `.wslconfig`, then `wsl --shutdown`), measured with `free -m`.
+
+Also set `vm.swappiness=10` (`sudo sysctl vm.swappiness=10`, persisted in `/etc/sysctl.d/99-swappiness.conf`). At the default 60, with 1–2 GB still free, the kernel swapped out ~490 MB of the idle gateway between bursts: every PII scan and L2 lookup then paged in from swap, timed out (guardrail fails closed, L2 skipped), and the slow requests opened the primary's breaker. Check with `grep VmSwap /proc/$(pgrep -f 'uvicorn gateway')/status` (expect ~0).
+
+Starting container limits: Redis 600 MB, Qdrant 1 GB, Postgres 512 MB, proxy 1.5 GB.
 
 ## 7. Environment variables
 
@@ -70,5 +74,6 @@ All names in `.env.example` (values only in `.env`): `ENV`, `OLLAMA_BASE_URL`, `
 | `make test` / `make test-int` / `make test-e2e` | Unit / integration / e2e (real Ollama) |
 | `make obs-up` | Add Prometheus (127.0.0.1:9090) + Grafana (127.0.0.1:3000); `make down` stops them too |
 | `make eval` / `make bench` | Threshold sweep / latency bench (Phase 8) |
-| `make load-steady` / `make load-overload` | k6 scripts (Phase 9) |
+| `make load-steady` | `loadtest/steady.js` in the `grafana/k6:2.4.0` image on the host network against `make dev` (T7.7). Needs `API_KEY` (a tenant key) in the environment; optional `ADMIN_TOKEN` + `TENANT_ID` flush that tenant's cache first. Settings by environment only, the key never on the command line ([testing.md](testing.md) section 2). Summary JSON in git-ignored `loadtest/results/` |
+| `make load-overload` | k6 overload script (Phase 9) |
 | `make backup` | `scripts/backup.sh` (Phase 10) |

@@ -45,8 +45,17 @@ eval:
 	@echo "not yet implemented (Phase 8: evaluation)"; exit 1
 bench:
 	@echo "not yet implemented (Phase 8: evaluation)"; exit 1
+# k6 in Docker on the host network (reaches `make dev` at 127.0.0.1:8000). Settings and the
+# tenant key come from the environment, never the command line: see loadtest/steady.js.
+K6_IMAGE := grafana/k6:2.4.0
+K6_ENV := API_KEY BASE_URL VUS DURATION REPEAT_RATIO STREAM_RATIO THINK_S MAX_TOKENS SUMMARY_PATH ADMIN_TOKEN TENANT_ID
+K6 := docker run --rm --network host --user $(shell id -u):$(shell id -g) \
+	-v $(CURDIR)/loadtest:/scripts -w /scripts $(foreach v,$(K6_ENV),-e $(v)) $(K6_IMAGE)
+
 load-steady:
-	@echo "not yet implemented (Phase 9: load tests)"; exit 1
+	@test -n "$$API_KEY" || { echo "Set API_KEY to a tenant key (scripts/create_key.py); see loadtest/steady.js."; exit 1; }
+	@mkdir -p loadtest/results
+	$(K6) run steady.js
 load-overload:
 	@echo "not yet implemented (Phase 9: load tests)"; exit 1
 backup:

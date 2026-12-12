@@ -14,3 +14,4 @@ backups/
 .claude/settings.local.json
 node_modules/
 .next/
+loadtest/results/

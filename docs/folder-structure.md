@@ -39,7 +39,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
       fakes/mock_ollama.py      # [1]
   eval/                         # [8] data/, build_dataset.py, sweep.py, latency_bench.py, report/
   dashboard/                    # [11] V1.1 Next.js
-  loadtest/                     # [7/9] steady.js, overload.js
+  loadtest/                     # [7] steady.js; [9] overload.js; results/ (k6 summaries, git-ignored)
   deploy/                       # [0] compose.yaml; [7] compose.observability.yaml, prometheus/prometheus.yml,
                                 #     grafana/provisioning/{datasources,dashboards,alerting}/, grafana/dashboards/gateway.json;
                                 # [10] compose.prod.yaml, redis/, cloudflared/

@@ -13,6 +13,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - Grafana alerts, delivered to a Discord webhook (`ALERT_DISCORD_WEBHOOK_URL`): circuit breaker not closed for 2 minutes, more than 5% 5xx for 5 minutes, model queue full for 2 minutes, rate limits in memory because Redis is down. Without a webhook they show in Grafana only.
 - Metrics `queue_capacity` (`MAX_QUEUE`) and `ratelimit_degraded` (1 while Redis is down and limits are in memory), with dashboard panels.
 - `GET /admin/requests`: the request log, newest first, filterable by tenant, outcome, cache status and time, up to 200 rows per page with a cursor for the next page.
+- `make load-steady`: a 5-minute k6 steady-load test (`loadtest/steady.js`, 5 virtual users, 60% repeated prompts) run in Docker against the local gateway, with a per-cache-status latency summary and pass/fail thresholds. Needs a tenant key in `API_KEY`.
 - `GET /admin/stats`: for a time window (default the last 24 hours, at most 30 days) and optionally one tenant: requests by outcome and cache status, cache hit rate overall and by layer, p50/p95 latency by cache status, guardrail findings by category and action, and token totals.
 
 ### Changed
