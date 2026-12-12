@@ -10,14 +10,15 @@ under, base64url-encoded and parsed strictly; reused with another filter it is a
 import base64
 import binascii
 import hashlib
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from typing import Annotated, Final
 
-import structlog
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from gateway.api.admin import no_store, require_admin, sessions
+from gateway.api.admin import no_store, require_admin
+from gateway.api.admin_db import db_session
 from gateway.api.admin_log_schemas import (
     LOG_VALIDATOR_MESSAGES,
     GuardrailCount,
@@ -29,20 +30,16 @@ from gateway.api.admin_log_schemas import (
     StatsQuery,
     in_time_range,
 )
-from gateway.api.errors import InvalidRequestError, OverloadedError
+from gateway.api.errors import InvalidRequestError
 from gateway.db import log_queries
 from gateway.db.log_queries import NO_CACHE_STATUS, Position, RequestFilter, RequestStats
 
 CURSOR_INVALID: Final = "cursor: is invalid"
 LOG_UNAVAILABLE: Final = "request log is temporarily unavailable"
-LOG_RETRY_AFTER_S: Final = 5
 MAX_ROW_ID: Final = 2**63 - 1
 CURSOR_SEPARATOR: Final = "|"
 FILTER_TAG_LENGTH: Final = 12  # hex chars of sha256: detects a changed filter, not a secret
 HIT_STATUSES: Final = {"l1": "hit_l1", "l2": "hit_l2"}
-DB_ERRORS: Final = (SQLAlchemyError, OSError, TimeoutError)
-
-logger = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin), Depends(no_store)])
 
@@ -89,9 +86,8 @@ def decode_cursor(cursor: str, where: RequestFilter) -> Position:
     return Position(created_at, number)
 
 
-def _unavailable(error: Exception) -> OverloadedError:
-    logger.warning("admin_request_log_unavailable", error_class=type(error).__name__)
-    return OverloadedError(LOG_UNAVAILABLE, retry_after_s=LOG_RETRY_AFTER_S)
+def _log_session(request: Request) -> AbstractAsyncContextManager[AsyncSession]:
+    return db_session(request, message=LOG_UNAVAILABLE, event="admin_request_log_unavailable")
 
 
 @router.get("/requests")
@@ -100,13 +96,8 @@ async def list_requests(request: Request, query: Annotated[RequestQuery, Query()
         query.tenant_id, query.outcome, query.cache_status, query.since, query.until
     )
     after = decode_cursor(query.cursor, where) if query.cursor is not None else None
-    try:
-        async with sessions(request)() as session:
-            rows = await log_queries.list_requests(
-                session, where, after=after, limit=query.limit + 1
-            )
-    except DB_ERRORS as error:
-        raise _unavailable(error) from None
+    async with _log_session(request) as session:
+        rows = await log_queries.list_requests(session, where, after=after, limit=query.limit + 1)
     page = rows[: query.limit]
     has_more = len(rows) > query.limit
     last = Position(page[-1].created_at, page[-1].id) if has_more else None
@@ -125,11 +116,8 @@ async def stats(request: Request, query: Annotated[StatsQuery, Query()]) -> Stat
         known = text if text in LOG_VALIDATOR_MESSAGES else InvalidRequestError.default_message
         raise InvalidRequestError(known) from None
     where = RequestFilter(tenant_id=query.tenant_id, since=since, until=until)
-    try:
-        async with sessions(request)() as session:
-            found = await log_queries.request_stats(session, where)
-    except DB_ERRORS as error:
-        raise _unavailable(error) from None
+    async with _log_session(request) as session:
+        found = await log_queries.request_stats(session, where)
     return summarize(found, query=query, since=since, until=until)
 
 

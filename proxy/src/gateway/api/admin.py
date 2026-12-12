@@ -15,8 +15,8 @@ import structlog
 from fastapi import APIRouter, Depends, Request, Response
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from gateway.api.admin_db import db_session, sessions
 from gateway.api.admin_schemas import (
     KeyCreate,
     KeyCreated,
@@ -61,13 +61,6 @@ def _settings(request: Request) -> Settings:
     return settings
 
 
-def sessions(request: Request) -> async_sessionmaker[AsyncSession]:
-    sessions = getattr(request.app.state, "sessions", None)
-    if not isinstance(sessions, async_sessionmaker):
-        raise RuntimeError("database sessions missing: the app lifespan has not started")
-    return sessions
-
-
 def _redis(request: Request) -> Redis:
     redis = getattr(request.app.state, "redis", None)
     if not isinstance(redis, Redis):
@@ -100,7 +93,7 @@ router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin), Depend
 
 @router.post("/tenants", status_code=201)
 async def create_tenant(request: Request, body: TenantCreate) -> TenantOut:
-    async with sessions(request)() as session:
+    async with db_session(request) as session:
         try:
             tenant = await repo.create_tenant_with_policy(session, body.name)
         except repo.DuplicateNameError:
@@ -111,7 +104,7 @@ async def create_tenant(request: Request, body: TenantCreate) -> TenantOut:
 
 @router.get("/tenants")
 async def list_tenants(request: Request) -> TenantList:
-    async with sessions(request)() as session:
+    async with db_session(request) as session:
         tenants = await repo.list_tenants(session, MAX_TENANTS_LISTED)
     usage = await _tokens_today(_redis(request), [t.id for t in tenants])
     return TenantList(
@@ -140,7 +133,7 @@ async def update_tenant_status(
     request: Request, tenant_id: uuid.UUID, body: TenantStatusUpdate
 ) -> TenantOut:
     async with _tenant_state_lock(request):
-        async with sessions(request)() as session:
+        async with db_session(request) as session:
             tenant = await repo.set_tenant_status(session, tenant_id, body.status)
         if tenant is None:
             raise NotFoundError()
@@ -155,7 +148,7 @@ async def create_key(request: Request, tenant_id: uuid.UUID, body: KeyCreate) ->
     if pepper is None:  # the lifespan refuses to start without it; belt and braces
         raise RuntimeError("API_KEY_PEPPER is not set")
     issued = generate_key(pepper.get_secret_value())
-    async with sessions(request)() as session:
+    async with db_session(request) as session:
         key = await repo.create_api_key(
             session, tenant_id, body.name, issued.key_hash, issued.prefix
         )
@@ -178,7 +171,7 @@ async def revoke_key(request: Request, key_id: uuid.UUID) -> KeyOut:
     """Postgres first (source of truth), then overwrite the Redis entry with a revoked record
     so the key stops working now. If Redis cannot be written, 503: the call is idempotent and
     must be retried, because a cached active entry could otherwise live up to 300 s."""
-    async with sessions(request)() as session:
+    async with db_session(request) as session:
         revoked = await repo.revoke_api_key(session, key_id)
     if revoked is None:
         raise NotFoundError()
@@ -279,7 +272,7 @@ async def _write_cache_or_503(
 
 @router.get("/tenants/{tenant_id}/policy")
 async def get_policy(request: Request, tenant_id: uuid.UUID) -> PolicyOut:
-    async with sessions(request)() as session:
+    async with db_session(request) as session:
         policy = await repo.get_policy(session, tenant_id)
     if policy is None:
         raise NotFoundError()
@@ -289,7 +282,7 @@ async def get_policy(request: Request, tenant_id: uuid.UUID) -> PolicyOut:
 @router.put("/tenants/{tenant_id}/policy")
 async def replace_policy(request: Request, tenant_id: uuid.UUID, body: PolicyIn) -> PolicyOut:
     async with _tenant_state_lock(request):
-        async with sessions(request)() as session:
+        async with db_session(request) as session:
             policy = await repo.replace_policy(session, tenant_id, body.model_dump())
         if policy is None:
             raise NotFoundError()
@@ -305,7 +298,7 @@ async def flush_cache(request: Request, tenant_id: uuid.UUID) -> TenantOut:
     would keep being served until it expires (300 s). Old `exact:` entries are left to their
     TTL; nothing reads them under the new namespace. A retry after a 503 flushes again."""
     async with _tenant_state_lock(request):
-        async with sessions(request)() as session:
+        async with db_session(request) as session:
             tenant = await repo.increment_cache_ns(session, tenant_id)
         if tenant is None:
             raise NotFoundError()
