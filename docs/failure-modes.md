@@ -58,6 +58,7 @@ Fill in during Phase 9 (date, commit, hardware, numbers, Grafana screenshot path
 | AT-6 Overload | | | | max latency __ s; shed __% | |
 | AT-7 Latency | | | | L1 __/__ ms, L2 __/__ ms, MISS __/__ ms | |
 | FM-3 Postgres killed (T7.8, Phase 7 exit) | 2026-12-12 | T7.8 | pass, with a limit | `steady.js`, Postgres SIGKILLed at +150 s for 94 s: L1 hits p50 98 → 72 → 34 ms (before / down / after), no Postgres-caused errors, request log `request_log_write_failed` then `request_log_recovered`, 0 rows lost (`/admin/stats` 85 = k6 73 + 12 warm-up). Limit: a hits-only run whose key entry expired during a 98 s outage got 6 × 503 `auth_unavailable` (fixed by ADR-017, see the OD-11 drill below) | `project-management/progress.md` (T7.8) |
+| FM-3 OD-11 drill (serve stale, ADR-017) | 2026-12-12 | T7.9 | pass | Key cached, Postgres stopped 400 s: `/v1/models` 200 at +60/+200/+310/+400 s, `key_served_stale` / `tenant_served_stale` with `age_s` 348–552; an uncached key 503; 200 after restart | `project-management/progress.md` (T7.9) |
 | AT-8 Rate limit | 2026-12-10 | T2.10 | pass | 10/50 over 20 of 20 runs (HTTP, real Redis 7 + Postgres 16, fake model) | `tests/integration/test_phase2_exit.py` |
 | AT-9 Near-miss | | | | wrong-hit __% at __ | |
 | AT-10 Redis stopped | | | | recovered in __ s | |

@@ -17,13 +17,13 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Phase | Status | Started | Finished | Notes |
 | --- | --- | --- | --- | --- |
 | 0 Foundation | Done | 2026-12-10 | 2026-12-10 | T0.4 deferred to Phase 1 (T1.0) by owner |
-| 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR pending (owner) |
+| 1 Passthrough | Exit passed | 2026-12-10 | | T1.9 green vs real Ollama (CPU) and mock; ADR-016 (2026-12-12) |
 | 2 Tenants and limits | Exit passed | 2026-12-10 | 2026-12-10 | T2.1–T2.10 done |
 | 3 Guardrails | Exit passed | 2026-12-10 | 2026-12-10 | Table 30/30 recall, guard p95 3.9 ms, log scan clean; ADR-010…013 |
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
-| 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min); Grafana memory fixed |
+| 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min; lifted to 1 h by ADR-017, 2026-12-12); Grafana memory fixed |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
@@ -63,7 +63,19 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | Grafana 13.4.0 at `mem_limit` 256m vs 512m (no swap) | 256m: at limit, ~240 MB swapped, 2M reclaim events, 100–360% CPU used while idle; 512m: ~250 MB anon + page cache, 3–25% CPU idle | | T7.8 |
 | 2026-12-12 | First gemma2 request after a few idle minutes, VM at ~5.8 of 7.5 GB host | 0.1–1.6 tok/s, 20–70 s (Windows pages out idle VM memory; `VmSwap` 0 inside Linux); full speed after 1–4 requests | | T7.8 |
 
+| 2026-12-12 | OD-11 drill: key cached before Postgres stops, `/v1/models` during a 400 s outage | 200 at +60, +200, +310, +400 s (stale entries served, `age_s` 348–552); unknown key 503; 200 after restart | 200 past 300 s | 18900ed |
+| 2026-12-12 | Not-scraped alert after stopping the gateway | Pending at +17 s, Alerting at +73 s | ~1 min | 7631dd7 |
+| 2026-12-12 | `/metrics` live: no token / admin token / metrics token; Prometheus target via Compose secret | 401 / 401 / 200; target `gateway` up | 401 without the token | 2ec1517 |
+| 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
+
 ## Log
+
+### 2026-12-12 (T7.9, open items before Phase 8; branch chore/open-items)
+- Owner decisions (2026-12-12): OD-11 serve stale while Postgres is down; `/metrics` behind a bearer token; enforce the 256 KB body cap; OD-8 Discord; unset `temperature` stays cache-ineligible; fast-forward `main` and push. ADR-016 written (supersedes ADR-002); `make` installed by the owner.
+- b496956: every admin route answers 503 `overloaded` + `Retry-After: 5` when Postgres is down (`api/admin_db.py`; some answered 500). 42d03b0: 256 KB body cap, 413, declared or streamed (`api/body_limit.py`; FastAPI's `max_body_size` sends a plain-text 413 that bypasses our error shape and request-id middleware). 2ec1517: `/metrics` needs `METRICS_TOKEN` (shared constant-time check `api/bearer.py`); Prometheus reads it from the Compose secret `metrics_token` (`credentials_file`). 7631dd7: alert `gateway-not-scraped` (`max(up{job="gateway"}) < 1` for 1 min).
+- 6ce9e71 (OD-11, ADR-017): auth entries are `{fetched_at_ms, value}`, fresh 300 s, kept 1 h; stale hits re-read Postgres when it answers and are served (`key_served_stale` / `tenant_served_stale`, `age_s`) when it does not, with a 5 s backoff; write-back is WATCH/MULTI compare-and-set on the read's start (fakeredis here has no Lua); admin writes stamped after the commit; invalid entries compare-and-deleted (closes the T4.3 review note). f1e604a: `age_s` added to the log allow-list (found by the PII audit: the sanitizer dropped it).
+- Reviews: PII audit PASS (one Low: `age_s`, fixed). Tenant isolation PASS with 2 Medium, fixed in 9ffc713: a wall-clock step back could let a write-back read before a revoke replace it (stamps now from a per-process `StampClock` that never goes back); one tenant's unreadable policy row armed the shared backoff for all tenants (`DirectoryDataError`: 503 for that tenant only, no stale, no backoff). Lows applied: monotonic backoff, admin 503 messages say up to 1 h if the database also fails, `METRICS_TOKEN` must differ from `ADMIN_TOKEN`. Accepted (ADR-017): single-process ordering (ADR-001); a flood of unknown keys can arm the backoff (matters only in the double-failure case); follow-up: rate-limit auth misses. Docs-sync review: 24 items, applied in 18900ed (one false positive: the diagram's port column).
+- Checks: `make lint`, `make typecheck` (82 files), `make test` 1981 passed; integration auth/admin/flush/phase-2 41 + 30 passed. Live (measurements above): `/metrics` 401/401/200, Prometheus target up through the secret, alert fired at +73 s, 300 KB → 413 declared and chunked, OD-11 drill 200 through a 400 s Postgres outage.
 
 ### 2026-12-12 (T7.8, Phase 7 exit)
 - **Exit passed** on its two criteria, with the numbers in the measurements table. (1) Consistency: one 5-minute `steady.js` run with Prometheus and Grafana up. k6 (plus its 12 warm-up requests), `/admin/stats` and the Prometheus counters agree exactly (102 requests, 58 L1, 44 misses, 3 shed). Grafana's range stats, queried through Grafana's own API with the dashboard's expressions, read 97.0 requests, hit rate 0.563 and 5xx 2.1%, because `increase()` drops each label series' first value; the gateway restarts per run, so every series is new. (2) Postgres killed for 94 s mid-run: L1 hits were not slower while it was down, there were no auth or Postgres errors, and the request log buffered and wrote every row afterwards (85 = 85).
