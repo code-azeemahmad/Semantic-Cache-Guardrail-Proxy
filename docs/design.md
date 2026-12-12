@@ -149,7 +149,7 @@ Failures: connection errors, HTTP 5xx except Ollama's overloaded 503, HTTP 404 (
   - Model queue full for 2 min (warning): `queue_depth / queue_capacity > 0.999` for 2 min (every new request is shed with 503 meanwhile).
   - Rate limits in memory (warning): `ratelimit_degraded > 0`, no pending period.
   - Gateway not scraped for 1 min (critical): `max(up{job="gateway"}) < 1` for 1 min. Fires when the proxy is down or unreachable and when the scrape is refused (401: `METRICS_TOKEN` differs or is unset), so the other rules are never silently blind. No data (Prometheus itself down) stays OK. In dev it also fires while `make dev` is stopped.
-  - Delivery: one contact point `discord` (OD-8 working assumption), URL from `ALERT_DISCORD_WEBHOOK_URL` in `.env`; one root policy grouping by folder and alert name (wait 30 s, interval 5 min, repeat 4 h). Grafana will not start with an empty Discord URL, so unset falls back to a loopback port nothing listens on (alerts show in Grafana, each delivery fails).
+  - Delivery: one contact point `discord` (OD-8 decided: Discord), URL from `ALERT_DISCORD_WEBHOOK_URL` in `.env`; one root policy grouping by folder and alert name (wait 30 s, interval 5 min, repeat 4 h). Grafana will not start with an empty Discord URL, so unset falls back to a loopback port nothing listens on (alerts show in Grafana, each delivery fails).
 - **Health:** `/healthz` always 200; `/readyz` (`api/health.py`) reports each dependency `ok`/`degraded` (Qdrant with the last failure's error class), 200 unless Postgres and Redis are both down (503). Shape in [api.md](api.md#3-operational-endpoints-no-auth-never-public).
 
 ## 10. Tunables (config, all in `.env.example`)

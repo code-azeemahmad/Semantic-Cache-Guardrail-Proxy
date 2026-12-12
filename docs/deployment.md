@@ -40,7 +40,7 @@ Moving to a VPS later: Nginx or Caddy as TLS edge with `proxy_buffering off` on 
 
 ## 5. Monitoring and alerts
 
-Grafana alerts (Discord webhook, OD-8 working assumption; `ALERT_DISCORD_WEBHOOK_URL` in `.env`; provisioned from `deploy/grafana/provisioning/alerting/`, rules and reasoning in [design.md §9](design.md#9-observability)): breaker not closed > 2 min; 5xx rate > 5% for 5 min; queue at max for 2 min; Redis degraded mode on; gateway not scraped for 1 min (`up{job="gateway"} == 0`, also a token mismatch). Production needs the webhook set: unset, the alerts only show in Grafana.
+Grafana alerts (Discord webhook, OD-8 decided; `ALERT_DISCORD_WEBHOOK_URL` in `.env`; provisioned from `deploy/grafana/provisioning/alerting/`, rules and reasoning in [design.md §9](design.md#9-observability)): breaker not closed > 2 min; 5xx rate > 5% for 5 min; queue at max for 2 min; Redis degraded mode on; gateway not scraped for 1 min (`up{job="gateway"} == 0`, also a token mismatch). Production needs the webhook set: unset, the alerts only show in Grafana.
 
 ## 6. Maintenance
 

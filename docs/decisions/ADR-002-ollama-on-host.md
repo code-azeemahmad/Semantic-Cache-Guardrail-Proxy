@@ -1,6 +1,6 @@
 # ADR-002: Ollama on the Windows host, everything else in Compose
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-016](ADR-016-ollama-and-docker-in-wsl2.md)
 - **Date:** 2026-12-10
 - **Phase:** 0
 

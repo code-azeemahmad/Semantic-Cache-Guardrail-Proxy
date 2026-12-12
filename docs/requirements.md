@@ -45,8 +45,8 @@ Starting targets, measured on the real hardware and then adjusted.
 
 ## Assumptions from the plan
 
-1. Ollama runs natively on the Windows PC and stays outside the Compose stack.
-2. The proxy and supporting services run through Docker Desktop with Docker Compose.
+1. Ollama stays outside the Compose stack (the plan put it natively on Windows; on the development machine it runs as a systemd service inside WSL2, on CPU: [ADR-016](decisions/ADR-016-ollama-and-docker-in-wsl2.md)).
+2. The proxy and supporting services run with Docker Compose (Docker Engine inside the WSL2 distro, ADR-016; the plan assumed Docker Desktop).
 3. Single machine, single Ollama server.
 4. The dashboard is an administrative interface, not a public multi-user SaaS product.
 5. Only single-turn chat requests (one user message plus an optional system message) are eligible for caching.

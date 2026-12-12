@@ -5,18 +5,18 @@ High-level structure: what runs where and how the parts talk. Step-by-step behav
 ## 1. System context
 
 ```
-                  +--------------------------- Windows 11 PC (RTX 5060, 8 GB) ----------------------------+
+                  +----------------- Windows 11 laptop > WSL2 Ubuntu (CPU only, ADR-016) -----------------+
                   |                                                                                       |
  OpenAI SDK  ---> | cloudflared --(only /v1/*)--> proxy (FastAPI, 1 uvicorn worker) --http--> Ollama       |
- clients          |   (deploy only)                 |   |    |                       host.docker.internal |
-                  |                                 |   |    +--> Qdrant (L2 cache)      :11434 (native)  |
+ clients          |   (deploy only)                 |   |    |                       127.0.0.1            |
+                  |                                 |   |    +--> Qdrant (L2 cache)      :11434 (systemd) |
  Admin (curl /    |                                 |   +-------> Redis (limits, L1,                       |
  V1.1 UI) ------> |  (LAN / Cloudflare Access only) |             key cache)                               |
                   |                                 +-----------> Postgres (tenants, keys,                 |
                   |                                     async      policies, request log)                  |
                   |  scheduler (same image) --> Qdrant, Postgres                                           |
                   |  Prometheus --scrape /metrics--> proxy;  Grafana --> Prometheus                        |
-                  +----------------------- Docker Desktop (WSL2 VM) holds everything except Ollama ----------+
+                  +------------ Docker Engine in the same distro holds everything except Ollama -------------+
 ```
 
 ## 2. Components
@@ -24,7 +24,7 @@ High-level structure: what runs where and how the parts talk. Step-by-step behav
 | Component | Runs where | Responsibility |
 | --- | --- | --- |
 | Proxy (FastAPI, 1 uvicorn worker) | Docker | Auth, limits, guardrails, cache, routing, streaming, metrics, admin API |
-| Ollama | Windows host | Chat models and embeddings at `host.docker.internal:11434` |
+| Ollama | WSL2 systemd service, CPU ([ADR-016](decisions/ADR-016-ollama-and-docker-in-wsl2.md)) | Chat models and embeddings at `127.0.0.1:11434` (containers reach it with host networking) |
 | Redis 7 | Docker | Rate buckets, budgets, L1 exact cache, API-key lookup cache |
 | Qdrant (≥ 1.11, pinned) | Docker | L2 semantic cache |
 | PostgreSQL 16 | Docker | Tenants, keys, policies, request log |
@@ -84,7 +84,7 @@ Complete table and drill results: [failure-modes.md](failure-modes.md).
 
 - Public (via tunnel, deploy only): `/v1/*` on the API hostname; Grafana behind Cloudflare Access.
 - Never public: `/admin/*`, `/metrics`, `/readyz`, Ollama, Redis, Qdrant, Postgres. No published host ports for stores in production.
-- Ollama listens on `127.0.0.1` by default; if it must bind `0.0.0.0` for Docker, Windows Firewall restricts port 11434 to local and Docker traffic.
+- Ollama listens on `127.0.0.1` only (WSL2 loopback); containers that need it use host networking, so it never binds `0.0.0.0` (ADR-016).
 
 ## 8. Related decisions
 

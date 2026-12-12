@@ -36,7 +36,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) and [`docs/design.md`](d
 
 ## Run it locally (target: under 10 minutes)
 
-Prerequisites: Windows 11 + WSL2 Ubuntu + Docker Desktop, Ollama running in WSL2 (systemd service, CPU) with `gemma2:2b`, `qwen2.5:0.5b` and `nomic-embed-text` pulled, `uv`, `make`. Full setup, including the Ollama environment variables: [`docs/dev-environment.md`](docs/dev-environment.md).
+Prerequisites: Windows 11 + WSL2 Ubuntu with Docker Engine installed inside the distro (not Docker Desktop; [ADR-016](docs/decisions/ADR-016-ollama-and-docker-in-wsl2.md)), Ollama running in WSL2 (systemd service, CPU) with `gemma2:2b`, `qwen2.5:0.5b` and `nomic-embed-text` pulled, `uv`, `make`. Full setup, including the Ollama environment variables: [`docs/dev-environment.md`](docs/dev-environment.md).
 
 ```bash
 git clone <repo> ~/semantic-gateway && cd ~/semantic-gateway   # inside WSL2, not /mnt/c
@@ -81,7 +81,7 @@ Filled in after Phases 8 and 9 (see [`docs/evaluation.md`](docs/evaluation.md)).
 | [docs/implementation-plan.md](docs/implementation-plan.md) | Per-phase work and exit criteria |
 | [docs/coding-standards.md](docs/coding-standards.md) | Code, typing, errors, logging, git |
 | [docs/folder-structure.md](docs/folder-structure.md) | Repo layout and module rules |
-| [docs/dev-environment.md](docs/dev-environment.md) | WSL2, Docker Desktop, Ollama on Windows |
+| [docs/dev-environment.md](docs/dev-environment.md) | WSL2, Docker Engine and Ollama inside the distro (CPU), memory settings |
 | [docs/deployment.md](docs/deployment.md) | Environments, containers, tunnel, costs |
 | [docs/failure-modes.md](docs/failure-modes.md) | Failure behavior and drill results |
 | [docs/runbook.md](docs/runbook.md) | Operating procedures |
