@@ -39,7 +39,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
       integration/              # testcontainers + mock Ollama
       e2e/                      # real Ollama, @pytest.mark.e2e
       fakes/mock_ollama.py      # [1]
-  eval/                         # [8] data/ (manifest.json; qqp_*.jsonl and cache/ git-ignored), build_dataset.py, sweep.py, latency_bench.py, report/
+  eval/                         # [8] data/ (manifest.json; qqp_*.jsonl and cache/ git-ignored), build_dataset.py, sweep.py, make_report.py, latency_bench.py, report/ (report.md, sweep.svg, sweep.csv, pairs.csv, summary.json)
   dashboard/                    # [11] V1.1 Next.js
   loadtest/                     # [7] steady.js; [9] overload.js; results/ (k6 summaries, git-ignored)
   deploy/                       # [0] compose.yaml; [7] compose.observability.yaml, prometheus/prometheus.yml,

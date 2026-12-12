@@ -69,4 +69,5 @@ dev = [
 ]
 eval = [
     "datasets==5.2.0",
+    "matplotlib==3.11.2",
 ]
