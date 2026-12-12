@@ -67,3 +67,6 @@ dev = [
     "ruff==0.17.6",
     "testcontainers[postgres,qdrant,redis]==4.15.0",
 ]
+eval = [
+    "datasets==5.2.0",
+]

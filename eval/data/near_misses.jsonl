@@ -44,3 +44,107 @@
 {"a": "Convert 5 celsius to fahrenheit", "b": "Convert 5 fahrenheit to celsius", "label": "different", "category": "direction", "source": "T5.3 unit table"}
 {"a": "Translate hello from English to French", "b": "Translate hello from French to English", "label": "different", "category": "direction", "source": "T5.3 unit table"}
 {"a": "Is Paris bigger than London?", "b": "Is London bigger than Paris?", "label": "different", "category": "direction", "source": "T5.3 unit table"}
+{"a": "Can I get a refund within 14 days?", "b": "Can I get a refund within 7 days?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Does the plan include 5 user seats?", "b": "Does the plan include 50 user seats?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Is shipping free on orders over $50?", "b": "Is shipping free on orders over $500?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "How do I upgrade to Python 3.12?", "b": "How do I upgrade to Python 3.11?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Is the warranty 2 years?", "b": "Is the warranty 3 years?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Can I order a dozen bagels?", "b": "Can I order 10 bagels?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "What is 15% of 200?", "b": "What is 25% of 200?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "How many calories are in 100 g of rice?", "b": "How many calories are in 200 g of rice?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Is the battery rated for 500 charge cycles?", "b": "Is the battery rated for 1000 charge cycles?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Do I need 8 GB of RAM to run it?", "b": "Do I need 16 GB of RAM to run it?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "How long does it take to boil 1 egg?", "b": "How long does it take to boil 6 eggs?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "What is the boiling point of water at 2,000 m?", "b": "What is the boiling point of water at 4,000 m?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Can a team of four join the beta?", "b": "Can a team of forty join the beta?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Is the 3-month plan cheaper?", "b": "Is the 12-month plan cheaper?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "What does error code 404 mean?", "b": "What does error code 403 mean?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Is port 8080 open by default?", "b": "Is port 8081 open by default?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "How do I split a bill three ways?", "b": "How do I split a bill two ways?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "What is a 1st-degree burn?", "b": "What is a 3rd-degree burn?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Can I bring two bags on the flight?", "b": "Can I bring one bag on the flight?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "What is the 0.5% fee on a $1,000 transfer?", "b": "What is the 5% fee on a $1,000 transfer?", "label": "different", "category": "numbers", "source": "T8.1 hand-written"}
+{"a": "Is the update compatible with Windows 10?", "b": "Is the update incompatible with Windows 10?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Should I cancel my subscription?", "b": "Should I not cancel my subscription?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Which foods are safe for dogs?", "b": "Which foods are unsafe for dogs?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Can I use the app offline?", "b": "Can't I use the app offline?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "How do I enable two-factor login?", "b": "How do I disable two-factor login?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Why is my order shipped?", "b": "Why is my order not shipped?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Is the coupon valid on sale items?", "b": "Is the coupon invalid on sale items?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "What happens if I pay on time?", "b": "What happens if I never pay on time?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Does the hotel allow pets?", "b": "Does the hotel forbid pets?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Can I book a room with breakfast?", "b": "Can I book a room without breakfast?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Is this medicine safe with alcohol?", "b": "Is this medicine unsafe with alcohol?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Which plans include support?", "b": "Which plans exclude support?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Do you accept cash?", "b": "Don't you accept cash?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Is the account verified?", "b": "Is the account unverified?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Why does my card get accepted?", "b": "Why does my card get declined?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "Is the package insured?", "b": "Is the package uninsured?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "What should I do if the payment succeeded?", "b": "What should I do if the payment failed?", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "List the services that are available on weekends", "b": "List the services that are unavailable on weekends", "label": "different", "category": "negation", "source": "T8.1 hand-written"}
+{"a": "What is the population of Canada?", "b": "What is the population of Australia?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "How do I install Docker on Ubuntu?", "b": "How do I install Docker on Fedora?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "What is the time zone of Tokyo?", "b": "What is the time zone of Seoul?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "Who founded the Zentro Labs company?", "b": "Who founded the Quilla Labs company?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "What is the capital of australia?", "b": "What is the capital of austria?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "Does the Pro plan include API access?", "b": "Does the Basic plan include API access?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "How do I export data to Excel?", "b": "How do I export data to PDF?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "Is there a store in Berlin?", "b": "Is there a store in Munich?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "How do I connect to PostgreSQL from Python?", "b": "How do I connect to MySQL from Python?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "What vaccines do I need for Kenya?", "b": "What vaccines do I need for Brazil?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "How much is 100 yen in dollars?", "b": "How much is 100 yuan in dollars?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "Can I pay with Visa?", "b": "Can I pay with PayPal?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "What is the boiling point of ethanol?", "b": "What is the boiling point of methanol?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "How do I reset my iPhone?", "b": "How do I reset my iPad?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "Is Mount Kilimanjaro taller than Mount Kenya?", "b": "Is Mount Elbrus taller than Mount Kenya?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "How do I sort a list in JavaScript?", "b": "How do I sort a list in Java?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "What did Priya Okafor say in the memo?", "b": "What did Priya Okonkwo say in the memo?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "When does the London office open?", "b": "When does the Dublin office open?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "How long is the flight from Madrid to Lisbon?", "b": "How long is the flight from Madrid to Lima?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "What is the side effect of ibuprofen?", "b": "What is the side effect of paracetamol?", "label": "different", "category": "entities", "source": "T8.1 hand-written"}
+{"a": "Which phone has the longest battery life?", "b": "Which phone has the shortest battery life?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Is it cheaper to rent or buy?", "b": "Is it more expensive to rent or buy?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "How do I increase the font size?", "b": "How do I decrease the font size?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Should I take the pill before meals?", "b": "Should I take the pill after meals?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Which countries have the highest tax rates?", "b": "Which countries have the lowest tax rates?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Do orders under $20 ship free?", "b": "Do orders over $20 ship free?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Is the newer model faster?", "b": "Is the newer model slower?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "What is the minimum order quantity?", "b": "What is the maximum order quantity?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Which planets are closer to the sun than Earth?", "b": "Which planets are farther from the sun than Earth?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Is it better to stretch before running?", "b": "Is it worse to stretch before running?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Which months are warmer than June?", "b": "Which months are colder than June?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Are there at least 3 parking spots?", "b": "Are there at most 3 parking spots?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "How do I make the image larger?", "b": "How do I make the image smaller?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Which is the oldest university in Europe?", "b": "Which is the newest university in Europe?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "Do I earn more interest with a longer term?", "b": "Do I earn less interest with a longer term?", "label": "different", "category": "comparison", "source": "T8.1 hand-written"}
+{"a": "What did I order last week?", "b": "What did I order next week?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "Is the store open on Christmas Eve?", "b": "Is the store open on Christmas Day?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "What is the exchange rate today?", "b": "What was the exchange rate yesterday?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "Who won the 2018 World Cup?", "b": "Who won the 2022 World Cup?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "What is the weather this weekend?", "b": "What is the weather next weekend?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "Is the office open at 9 am?", "b": "Is the office open at 9 pm?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "What were sales in Q1?", "b": "What were sales in Q3?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "When is the deadline in the spring term?", "b": "When is the deadline in the autumn term?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "Is the meeting in the morning?", "b": "Is the meeting in the evening?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "What events are on this Friday?", "b": "What events are on this Saturday?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "How did stocks do in January?", "b": "How did stocks do in June?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "What is the forecast for tonight?", "b": "What is the forecast for tomorrow night?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "Was the invoice due on the 1st of May?", "b": "Was the invoice due on the 1st of March?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "What changed in the 19th century?", "b": "What changed in the 20th century?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "Is support available on public holidays?", "b": "Is support available on weekdays?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "What was the inflation rate last year?", "b": "What will the inflation rate be next year?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "Can I check in 2 hours early?", "b": "Can I check in 2 hours late?", "label": "different", "category": "time", "source": "T8.1 hand-written"}
+{"a": "What is 12 squared?", "b": "What is the square root of 12?", "label": "different", "category": "arithmetic", "source": "T8.1 hand-written"}
+{"a": "What is 9 modulo 4?", "b": "What is 9 divided by 4?", "label": "different", "category": "arithmetic", "source": "T8.1 hand-written"}
+{"a": "What is 20% off $80?", "b": "What is 20% on top of $80?", "label": "different", "category": "arithmetic", "source": "T8.1 hand-written"}
+{"a": "Multiply 6 by 3", "b": "Divide 6 by 3", "label": "different", "category": "arithmetic", "source": "T8.1 hand-written"}
+{"a": "What is the sum of 4 and 9?", "b": "What is the product of 4 and 9?", "label": "different", "category": "arithmetic", "source": "T8.1 hand-written"}
+{"a": "What is the average of 3, 5 and 10?", "b": "What is the median of 3, 5 and 10?", "label": "different", "category": "arithmetic", "source": "T8.1 hand-written"}
+{"a": "Convert 10 miles to kilometers", "b": "Convert 10 kilometers to miles", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
+{"a": "How do I transfer money from savings to checking?", "b": "How do I transfer money from checking to savings?", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
+{"a": "Translate thank you from Spanish to German", "b": "Translate thank you from German to Spanish", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
+{"a": "How far is it from Rome to Naples by train?", "b": "How far is it from Naples to Rome by car?", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
+{"a": "Did the Owls beat the Hawks?", "b": "Did the Hawks beat the Owls?", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
+{"a": "Convert 3 cups to milliliters", "b": "Convert 3 milliliters to cups", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
+{"a": "Is a debit the same as a credit to the seller?", "b": "Is a credit the same as a debit to the seller?", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
+{"a": "Can I move files from Drive to my laptop?", "b": "Can I move files from my laptop to Drive?", "label": "different", "category": "direction", "source": "T8.1 hand-written"}

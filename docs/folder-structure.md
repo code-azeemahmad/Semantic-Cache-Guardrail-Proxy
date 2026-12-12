@@ -39,7 +39,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
       integration/              # testcontainers + mock Ollama
       e2e/                      # real Ollama, @pytest.mark.e2e
       fakes/mock_ollama.py      # [1]
-  eval/                         # [8] data/, build_dataset.py, sweep.py, latency_bench.py, report/
+  eval/                         # [8] data/ (manifest.json; qqp_*.jsonl git-ignored), build_dataset.py, sweep.py, latency_bench.py, report/
   dashboard/                    # [11] V1.1 Next.js
   loadtest/                     # [7] steady.js; [9] overload.js; results/ (k6 summaries, git-ignored)
   deploy/                       # [0] compose.yaml; [7] compose.observability.yaml, prometheus/prometheus.yml,
@@ -60,7 +60,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
 | Router behind `ModelProvider` (`chat`, `stream_chat`, `health_check`) | No Ollama specifics leak |
 | Model names only in `config.py` / `.env.example` (and `tests/unit/test_config.py`, which checks the defaults) | One switch point (enforced by `arch-guard.sh`) |
 | Lua scripts live beside their Python wrapper (`ratelimit/token_bucket.lua`) | Loaded once at startup |
-| Tests mirror `src/gateway` layout under `unit/` | Easy to find |
+| Tests mirror the package layout under `unit/`: `src/gateway`, and `eval/` as `unit/eval/` (T8.1) | Easy to find |
 | If `make` is awkward on Windows, run from WSL2 or use plain scripts | Plan's workflow |
 
 ## Test file naming

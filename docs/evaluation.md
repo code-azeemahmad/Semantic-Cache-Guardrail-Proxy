@@ -11,7 +11,31 @@ The semantic cache is only worth having if it is measured. This document defines
 | Near-misses | ~150 pairs | Hand-written: numbers, negations, entities, comparatives, dates | **Decisive test** |
 | Domain paraphrases | ~50 pairs | Hand-written | Realistic hits |
 
-Stored under `eval/data/` with the seed recorded. Near-miss and paraphrase files are versioned; add a case with the `/mismatch-case` skill. Seeded in T5.3 from the mismatch unit table: `near_misses.jsonl` (46) and `paraphrases.jsonl` (20), fields `a`, `b`, `label`, `category`, `source`; Phase 8 grows them to ~150 / ~50.
+Built by `uv run --project proxy --group eval python eval/build_dataset.py` (T8.1). Every file under `eval/data/` uses one schema: `{"a", "b", "label": "same" | "different", "category", "source"}`.
+
+| File | Rows | Committed | Contents |
+| --- | --- | --- | --- |
+| `qqp_duplicates.jsonl` | 1,000 | No | QQP pairs with label 1, `source` `qqp:train:<idx>` |
+| `qqp_non_duplicates.jsonl` | 1,000 | No | QQP pairs with label 0 |
+| `near_misses.jsonl` | 150 | Yes | 46 seeded in T5.3 from the mismatch unit table, plus 104 hand-written in T8.1. Categories: numbers 32, negation 25, entities 26, comparison 21, time 20, arithmetic 15, direction 11 |
+| `paraphrases.jsonl` | 50 | Yes | 20 from T5.3 and 30 from T8.1, covering support, billing, shipping, how-to and facts |
+| `manifest.json` | | Yes | Seed, QQP source and revision, and per file the row count, category counts and sha256. It has no timestamps, so a rebuild is byte-identical |
+
+- **QQP source.** `nyu-mll/glue`, config `qqp`, split `train`, revision `bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c`. The builder fetches only `qqp/train-00000-of-00001.parquet` (`hf_hub_download`, cached under `~/.cache/huggingface`).
+- **QQP sampling.**
+  - Cleaning: whitespace is normalized with `normalize_text` from `cache/keys.py`. Rows are dropped when a question is empty, the two questions are identical, or either question is longer than 500 characters. This keeps 363,782 of 363,846 rows.
+  - Sampling: rows are sorted by `idx`, then `random.Random(20261212).sample` takes 1,000 per label. The sample depends only on the data revision and the seed.
+- **QQP licence.** QQP is released under Quora's terms, so the sampled pairs are git-ignored and rebuilt from the seed.
+- **`--check`.** Rebuilds everything in memory and exits 1 if any file differs from `manifest.json`. This is the "reproducible with seed" proof for the Phase 8 exit.
+- **Validation.** The builder refuses hand-written rows that have:
+  - a missing field, a wrong label or an unknown category;
+  - empty text, or identical `a` and `b`;
+  - a pair repeated in either order, within a file or across files;
+  - text that looks like an email address or phone number.
+
+  After any edit, rebuild so the manifest matches. A unit test fails if it doesn't.
+- **Adding a case.** Add single cases with the `/mismatch-case` skill. The T8.1 rows are deliberately **not** in the mismatch unit table: some are hard cases the guard may miss, such as lower-case entities, "a dozen" vs 10, last week vs next week, and increase vs decrease. The sweep measures them and the report lists the misses.
+- **Phase 5 exit test.** `test_phase5_exit.py` uses only the T5.3 rows, so growing these files does not move that past gate.
 
 ## 2. Threshold sweep (`eval/sweep.py`)
 

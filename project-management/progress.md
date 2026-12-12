@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 8: Evaluation |
-| Next task | T8.1 `eval/build_dataset.py` |
+| Next task | T8.2 `eval/sweep.py` |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
 | Blockers | None. Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
 | Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
@@ -24,7 +24,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
 | 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min; lifted to 1 h by ADR-017, 2026-12-12); Grafana memory fixed |
-| 8 Evaluation | Not started | | | |
+| 8 Evaluation | In progress | 2026-12-12 | | T8.1 dataset built and reproducible (seed 20261212) |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
 | 11 Admin UI (v1.1.0) | Not started | | | |
@@ -69,6 +69,21 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
 
 ## Log
+
+### 2026-12-12 (T8.1)
+- `eval/build_dataset.py` builds the dataset. QQP comes from `nyu-mll/glue`, `qqp` train split at revision `bcdcba79`. It fetches that one parquet file with `hf_hub_download`: `load_dataset` also pulled the test split and stalled on this connection. Cleaning keeps 363,782 of 363,846 rows (dropped: empty, identical, or over 500 chars). It takes 1,000 per label with `random.Random(20261212)` after sorting by `idx`. Builds in ~13 s once cached.
+- Data:
+  - Near-misses 46 → **150**: numbers 32, negation 25, entities 26, comparison 21, time 20, arithmetic 15, direction 11.
+  - Paraphrases 20 → **50**.
+  - The 104 + 30 new rows are tagged `T8.1 hand-written`. Hard cases (lower-case entities, "a dozen" vs 10, last vs next week, increase vs decrease) are deliberately **not** in the mismatch unit table; the sweep measures them.
+- Reproducibility checks:
+  - Rebuilding gives byte-identical QQP files and manifest.
+  - `--check` exits 0.
+  - Changing one QQP row makes `--check` exit 1, naming the file.
+  - The QQP files are git-ignored (owner's decision: Quora terms); `eval/data/manifest.json` holds the seed, revision and sha256s.
+- `eval` dependency group: `datasets==5.2.0` (pulls pyarrow, pandas, huggingface_hub). Run eval scripts with `--group eval`.
+- `test_phase5_exit.py` is pinned to the 66 T5.3 rows, so the larger set does not move a past gate; AT-9 on the full set is T8.2's. Re-run against real nomic-embed-text: 2 passed, paraphrases HIT-L2 12/20, near-misses served 0/46 (same as T5.7).
+- 18 new unit tests (`tests/unit/eval/test_build_dataset.py`). `make lint`, `make typecheck` and `make test` pass (1,999).
 
 ### 2026-12-12 (T7.9, open items before Phase 8; branch chore/open-items)
 - Owner decisions (2026-12-12): OD-11 serve stale while Postgres is down; `/metrics` behind a bearer token; enforce the 256 KB body cap; OD-8 Discord; unset `temperature` stays cache-ineligible; fast-forward `main` and push. ADR-016 written (supersedes ADR-002); `make` installed by the owner.

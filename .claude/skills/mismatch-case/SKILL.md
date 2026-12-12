@@ -13,7 +13,7 @@ Background: `docs/design.md` §5. The guard (`proxy/src/gateway/cache/mismatch.p
 1. **Privacy check.** If either query contains real personal data, replace it with obviously fake values first. Never commit real PII.
 2. **Classify** the pair: numbers, negation, comparative, entity, date, or paraphrase (same).
 3. **Unit test.** Add a row to the table-driven test in `proxy/tests/unit/cache/test_mismatch.py` (keep the case count visible; Phase 5 needs ≥ 40). Use the same normalization as `cache/keys.py`.
-4. **Eval data.** Append the pair to `eval/data/near_misses.jsonl` (label `different`) or `eval/data/paraphrases.jsonl` (label `same`) with fields `{"a", "b", "label", "category", "source"}`.
+4. **Eval data.** Append the pair to `eval/data/near_misses.jsonl` (label `different`) or `eval/data/paraphrases.jsonl` (label `same`) with fields `{"a", "b", "label", "category", "source"}`. Use `source` `mismatch-case:<YYYY-MM-DD>`, never `T5.3 unit table`: the Phase 5 exit test counts only that value. Then rebuild with `uv run --project proxy --group eval python eval/build_dataset.py`. It validates the row and refreshes `eval/data/manifest.json`, and a unit test fails if the manifest is stale.
 5. **Run** `uv run --project proxy pytest proxy/tests/unit/cache/test_mismatch.py -q`.
 6. **If it fails,** fix `mismatch.py` conservatively (prefer a miss over a wrong hit) and rerun all mismatch tests so earlier cases still pass. Do not lower the bar by deleting cases.
 7. **If the guard cannot catch it** without hurting paraphrase hits, say so and recommend running `/eval-sweep` to see whether a threshold change or the verifier is needed.

@@ -9,6 +9,7 @@ __pycache__/
 .coverage
 htmlcov/
 eval/report/*.png
+eval/data/qqp_*.jsonl
 !eval/report/.gitkeep
 backups/
 .claude/settings.local.json

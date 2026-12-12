@@ -99,7 +99,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 
 ## Phase 8: Evaluation harness (1.5 d)
 
-- [ ] T8.1 `eval/build_dataset.py`: QQP 1,000 + 1,000 (fixed seed), ~150 near-misses, ~50 paraphrases
+- [x] T8.1 `eval/build_dataset.py`: QQP 1,000 + 1,000 (fixed seed), ~150 near-misses, ~50 paraphrases (2026-12-12: seed 20261212, pinned GLUE revision, 150 / 50 hand-written, manifest + `--check`)
 - [ ] T8.2 `eval/sweep.py`: 0.80–0.98 step 0.01, guard off/on, verifier on best
 - [ ] T8.3 Chart + `eval/report/report.md`
 - [ ] T8.4 `eval/latency_bench.py`: 200 requests, p50/p95 per cache status
