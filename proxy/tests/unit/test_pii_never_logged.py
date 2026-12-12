@@ -14,7 +14,7 @@ Error responses must not echo the values either. PII values come from the T3.6 t
 import io
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import fakeredis
@@ -25,6 +25,8 @@ from fastapi.testclient import TestClient
 from gateway.auth.tenant_state import TenantPolicy, TenantState
 from gateway.cache.exact import ExactCache
 from gateway.config import Settings
+from gateway.db.log_writer import RequestLogWriter
+from gateway.db.request_row import RequestRow
 from gateway.guardrails.runner import GuardRunner
 from gateway.logs import configure_logging
 from gateway.main import create_app
@@ -80,6 +82,10 @@ class Captured:
         self.capfd = capfd
         self.caplog = caplog
         self.stream = io.StringIO()
+        self.rows: list[RequestRow] = []  # the request log (T7.2): scanned like the logs
+
+    async def record_rows(self, rows: Sequence[RequestRow]) -> None:
+        self.rows.extend(rows)
 
     def everything(self) -> str:
         out, err = self.capfd.readouterr()
@@ -87,7 +93,7 @@ class Captured:
         for record in self.caplog.records:
             records.append(record.getMessage())
             records.append(repr(record.__dict__))
-        return "\n".join([self.stream.getvalue(), out, err, *records])
+        return "\n".join([self.stream.getvalue(), out, err, *records, repr(self.rows)])
 
 
 @pytest.fixture
@@ -129,6 +135,7 @@ def send(
         exact_cache=None
         if server is None
         else ExactCache(fakeredis.FakeAsyncRedis(server=server, decode_responses=True)),
+        log_writer=RequestLogWriter(captured.record_rows, interval_s=60),  # flushed on exit
     )
     with TestClient(app, headers=headers or AUTH_HEADERS, raise_server_exceptions=False) as client:
         # the lifespan reconfigures logging: point it at the capture after startup
@@ -364,3 +371,9 @@ def test_a_cached_answer_logs_neither_its_digest_nor_its_text(captured: Captured
     assert key.rsplit(":", 1)[1] not in logs
     assert "Paris is the capital." not in logs
     assert leaks(redis_values(server)) == []
+
+
+def test_the_request_log_is_part_of_the_scan(captured: Captured) -> None:
+    send(captured, answering(), chat(PROMPT), pii_mode="flag")
+    assert len(captured.rows) == 1  # a row was written, so the scans above cover it
+    assert leaks(repr(captured.rows)) == []

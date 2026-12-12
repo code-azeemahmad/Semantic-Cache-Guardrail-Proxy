@@ -188,7 +188,15 @@ def test_requests_columns() -> None:
     cols = table("requests").columns
     assert cols["request_id"].unique
     assert not cols["client_request_id"].unique
-    for nullable in ("client_request_id", "model_used", "similarity", "ttft_ms", "error_code"):
+    nullable_columns = (
+        "client_request_id",
+        "model_used",
+        "cache_status",  # 0003: ended before the cache step
+        "similarity",
+        "ttft_ms",
+        "error_code",
+    )
+    for nullable in nullable_columns:
         assert cols[nullable].nullable, nullable
 
 
@@ -206,6 +214,8 @@ def test_requests_value_sets_are_checked() -> None:
         "overloaded",
         "upstream_error",
         "client_cancelled",
+        "invalid_request",
+        "error",
     )
     checks = " | ".join(check_texts("requests"))
     assert "cache_status IN ('hit_l1', 'hit_l2', 'miss', 'bypass', 'ineligible')" in checks

@@ -6,6 +6,10 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 
 ### Added
 - `GET /metrics`: Prometheus metrics for requests by tenant, status and cache outcome, latency, cache hits by layer, streaming time to first token and tokens per second, model queue wait and depth, guardrail events, circuit breaker state, fallbacks, rate-limit rejections and semantic-cache similarity. No auth: keep it off the public network.
+- Request log: every authenticated chat request is recorded in Postgres (`requests`): tenant, key, models, cache outcome, status and outcome, latency, time to first token, queue wait, tokens and guardrail categories, never prompt or answer text. Written in the background in batches, so a slow or stopped database does not slow requests; during an outage up to 10,000 rows wait, then the oldest are dropped.
+
+### Changed
+- Database migration 0003: `requests.cache_status` may be null, and `outcome` adds `invalid_request` and `error`.
 
 ## [0.1.0] - 2026-12-11
 

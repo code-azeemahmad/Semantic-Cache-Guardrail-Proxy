@@ -45,17 +45,25 @@ def reserve_for(request: ChatCompletionRequest) -> int:
     return estimate_prompt_tokens(request) + completion
 
 
+def token_split(
+    usage: Usage | None, prompt_estimate: int, completion_chars: int, *, produced: bool = True
+) -> tuple[int, int]:
+    """(prompt, completion) tokens to charge after the call (also the request log's tokens_in
+    and tokens_out). `produced=False`: the upstream returned nothing."""
+    if usage is not None:
+        if usage.prompt_tokens < 0 or usage.completion_tokens < 0:
+            raise ValueError("usage must not be negative")
+        return usage.prompt_tokens, usage.completion_tokens
+    if not produced:
+        return 0, 0
+    return prompt_estimate, math.ceil(completion_chars / CHARS_PER_TOKEN)
+
+
 def actual_tokens(
     usage: Usage | None, prompt_estimate: int, completion_chars: int, *, produced: bool = True
 ) -> int:
     """Tokens to charge after the call. `produced=False`: the upstream returned nothing."""
-    if usage is not None:
-        if usage.prompt_tokens < 0 or usage.completion_tokens < 0:
-            raise ValueError("usage must not be negative")
-        return usage.prompt_tokens + usage.completion_tokens
-    if not produced:
-        return 0
-    return prompt_estimate + math.ceil(completion_chars / CHARS_PER_TOKEN)
+    return sum(token_split(usage, prompt_estimate, completion_chars, produced=produced))
 
 
 def reconcile_delta(reservation: Reservation, actual: int) -> int:

@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 7: Observability |
-| Next task | T7.2 `db/log_writer.py` batch writer. Owner: ADR superseding ADR-002 (still open) |
+| Next task | T7.3 `scheduler/run.py`: expired Qdrant points every 15 min; daily prune > 30 days |
 | Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -23,7 +23,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
-| 7 Observability | In progress | 2026-12-11 | | T7.1 done |
+| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.2 done |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
@@ -57,6 +57,15 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-12 (T7.2, request log)
+- Owner decisions: migration 0003 (`cache_status` nullable; outcomes `invalid_request` and `error`) so every authenticated chat request gets an honest row; T7.2 includes the wiring, not only the writer.
+- `db/request_row.py` (pure): `RequestFacts` collector on `request.state.facts` (created by the request-ID middleware), frozen `RequestRow`, `outcome_for(status, error_code)`, `build_row`. `db/log_writer.py`: `RequestLogWriter` (deque of 10,000 that drops oldest, drains 100 rows or every 2 s, keeps rows on failure and retries once per interval, rows removed only after their batch is written, sequence numbers so rows evicted during a write are not double-counted, 5 s flush on close) and `postgres_sink`; `repo.insert_request_rows` with `ON CONFLICT (request_id) DO NOTHING`.
+- Wiring: middleware builds and enqueues the row after the response (authenticated chat requests only); `error_response` sets `error_code`; orchestrator sets the validated model name, stream, cache status (T7.1's `request.state.cache_status` moved into the facts), guardrail flags, L2 similarity, model used; `Budget` records the token split (`ratelimit/tokens.token_split`; `actual_tokens` is now its sum, charges unchanged), `admit_slot` the queue wait, the stream finish hook TTFT and the answering model. Lifespan starts the writer and closes it before `engine.dispose`; `create_app(log_writer=...)` for tests.
+- Tests: `test_request_row.py` (27), `test_log_writer.py` (14), `test_request_log.py` (13 through the endpoint: miss/hit, stream TTFT, 429 null cache status, redaction flags with no PII in the row, block, rejected model name stored as `unknown`, crash → `error`, no row without auth, fallback model, client request ID, no API key, two tenants with spoofed tenant/key headers and `user`, a reused `X-Request-Id`); the AT-4 PII suite (`test_pii_never_logged.py`) now also scans every request-log row, integration `test_request_log.py` (4 on Postgres 16: rows land, resent batch adds nothing, 0003 values, 250 rows through the writer, 2,000 enqueues against a dead database in < 0.5 s) and a 0003 acceptance test in `test_migrations.py` (drift check and downgrade pass). Unit 1818 green; ruff, mypy --strict clean.
+- Reviews: PII PASS, tenant isolation PASS, reliability FAIL → fixed, docs sync (low gaps, fixed). Fixes: a batch Postgres rejects for its data is retried row by row and only bad rows are dropped (`RowsRejectedError`, `request_log_rows_rejected`; before, one bad row, e.g. code deployed ahead of 0003, stalled every tenant's rows until the buffer overflowed); `build_row` clamps counts to int4 and folds non-label text into `other`; `close()` puts cancelling the task and the flush under one 5 s deadline; a dying drain task is logged; the new fact assignments moved inside the existing guards (slot give-back in `admit_slot`, the stream finish hook's try before the cache write); runbook events and the stop-before-downgrade note; FM-3 test references.
+- Final checks: unit 1827 green; ruff, mypy --strict clean. Integration run alone: 157/158; the failure was the Phase 6 overload test (assertion text not kept). It passed 3/3 alone right after with the same split (17 served / 13 shed) and slowest rejections 293–357 ms (Phase 6 recorded 298–453 ms); it touches `admit_slot`, where only the queue-wait stamp was added, inside the existing guard. Its 0.5 s rejection bound is known to trip under heavy CPU load (T6.7 log: 2.6 s once).
+- Left as is: `actual_tokens` is now only the sum of `token_split` and is used by its unit tests alone (kept as the documented charge rule); the 0003 upgrade re-checks the outcome CHECK under a table lock (seconds at 30 days of rows; acceptable at this scale); fixed 2 s retry while failing (no exponential backoff: the writer holds at most one pooled connection).
 
 ### 2026-12-11 (T7.1, metrics)
 - `metrics/prom.py`: the 12 design.md §9 metrics on the default registry (one worker) behind helpers that own every label name and fold unknown values into `other`; `GET /metrics` (`api/metrics.py`) refreshes `queue_depth` and `breaker_state` from the limiter and router at scrape time (0 closed / 1 half-open / 2 open), so the pure breaker and the limiter carry no metric code.

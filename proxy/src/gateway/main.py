@@ -31,6 +31,7 @@ from gateway.cache.exact import ExactCache
 from gateway.cache.semantic import SemanticCache
 from gateway.cache.verifier import Verifier
 from gateway.config import Settings, get_settings
+from gateway.db.log_writer import RequestLogWriter, postgres_sink
 from gateway.db.session import build_engine, build_sessionmaker
 from gateway.guardrails.pii import PiiDetectorError, shared_pii_detector
 from gateway.guardrails.runner import GuardRunner
@@ -168,6 +169,7 @@ def create_app(
     guards: GuardRunner | None = None,
     exact_cache: ExactCache | None = None,
     semantic: SemanticLookup | None = None,
+    log_writer: RequestLogWriter | None = None,
 ) -> FastAPI:
     """Build the app; `provider`, `authenticator`, `rate_gate` and `guards` replace the real
     ones (tests, fakes). Without an injected authenticator the lifespan builds Redis, Postgres,
@@ -175,7 +177,9 @@ def create_app(
     the guard runner on the process-wide PII detector (loaded once, then shared). The L1
     cache uses the lifespan's Redis; with an injected authenticator it is off unless
     `exact_cache` is given. L2 likewise: built with the real stores, or `semantic` injected;
-    the lifespan starts it either way."""
+    the lifespan starts it either way. The request-log writer is built on the Postgres
+    sessions (or `log_writer` injected), started in the lifespan and flushed before the
+    engine is disposed; without either there is no request log."""
     resolved = settings if settings is not None else get_settings()
     configure_logging(resolved)
     prom.set_models(resolved.primary_model, resolved.fallback_model)
@@ -197,6 +201,8 @@ def create_app(
                 stack.push_async_callback(engine.dispose)
                 app.state.redis = redis
                 app.state.sessions = build_sessionmaker(engine)
+                if log_writer is None:
+                    app.state.log_writer = RequestLogWriter(postgres_sink(app.state.sessions))
                 app.state.authenticator = Authenticator(
                     pepper=pepper,
                     cache=RedisKeyCache(redis),
@@ -208,6 +214,10 @@ def create_app(
                     app.state.rate_gate = await build_rate_gate(redis)
                 if exact_cache is None:
                     app.state.exact_cache = ExactCache(redis)
+            writer = getattr(app.state, "log_writer", None)
+            if isinstance(writer, RequestLogWriter):
+                writer.start()
+                stack.push_async_callback(writer.close)  # LIFO: flushed before engine.dispose
             app.state.http_client = build_http_client(resolved)
             stack.push_async_callback(app.state.http_client.aclose)
             if provider is None:
@@ -245,6 +255,8 @@ def create_app(
         app.state.exact_cache = exact_cache
     if semantic is not None:
         app.state.semantic = semantic
+    if log_writer is not None:
+        app.state.log_writer = log_writer
     install_error_handlers(app)
     app.add_middleware(RequestIdMiddleware)  # added last = outermost: even a 500 gets an ID
     app.include_router(v1_router)

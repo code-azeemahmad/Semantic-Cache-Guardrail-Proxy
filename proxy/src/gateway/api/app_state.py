@@ -4,12 +4,24 @@ from fastapi import Request
 
 from gateway.cache.exact import ExactCache
 from gateway.config import Settings
+from gateway.db.request_row import RequestFacts
 from gateway.guardrails.runner import GuardRunner
 from gateway.pipeline.l2 import SemanticLookup
 from gateway.providers.base import ModelProvider
 from gateway.providers.concurrency import AdmissionLimiter
 from gateway.providers.router import ModelRouter, breaker_config
 from gateway.ratelimit.gate import RateLimitGate
+
+
+def facts(request: Request) -> RequestFacts:
+    """This request's log facts (set by the request-ID middleware). Without the middleware
+    (a bare test app) a throwaway collector, so the pipeline never branches on it."""
+    existing = getattr(request.state, "facts", None)
+    if isinstance(existing, RequestFacts):
+        return existing
+    created = RequestFacts()
+    request.state.facts = created
+    return created
 
 
 def settings(request: Request) -> Settings:

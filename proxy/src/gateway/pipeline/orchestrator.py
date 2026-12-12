@@ -42,6 +42,7 @@ from gateway.cache.keys import cache_key, normalize_text
 from gateway.cache.replay import completion_json as replay_json
 from gateway.cache.replay import replay_events
 from gateway.cache.semantic import SemanticCandidate
+from gateway.db.request_row import RequestFacts
 from gateway.guardrails.output import check_answer
 from gateway.guardrails.runner import GuardRunner, raise_if_blocked
 from gateway.metrics import prom
@@ -75,14 +76,17 @@ def with_cache_header(body: ChatCompletionRequest, header: str | None) -> ChatCo
 
 
 async def run_chat(request: Request, body: ChatCompletionRequest) -> Response:
+    facts = app_state.facts(request)
+    facts.stream = body.stream
     route = resolve_model(body.model, app_state.settings(request))  # invalid: no tokens taken
+    facts.model_requested = route.requested  # validated: never client-chosen text
     body = with_cache_header(body, request.headers.get(CACHE_CONTROL_HEADER))
     principal: Principal = request.state.principal  # set by require_principal
     gate = app_state.rate_gate(request)
     decision = await gate.admit(
         principal.tenant_id, principal.policy, now_ms=_now_ms(), reserve=reserve_for(body)
     )  # 429 here: the model is never called
-    budget = Budget(gate, decision, estimate_prompt_tokens(body))
+    budget = Budget(gate, decision, estimate_prompt_tokens(body), facts)
     try:
         return await _admitted(request, body, principal, route, decision, budget)
     except BaseException:
@@ -103,6 +107,12 @@ async def _admitted(
     guards = app_state.guards(request)
     outcome = await guards.run(body, principal.policy, tenant=str(principal.tenant_id))
     prom.record_guardrail(outcome.result.categories)  # before a block raises: blocks count too
+    app_state.facts(request).guardrail_flags.update(
+        {
+            category.value: action.name.lower()
+            for category, action in outcome.result.categories.items()
+        }
+    )  # categories and actions only, never matched text
     raise_if_blocked(outcome)  # policy and tenant only from the authenticated key
     request.state.guard_outcome = outcome  # holds raw text: never log, serialize or persist
     eligibility = check_eligibility(body, principal.policy, outcome.result)
@@ -129,6 +139,7 @@ async def _admitted(
         if found.hit is not None:
             entry = _from_l2(found.hit)
             backfill = BackgroundTask(_backfill, ctx, semantic, found.hit, entry)
+            app_state.facts(request).similarity = found.hit.score
             _mark_status(request, CacheStatus.HIT_L2)
             return await _replay(ctx, body, entry, CacheStatus.HIT_L2, backfill)
         if found.vector is not None:
@@ -225,10 +236,17 @@ def _status(eligibility: Eligibility) -> CacheStatus:
     return CacheStatus.INELIGIBLE
 
 
+def _flag_output(facts: RequestFacts, labels: tuple[str, ...]) -> None:
+    """Buffered-mode output PII as `output_pii` in the log's guardrail flags."""
+    for label, action in prom.OUTPUT_PII_ACTIONS.items():
+        if label in labels:
+            facts.guardrail_flags["output_pii"] = action
+
+
 def _mark_status(request: Request, status: CacheStatus) -> None:
     """The cache outcome for the access log line and the request metrics (a fixed label)."""
     structlog.contextvars.bind_contextvars(cache_status=status.value)
-    request.state.cache_status = status.value
+    app_state.facts(request).cache_status = status.value
 
 
 def _with_status(ctx: RequestContext, status: CacheStatus | None = None) -> dict[str, str]:
@@ -253,7 +271,7 @@ async def _replay(
 ) -> Response:
     """A hit is charged its stored usage (design section 8) and replayed without delay."""
     prom.record_cache_hit("l1" if status is CacheStatus.HIT_L1 else "l2")
-    await ctx.budget.settle(hit.usage.prompt_tokens + hit.usage.completion_tokens)
+    await ctx.budget.settle_tokens(hit.usage.prompt_tokens, hit.usage.completion_tokens)
     headers = _with_status(ctx, status)
     created = int(time.time())
     if not body.stream:
@@ -346,6 +364,7 @@ async def _answer(
     result = routed.result
     await ctx.budget.settle_result(result)  # the model produced it, whatever happens next
     headers = {**_with_status(ctx), "X-Model-Used": routed.model}
+    app_state.facts(request).model_used = routed.model
     inspected: Inspected | None = None
     if policy.output_mode == "buffered":
         inspected = await until_gone(
@@ -355,6 +374,7 @@ async def _answer(
         if inspected is None:
             return client_closed()  # left during the scan: nothing is built, cached or sent
         prom.record_output_labels(inspected.labels)
+        _flag_output(app_state.facts(request), inspected.labels)
         merged = merge_header(headers.get("X-Guardrail"), inspected.labels)
         if merged is not None:
             headers["X-Guardrail"] = merged

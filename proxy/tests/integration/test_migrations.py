@@ -131,6 +131,24 @@ async def test_requests_log_checks_and_defaults(engine: AsyncEngine) -> None:
                 )
 
 
+async def test_requests_accept_0003_outcomes_and_a_null_cache_status(
+    engine: AsyncEngine,
+) -> None:
+    insert = (
+        "INSERT INTO requests (request_id, tenant_id, api_key_id, model_requested, cache_status,"
+        " status_code, outcome, stream, latency_ms, queue_wait_ms, tokens_in, tokens_out)"
+        " VALUES (:rid, :t, :t, 'm', NULL, :status, :outcome, false, 5, 0, 0, 0)"
+    )
+    async with engine.begin() as conn:
+        for status, outcome in ((429, "rate_limited"), (400, "invalid_request"), (500, "error")):
+            await conn.execute(
+                text(insert),
+                {"rid": uuid.uuid4(), "t": uuid.uuid4(), "status": status, "outcome": outcome},
+            )
+        count = (await conn.execute(text("SELECT count(*) FROM requests"))).scalar_one()
+    assert count == 3
+
+
 async def test_deleting_a_tenant_cascades_to_keys_and_policy(engine: AsyncEngine) -> None:
     tenant_id = await new_tenant(engine)
     async with engine.begin() as conn:

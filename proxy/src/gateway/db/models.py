@@ -42,6 +42,8 @@ OUTCOMES = (
     "overloaded",
     "upstream_error",
     "client_cancelled",
+    "invalid_request",  # 0003: a 400 other than a guardrail block
+    "error",  # 0003: a gateway bug (500)
 )
 
 # Stable constraint names keep autogenerate diffs and downgrades predictable.
@@ -183,7 +185,7 @@ class RequestLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now())
     model_requested: Mapped[str] = mapped_column(Text)
     model_used: Mapped[str | None] = mapped_column(Text)  # null on cache hit
-    cache_status: Mapped[str] = mapped_column(Text)
+    cache_status: Mapped[str | None] = mapped_column(Text)  # null: ended before the cache step
     similarity: Mapped[float | None] = mapped_column(Float)  # L2 only
     status_code: Mapped[int] = mapped_column(Integer)
     outcome: Mapped[str] = mapped_column(Text)

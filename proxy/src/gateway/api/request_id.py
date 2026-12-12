@@ -9,14 +9,21 @@ Also writes the access line, `request_completed` (method, route template, status
 duration up to the last response byte). It replaces uvicorn's access log, which carries the
 client IP and the raw query string; the route template keeps client-chosen path text out of
 the logs too.
+
+For `/v1/chat/completions` it also records the request metrics and, once the response has
+ended, hands an authenticated request's row to the request-log writer (`state.facts`, a
+`RequestFacts` filled by the pipeline; T7.2). Unauthenticated requests have no tenant: no row.
 """
 
 import time
 import uuid
+from datetime import UTC, datetime
 
 import structlog
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from gateway.db.log_writer import RequestLogWriter
+from gateway.db.request_row import RequestFacts, build_row
 from gateway.metrics import prom
 
 HEADER = b"x-request-id"
@@ -46,19 +53,34 @@ def _method(scope: Scope) -> str:
     return method if method in KNOWN_METHODS else OTHER_METHOD
 
 
-def _record_metrics(scope: Scope, status: int | None, seconds: float) -> None:
-    """Chat requests only. Tenant from the authenticated principal, cache status as the
-    orchestrator set it; both absent when the request ended before those steps."""
+def _record(scope: Scope, status: int | None, seconds: float, created_at: datetime) -> None:
+    """Chat requests only: metrics, then the log row. Tenant and key from the authenticated
+    principal, the rest from the facts the pipeline filled; absent when it ended earlier."""
     if _route_template(scope) not in METERED_ROUTES:
         return
     state = scope.get("state", {})
     principal = state.get("principal")
-    cache_status = state.get("cache_status")
-    prom.record_request(
-        tenant=getattr(principal, "tenant_id", None),
-        status=status,
-        cache=cache_status if isinstance(cache_status, str) else None,
-        seconds=seconds,
+    facts = state.get("facts")
+    if not isinstance(facts, RequestFacts):
+        facts = RequestFacts()
+    tenant_id = getattr(principal, "tenant_id", None)
+    prom.record_request(tenant=tenant_id, status=status, cache=facts.cache_status, seconds=seconds)
+    app = scope.get("app")
+    writer = getattr(getattr(app, "state", None), "log_writer", None)
+    if tenant_id is None or not isinstance(writer, RequestLogWriter):
+        return
+    client_request_id = state.get("client_request_id")
+    writer.enqueue(
+        build_row(
+            facts,
+            request_id=uuid.UUID(state["request_id"]),
+            client_request_id=uuid.UUID(client_request_id) if client_request_id else None,
+            tenant_id=tenant_id,
+            api_key_id=principal.key_id,
+            created_at=created_at,
+            status=status,
+            latency_s=seconds,
+        )
     )
 
 
@@ -82,6 +104,8 @@ class RequestIdMiddleware:
         state = scope.setdefault("state", {})
         state["request_id"] = request_id
         state["client_request_id"] = client_request_id
+        state["facts"] = RequestFacts()
+        created_at = datetime.now(UTC)
         context = {"request_id": request_id}
         if client_request_id is not None:
             context["client_request_id"] = client_request_id
@@ -117,6 +141,6 @@ class RequestIdMiddleware:
                 # Bound by auth and the orchestrator; never let them outlive this request's context.
                 structlog.contextvars.unbind_contextvars(*REQUEST_LOG_FIELDS)
                 try:
-                    _record_metrics(scope, status, duration_s)
-                except Exception as exc:  # metrics must never mask the request's own outcome
-                    logger.error("metrics_record_failed", error_class=type(exc).__name__)
+                    _record(scope, status, duration_s, created_at)
+                except Exception as exc:  # never mask the request's own outcome
+                    logger.error("request_record_failed", error_class=type(exc).__name__)

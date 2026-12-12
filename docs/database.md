@@ -58,19 +58,19 @@ One row per tenant (PK/FK `tenant_id`, ON DELETE CASCADE). All defaults are serv
 | request_id | uuid unique |
 | client_request_id | uuid null, not unique. The client's `X-Request-Id` if it was a valid UUID (correlation only; retries repeat it) |
 | tenant_id, api_key_id | uuid |
-| created_at | timestamptz |
+| created_at | timestamptz; set by the gateway at request start (rows are written in batches, later) |
 | model_requested, model_used | `model_used` null on cache hit |
-| cache_status | hit_l1, hit_l2, miss, bypass, ineligible |
+| cache_status | hit_l1, hit_l2, miss, bypass, ineligible; null when the request ended before the cache step (429, guardrail block, 400; migration 0003) |
 | similarity | float, L2 only |
 | status_code | int |
-| outcome | ok, blocked, rate_limited, overloaded, upstream_error, client_cancelled |
+| outcome | ok, blocked, rate_limited, overloaded, upstream_error, client_cancelled, invalid_request (another 400), error (a gateway bug, 500); the last two from migration 0003. Mapping in [design.md §9](design.md#9-observability) |
 | stream | bool |
 | latency_ms, ttft_ms, queue_wait_ms | int |
 | tokens_in, tokens_out | int |
 | guardrail_flags | jsonb (categories and actions only, never matched text) |
 | error_code | text null |
 
-No foreign keys: the append-only log outlives the tenants and keys it names. CHECK constraints on `cache_status` and `outcome` (value sets above); `guardrail_flags` defaults to `{}` and must be a JSON object (CHECK).
+No foreign keys: the append-only log outlives the tenants and keys it names. One row per authenticated chat request, written by `db/log_writer.py` (`repo.insert_request_rows`, which skips a request ID already stored). Migration 0003's downgrade deletes rows the 0001 schema cannot hold (null `cache_status`, the two new outcomes). CHECK constraints on `cache_status` and `outcome` (value sets above); `guardrail_flags` defaults to `{}` and must be a JSON object (CHECK).
 
 Indexes: `(tenant_id, created_at DESC)` for the log view; `(created_at)` for pruning; partial `(tenant_id, created_at) WHERE outcome <> 'ok'`. The scheduler deletes rows older than 30 days.
 

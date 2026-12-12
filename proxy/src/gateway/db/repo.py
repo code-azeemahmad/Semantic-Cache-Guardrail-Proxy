@@ -2,15 +2,18 @@
 functions return ORM rows loaded with expire_on_commit=False (read-only to callers)."""
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from gateway.db.models import ApiKey, Policy, Tenant
+from gateway.db.models import ApiKey, Policy, RequestLog, Tenant
+from gateway.db.request_row import RequestRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,3 +200,11 @@ async def replace_policy(
     await session.commit()
     await session.refresh(policy)
     return policy
+
+
+async def insert_request_rows(session: AsyncSession, rows: Sequence[RequestRow]) -> None:
+    """Append request-log rows; a request ID already stored is skipped (a resent batch)."""
+    if not rows:
+        return
+    statement = pg_insert(RequestLog).on_conflict_do_nothing(index_elements=["request_id"])
+    await session.execute(statement, [row.as_insert() for row in rows])

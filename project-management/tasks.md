@@ -88,7 +88,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 ## Phase 7: Observability (1.5 d)
 
 - [x] T7.1 `metrics/prom.py` with the metric list; `/metrics`
-- [ ] T7.2 `db/log_writer.py` batch writer (10,000 / 100 rows / 2 s / flush on shutdown)
+- [x] T7.2 `db/log_writer.py` batch writer (10,000 / 100 rows / 2 s / flush on shutdown)
 - [ ] T7.3 `scheduler/run.py`: expired Qdrant points every 15 min; daily prune > 30 days
 - [ ] T7.4 `compose.observability.yaml`, Prometheus 5 s scrape, provisioned Grafana dashboard
 - [ ] T7.5 Grafana alerts (breaker, 5xx, queue, Redis degraded)

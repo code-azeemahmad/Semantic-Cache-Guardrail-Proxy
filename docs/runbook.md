@@ -39,7 +39,8 @@ Before starting: Ollama running (dev: systemd inside WSL2, CPU only; see [dev-en
 - **Wrong cached answer reported:** flush the tenant's cache; collect the pair (without PII) as a near-miss case via `/mismatch-case`; rerun the sweep; consider raising the threshold.
 - **Ollama unreachable from containers:** rerun the `host.docker.internal` check ([dev-environment.md](dev-environment.md#3-reaching-ollama-from-docker)); confirm `OLLAMA_HOST` and firewall rule.
 - **Ollama OOM-killed:** `journalctl -u ollama | grep -i oom`; lower `OLLAMA_MAX_LOADED_MODELS` or drop a model; `sudo systemctl restart ollama`.
-- **Postgres down:** known keys keep working via Redis key cache; new keys fail auth; log rows buffer up to 10,000 then drop oldest. Restore Postgres promptly.
+- **Postgres down:** known keys keep working via Redis key cache; new keys fail auth; log rows buffer up to 10,000 then drop oldest. Restore Postgres promptly. Request-log events: `request_log_write_failed` (once per outage, error class), `request_log_recovered` (writes resumed), `request_log_dropped` (`count` rows lost: buffer full, or left at shutdown), `request_log_rows_rejected` (`count` rows Postgres refused for their data: check that migrations are applied), `request_log_writer_died` (restart the proxy).
+- **Downgrading migration 0003:** stop the proxy first. The downgrade deletes the rows the old schema cannot hold (null `cache_status`, outcomes `invalid_request` / `error`), and a proxy still writing such rows would make it fail.
 - **Embedding model changed:** create `semantic_cache_v2`, switch config, rerun the sweep, delete the old collection after verification.
 
 ## 5. Secrets rotation

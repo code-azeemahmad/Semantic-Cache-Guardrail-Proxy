@@ -18,6 +18,7 @@ import structlog
 from fastapi import Request
 from fastapi.responses import Response
 
+from gateway.api.app_state import facts as app_state_facts
 from gateway.api.errors import (
     GatewayError,
     OverloadedError,
@@ -34,6 +35,7 @@ from gateway.api.relay import (
     watch_disconnect,
 )
 from gateway.api.schemas import ChatCompletionRequest
+from gateway.db.request_row import RequestFacts, to_ms
 from gateway.metrics import prom
 from gateway.providers.base import (
     OVERLOADED_STATUS,
@@ -49,7 +51,7 @@ from gateway.providers.models import ModelRoute
 from gateway.providers.router import ModelRouter, RoutedResult, retry_after_seconds
 from gateway.ratelimit.gate import RateLimitGate
 from gateway.ratelimit.limiter import Decision
-from gateway.ratelimit.tokens import actual_tokens
+from gateway.ratelimit.tokens import token_split
 
 logger = structlog.get_logger(__name__)
 
@@ -60,31 +62,44 @@ UPSTREAM_RETRY_AFTER_S = 5
 class Budget:
     """One admitted request's reservation, settled exactly once (design step 14)."""
 
-    def __init__(self, gate: RateLimitGate, decision: Decision, prompt_estimate: int) -> None:
+    def __init__(
+        self,
+        gate: RateLimitGate,
+        decision: Decision,
+        prompt_estimate: int,
+        facts: RequestFacts | None = None,
+    ) -> None:
         self._gate = gate
         self._decision = decision
         self._prompt_estimate = prompt_estimate
+        self._facts = facts  # the request log's tokens_in / tokens_out, set once
         self._settled = False
 
     async def settle(self, actual: int) -> None:
+        """An amount with no split known (0, or the prompt estimate): logged as tokens in."""
+        await self.settle_tokens(actual, 0)
+
+    async def settle_tokens(self, tokens_in: int, tokens_out: int) -> None:
         if self._settled:
             return
         self._settled = True
+        if self._facts is not None:
+            self._facts.tokens_in, self._facts.tokens_out = tokens_in, tokens_out
         with anyio.CancelScope(shield=True):  # a disconnect must not skip the refund
-            await self._gate.settle(self._decision, actual)
+            await self._gate.settle(self._decision, tokens_in + tokens_out)
 
     async def settle_result(self, result: ChatResult) -> None:
         try:
-            actual = actual_tokens(result.usage, self._prompt_estimate, len(result.content))
+            split = token_split(result.usage, self._prompt_estimate, len(result.content))
         except ValueError:  # malformed upstream usage (e.g. negative): estimate instead
-            actual = actual_tokens(None, self._prompt_estimate, len(result.content))
-        await self.settle(actual)
+            split = token_split(None, self._prompt_estimate, len(result.content))
+        await self.settle_tokens(*split)
 
     async def settle_relay(self, relay: Relay) -> None:
         """A stream whose first chunk arrived was produced, even if the client never read it."""
         produced = relay.produced or relay.first_arrived()
-        await self.settle(
-            actual_tokens(relay.usage, self._prompt_estimate, relay.text_chars, produced=produced)
+        await self.settle_tokens(
+            *token_split(relay.usage, self._prompt_estimate, relay.text_chars, produced=produced)
         )
 
     async def settle_failure(self, exc: BaseException) -> None:
@@ -149,6 +164,7 @@ async def admit_slot(request: Request, limiter: AdmissionLimiter) -> Slot | None
     """Wait for a model slot (design step 9). 503 `overloaded` if the queue is full or the wait
     runs out; None if the client left while queued (it never holds a slot then). A client that
     is gone the moment a slot is free keeps it: the call's own disconnect handling cancels it."""
+    queued_at = time.perf_counter()
     watcher = watch_disconnect(request.receive)
     waiting = asyncio.ensure_future(limiter.acquire())
     waiting.add_done_callback(retrieve_exception)
@@ -164,6 +180,7 @@ async def admit_slot(request: Request, limiter: AdmissionLimiter) -> Slot | None
                 waiting.cancel()
                 with anyio.CancelScope(shield=True):
                     await asyncio.wait({waiting})
+        app_state_facts(request).queue_wait_ms = to_ms(time.perf_counter() - queued_at)
     except BaseException:
         _give_back(waiting)  # cancelled just as a slot was handed over: do not keep it
         raise
@@ -256,9 +273,13 @@ async def stream_response(
         # budget and the cache write below (Redis, Qdrant, embeddings) must not hold the queue
         await budget.settle_relay(relay)
         try:
+            facts = app_state_facts(request)
+            facts.model_used = stream.model
+            if relay.first_at is not None:
+                facts.ttft_ms = to_ms(relay.first_at - relay.started_at)
             _record_stream(relay, stream.model)
-        except Exception as exc:  # metrics must never skip the cache write below
-            logger.error("metrics_record_failed", error_class=type(exc).__name__)
+        except Exception as exc:  # facts and metrics must never skip the cache write below
+            logger.error("request_record_failed", error_class=type(exc).__name__)
         if stream.fallback:
             logger.info("cache_write_skipped", outcome="fallback_model")
         elif on_complete is not None:

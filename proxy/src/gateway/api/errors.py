@@ -176,6 +176,9 @@ def error_body(error: GatewayError, request_id: str | None) -> dict[str, Any]:
 
 
 def error_response(request: Request, error: GatewayError) -> JSONResponse:
+    facts = getattr(request.state, "facts", None)
+    if facts is not None:
+        facts.error_code = error.code  # a fixed label, for the request log
     body = error_body(error, _request_id(request))
     headers = {"Retry-After": str(error.retry_after_s)} if error.retry_after_s else None
     return JSONResponse(status_code=error.status_code, content=body, headers=headers)
