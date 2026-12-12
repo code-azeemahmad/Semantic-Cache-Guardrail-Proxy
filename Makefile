@@ -49,8 +49,13 @@ eval:
 	@test -f eval/data/qqp_duplicates.jsonl || $(EVAL) eval/build_dataset.py
 	$(EVAL) eval/sweep.py
 	$(EVAL) eval/make_report.py
+# Latency by cache status (T8.4, AT-7): 200 requests through `make dev` against real Ollama.
+# API_KEY comes from the environment (scripts/create_key.py); writes eval/report/latency.json,
+# then rebuilds the report so its latency section is filled.
 bench:
-	@echo "not yet implemented (Phase 8: evaluation)"; exit 1
+	@test -n "$$API_KEY" || { echo "Set API_KEY to a tenant key (scripts/create_key.py); see eval/latency_bench.py."; exit 1; }
+	$(UV) python eval/latency_bench.py
+	$(EVAL) eval/make_report.py
 # k6 in Docker on the host network (reaches `make dev` at 127.0.0.1:8000). Settings and the
 # tenant key come from the environment, never the command line: see loadtest/steady.js.
 K6_IMAGE := grafana/k6:2.4.0
