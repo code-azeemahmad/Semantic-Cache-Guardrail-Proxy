@@ -1,14 +1,17 @@
 """In-memory caches and directories for tests, plus a ready-made test key and tenant.
 
 They follow the same contracts as the Redis caches and Postgres directories: missing → None,
-outage → StoreUnavailableError (set `down = True`), cache writes are SET NX.
+outage → StoreUnavailableError (set `down = True`), cache writes are compare-and-set on the
+read time. An entry put straight into `entries` counts as fetched now (fresh).
 """
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from gateway.auth.keys import IssuedKey, generate_key
 from gateway.auth.lookup import Authenticator, KeyRecord, StoreUnavailableError
+from gateway.auth.read_through import Cached, wall_clock_ms
 from gateway.auth.tenant_state import TenantPolicy, TenantState
 
 TEST_PEPPER = "test-pepper-0123456789abcdef-0123456789"
@@ -44,22 +47,27 @@ ACTIVE = TenantState(status="active", cache_ns=1, policy=DEFAULT_POLICY)
 @dataclass
 class InMemoryCache[V]:
     entries: dict[str, V] = field(default_factory=dict)
-    ttls: dict[str, int] = field(default_factory=dict)
+    stamps: dict[str, int] = field(default_factory=dict)  # fetched_at_ms per entry
     down: bool = False
     gets: int = 0
+    clock_ms: Callable[[], int] = wall_clock_ms
 
-    async def get(self, key: str) -> V | None:
+    async def get(self, key: str) -> Cached[V] | None:
         self.gets += 1
         if self.down:
             raise StoreUnavailableError
-        return self.entries.get(key)
+        if key not in self.entries:
+            return None
+        return Cached(self.entries[key], self.stamps.get(key, self.clock_ms()))
 
-    async def put(self, key: str, value: V, ttl_s: int) -> None:
+    async def put(self, key: str, value: V, fetched_at_ms: int) -> None:
         if self.down:
             raise StoreUnavailableError
-        if key not in self.entries:  # SET NX, like the Redis caches
-            self.entries[key] = value
-            self.ttls[key] = ttl_s
+        stored = self.stamps.get(key)
+        if key in self.entries and (stored is None or stored >= fetched_at_ms):
+            return  # compare-and-set, like the Redis caches
+        self.entries[key] = value
+        self.stamps[key] = fetched_at_ms
 
 
 @dataclass
@@ -98,6 +106,7 @@ def make_authenticator(
     directory: InMemoryKeyDirectory | None = None,
     tenant_cache: InMemoryTenantCache | None = None,
     tenant_directory: InMemoryTenantDirectory | None = None,
+    clock_ms: Callable[[], int] = wall_clock_ms,
 ) -> Authenticator:
     """Knows TEST_KEY for TEST_TENANT_ID (active, default policy) unless given other stores.
     Every tenant named in the key directory gets an active row unless a tenant directory is
@@ -115,4 +124,5 @@ def make_authenticator(
         directory=directory,
         tenant_cache=tenant_cache if tenant_cache is not None else InMemoryTenantCache(),
         tenant_directory=tenant_directory,
+        clock_ms=clock_ms,
     )

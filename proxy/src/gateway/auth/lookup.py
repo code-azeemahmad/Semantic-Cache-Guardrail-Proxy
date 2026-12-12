@@ -6,13 +6,15 @@ tenant state (Redis `tenant:{id}`, Postgres fallback; ADR-009) → suspended? Th
 comes only from the stored key record, never from the request.
 
 Outages (docs/failure-modes.md FM-2, FM-3): cache down → directory only; directory down →
-cached entries only. Anything that cannot be checked is 503 with Retry-After, not 401: a
-valid key must not look invalid because a store is down. Unknown keys are not cached
-(negative caching would let random tokens fill Redis); revocations are. A tenant or policy
+cached entries only, fresh or stale (up to AUTH_CACHE_STALE_S old; OD-11, ADR-017).
+Anything that cannot be checked is 503 with Retry-After, not 401: a valid key must not look
+invalid because a store is down. Unknown keys are not cached (negative caching would let
+random tokens fill Redis); revocations are. A tenant or policy
 row that does not exist fails closed (401), never falls back to code defaults.
 """
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import structlog
@@ -20,13 +22,13 @@ from pydantic import BaseModel, ConfigDict
 
 from gateway.api.errors import AuthenticationError, OverloadedError, TenantSuspendedError
 from gateway.auth.errors import StoreUnavailableError
+from gateway.auth.freshness import DirectoryBackoff
 from gateway.auth.keys import hash_key, is_well_formed
-from gateway.auth.read_through import Cache, Directory, read_through
-from gateway.auth.tenant_state import TENANT_STATE_TTL_S, TenantPolicy, TenantState, tenant_key
+from gateway.auth.read_through import Cache, Directory, read_through, wall_clock_ms
+from gateway.auth.tenant_state import TenantPolicy, TenantState, tenant_key
 
 __all__ = ["StoreUnavailableError"]  # re-exported: older imports use gateway.auth.lookup
 
-KEY_CACHE_TTL_S = 300
 AUTH_UNAVAILABLE_RETRY_AFTER_S = 5
 BEARER_SCHEME = "Bearer "
 
@@ -80,12 +82,16 @@ class Authenticator:
         directory: Directory[KeyRecord],
         tenant_cache: Cache[TenantState],
         tenant_directory: Directory[TenantState],
+        clock_ms: Callable[[], int] = wall_clock_ms,
     ) -> None:
         self._pepper = pepper
         self._cache = cache
         self._directory = directory
         self._tenant_cache = tenant_cache
         self._tenant_directory = tenant_directory
+        self._clock_ms = clock_ms
+        # Both directories are the same Postgres: one failure backs off both lookups.
+        self._backoff = DirectoryBackoff()
 
     async def authenticate(self, authorization: str | None) -> Principal:
         token = _token(authorization)
@@ -96,7 +102,8 @@ class Authenticator:
                 hash_key(token, self._pepper),
                 self._cache,
                 self._directory,
-                ttl_s=KEY_CACHE_TTL_S,
+                clock_ms=self._clock_ms,
+                backoff=self._backoff,
                 store="key",
             )
             if record is None:
@@ -107,7 +114,8 @@ class Authenticator:
                 tenant_key(record.tenant_id),
                 self._tenant_cache,
                 self._tenant_directory,
-                ttl_s=TENANT_STATE_TTL_S,
+                clock_ms=self._clock_ms,
+                backoff=self._backoff,
                 store="tenant",
             )
         except StoreUnavailableError:

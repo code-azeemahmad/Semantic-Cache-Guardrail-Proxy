@@ -18,6 +18,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 
 ### Changed
 - Request bodies over 256 KB are rejected with 413 `request_too_large` before they are parsed, whether the size is declared or streamed.
+- While Postgres is down, API keys and tenants used in the last hour keep working: their Redis entries (fresh for 5 minutes) are served stale instead of expiring into 503 `auth_unavailable` after 5 minutes. Revocations and policy changes still apply on the next request while Postgres is up. The Redis auth entries change format (stamped with their read time, kept 1 h); old entries are re-read once from Postgres after the upgrade (ADR-017).
 - Every admin endpoint answers 503 `overloaded` with `Retry-After: 5` when Postgres is down (some answered 500 before).
 - Grafana's container memory limit is 512 MB (was 256 MB), and neither Grafana nor Prometheus may swap. At 256 MB Grafana thrashed swap and used several CPU cores, which slowed the model on CPU-only hosts.
 - Admin error responses now also carry `Cache-Control: no-store`, like successful ones.

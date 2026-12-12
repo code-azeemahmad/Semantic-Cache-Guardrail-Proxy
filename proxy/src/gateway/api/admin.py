@@ -38,8 +38,9 @@ from gateway.api.errors import (
 from gateway.auth.errors import StoreUnavailableError
 from gateway.auth.key_cache import RedisKeyCache
 from gateway.auth.keys import generate_key
-from gateway.auth.lookup import KEY_CACHE_TTL_S, KeyRecord
-from gateway.auth.tenant_state import TENANT_STATE_TTL_S, tenant_key
+from gateway.auth.lookup import KeyRecord
+from gateway.auth.read_through import wall_clock_ms
+from gateway.auth.tenant_state import tenant_key
 from gateway.auth.tenant_store import PostgresTenantDirectory, RedisTenantCache
 from gateway.config import Settings
 from gateway.db import repo
@@ -184,7 +185,7 @@ async def revoke_key(request: Request, key_id: uuid.UUID) -> KeyOut:
 
 async def _store_revoked(cache: RedisKeyCache, key_hash: str, record: KeyRecord) -> None:
     await _write_cache_or_503(
-        lambda: cache.store_revoked(key_hash, record, KEY_CACHE_TTL_S),
+        lambda: cache.store_revoked(key_hash, record, wall_clock_ms()),
         event="admin_revoke_cache_unavailable",
         log_fields={"key_id": str(record.key_id)},
         message="key revoked in the database but the key cache was not updated; retry: "
@@ -234,7 +235,7 @@ async def _refresh_tenant_cache(
         if state is None:  # policy row gone: drop the entry, the request path fails closed
             await cache.delete(key)
         else:
-            await cache.overwrite(key, state, TENANT_STATE_TTL_S)
+            await cache.overwrite(key, state, wall_clock_ms())
 
     await _write_cache_or_503(
         write,

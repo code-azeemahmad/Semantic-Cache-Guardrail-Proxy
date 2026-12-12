@@ -1,15 +1,14 @@
 """Tenant status and policy as the request path sees them (ADR-009, design step 3).
 
-Cached in Redis `tenant:{tenant_id}` (300 s) and read on every request; admin PATCH/PUT
-overwrite it after the Postgres commit, so changes apply on the next request.
+Cached in Redis `tenant:{tenant_id}` (fresh 300 s, served stale up to 1 h while Postgres is
+down; auth/freshness.py) and read on every request; admin PATCH/PUT overwrite it after the
+Postgres commit, so changes apply on the next request.
 """
 
 import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-TENANT_STATE_TTL_S = 300
 
 
 class TenantPolicy(BaseModel):

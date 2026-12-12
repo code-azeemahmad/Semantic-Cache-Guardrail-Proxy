@@ -6,8 +6,9 @@ import uuid
 import pytest
 
 from gateway.api.errors import AuthenticationError, OverloadedError
+from gateway.auth.freshness import AUTH_CACHE_FRESH_S, AUTH_CACHE_STALE_S
 from gateway.auth.keys import generate_key
-from gateway.auth.lookup import KEY_CACHE_TTL_S, KeyRecord, Principal
+from gateway.auth.lookup import KeyRecord, Principal
 from tests.fakes.auth import (
     DEFAULT_POLICY,
     TEST_ISSUED,
@@ -32,8 +33,8 @@ def stores() -> tuple[InMemoryKeyCache, InMemoryKeyDirectory]:
     return InMemoryKeyCache(), directory
 
 
-async def test_cache_ttl_is_300_seconds() -> None:
-    assert KEY_CACHE_TTL_S == 300
+def test_entries_are_fresh_for_5_minutes_and_kept_for_an_hour() -> None:
+    assert (AUTH_CACHE_FRESH_S, AUTH_CACHE_STALE_S) == (300, 3600)
 
 
 async def test_known_key_resolves_from_directory_and_fills_the_cache() -> None:
@@ -43,7 +44,7 @@ async def test_known_key_resolves_from_directory_and_fills_the_cache() -> None:
 
     assert principal == EXPECTED
     assert cache.entries[TEST_ISSUED.key_hash].tenant_id == TEST_TENANT_ID
-    assert cache.ttls[TEST_ISSUED.key_hash] == 300
+    assert TEST_ISSUED.key_hash in cache.stamps
 
 
 async def test_cache_hit_skips_the_directory() -> None:

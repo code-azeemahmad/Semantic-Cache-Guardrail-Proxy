@@ -304,11 +304,11 @@ async def test_policy_replacement_is_in_the_tenant_cache_at_once(
 
     await http.put(f"/admin/tenants/{a['id']}/policy", json=POLICY, headers=ADMIN)
 
-    cached_a = json.loads(await app.state.redis.get(f"tenant:{a['id']}"))
-    cached_b = json.loads(await app.state.redis.get(f"tenant:{b['id']}"))
+    cached_a = json.loads(await app.state.redis.get(f"tenant:{a['id']}"))["value"]
+    cached_b = json.loads(await app.state.redis.get(f"tenant:{b['id']}"))["value"]
     assert cached_a["policy"] == POLICY and cached_a["status"] == "active"
     assert cached_b["policy"]["rpm"] == 60  # B keeps its own policy
-    assert 295 <= await app.state.redis.ttl(f"tenant:{a['id']}") <= 300
+    assert 3595 <= await app.state.redis.ttl(f"tenant:{a['id']}") <= 3600  # ADR-017
 
 
 async def test_suspend_with_redis_down_is_503_and_retry_succeeds(
@@ -366,6 +366,6 @@ async def test_a_delayed_refresh_cannot_undo_a_later_suspension(
     )
 
     assert (put.status_code, patch.status_code) == (200, 200)
-    cached = json.loads(await app.state.redis.get(f"tenant:{tenant['id']}"))
+    cached = json.loads(await app.state.redis.get(f"tenant:{tenant['id']}"))["value"]
     assert (cached["status"], cached["policy"]) == ("suspended", POLICY)
     assert (await http.get("/v1/models", headers=auth)).status_code == 403

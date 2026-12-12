@@ -84,7 +84,7 @@ async def flush(http: httpx.AsyncClient, tenant_id: str) -> httpx.Response:
 async def cached_state(app: FastAPI, tenant_id: str) -> dict[str, Any]:
     raw = await app.state.redis.get(f"tenant:{tenant_id}")
     assert raw is not None
-    state: dict[str, Any] = json.loads(raw)
+    state: dict[str, Any] = json.loads(raw)["value"]  # inside the stamped envelope
     return state
 
 
@@ -125,7 +125,7 @@ async def test_flush_overwrites_the_tenant_cache_entry_at_once(
 
     after = await cached_state(app, tenant_id)
     assert after == {**before, "cache_ns": 2}  # status and policy unchanged
-    assert 295 <= await app.state.redis.ttl(f"tenant:{tenant_id}") <= 300
+    assert 3595 <= await app.state.redis.ttl(f"tenant:{tenant_id}") <= 3600  # ADR-017
 
 
 async def test_flush_only_ever_increments(engine: AsyncEngine, http: httpx.AsyncClient) -> None:

@@ -8,7 +8,7 @@ import pytest
 from gateway.api.admin_schemas import PolicyIn
 from gateway.api.errors import AuthenticationError, OverloadedError, TenantSuspendedError
 from gateway.auth.lookup import KeyRecord
-from gateway.auth.tenant_state import TENANT_STATE_TTL_S, TenantPolicy, TenantState, tenant_key
+from gateway.auth.tenant_state import TenantPolicy, TenantState, tenant_key
 from gateway.auth.tenant_store import RedisTenantCache
 from gateway.db.models import Policy
 from tests.fakes.auth import (
@@ -43,9 +43,8 @@ def test_policy_fields_match_the_table_and_the_admin_schema() -> None:
     assert set(TenantPolicy.model_fields) == columns == set(PolicyIn.model_fields)
 
 
-def test_cache_key_and_ttl() -> None:
+def test_cache_key() -> None:
     assert tenant_key(TEST_TENANT_ID) == TENANT
-    assert TENANT_STATE_TTL_S == 300
 
 
 async def test_active_tenant_policy_is_on_the_principal_and_cached() -> None:
@@ -57,7 +56,7 @@ async def test_active_tenant_policy_is_on_the_principal_and_cached() -> None:
         assert (principal.tenant_id, principal.key_id) == (TEST_TENANT_ID, TEST_KEY_ID)
         assert principal.policy == DEFAULT_POLICY
     assert directory.finds == 1
-    assert cache.entries[TENANT] == ACTIVE and cache.ttls[TENANT] == 300
+    assert cache.entries[TENANT] == ACTIVE and TENANT in cache.stamps
 
 
 async def test_suspended_tenant_is_403() -> None:
@@ -156,11 +155,12 @@ async def test_principal_carries_the_tenant_cache_namespace() -> None:
     assert principal.cache_ns == 7
 
 
-async def test_an_old_redis_entry_without_cache_ns_is_deleted_and_reread() -> None:
+async def test_an_old_redis_entry_is_deleted_and_reread() -> None:
+    """Pre-ADR-017 entries are a bare model without cache_ns: not an envelope, so a miss."""
     server = fakeredis.FakeServer()
     redis = fakeredis.FakeAsyncRedis(server=server, decode_responses=True)
     old = ACTIVE.model_dump(mode="json", exclude={"cache_ns"})
-    await redis.set(f"tenant:{TEST_TENANT_ID}", json.dumps(old), ex=TENANT_STATE_TTL_S)
+    await redis.set(f"tenant:{TEST_TENANT_ID}", json.dumps(old), ex=300)
     directory = InMemoryTenantDirectory()
     directory.add(TEST_TENANT_ID, ACTIVE.model_copy(update={"cache_ns": 5}))
 
@@ -170,5 +170,5 @@ async def test_an_old_redis_entry_without_cache_ns_is_deleted_and_reread() -> No
 
     assert principal.cache_ns == 5
     assert directory.finds == 1
-    rewritten = TenantState.model_validate_json(await redis.get(f"tenant:{TEST_TENANT_ID}"))
-    assert rewritten.cache_ns == 5
+    envelope = json.loads(await redis.get(f"tenant:{TEST_TENANT_ID}"))
+    assert TenantState.model_validate(envelope["value"]).cache_ns == 5

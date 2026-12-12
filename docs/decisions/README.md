@@ -21,6 +21,7 @@ Architecture Decision Records (half a page each) and the open decisions that nee
 | [ADR-013](ADR-013-per-tenant-pii-queue-share.md) | Give each tenant at most half the PII scan queue | Accepted |
 | [ADR-014](ADR-014-cache-key-nfc-all-messages.md) | Cache keys use NFC and hash every message with its role | Accepted |
 | [ADR-015](ADR-015-l2-budget-startup-and-ner.md) | The L2 verifier gets its own deadline; L2 starts off on failure; NER from a second SPACY_MODEL copy | Accepted |
+| [ADR-017](ADR-017-auth-cache-serve-stale.md) | Auth cache serves stale entries while Postgres is down | Accepted |
 
 Other choices fixed by the plan and documented in place rather than as ADRs: model assignments ([tech-stack.md](../tech-stack.md)), cache key includes sampling parameters ([design.md §4](../design.md#4-cache-keys)), Cloudflare Tunnel for edge/TLS ([deployment.md](../deployment.md)), Grafana before a custom UI ([roadmap.md](../roadmap.md)). Promote any of them to an ADR if it is ever challenged.
 
@@ -40,4 +41,11 @@ Each has a working assumption so work is not blocked. Answering one may change t
 | OD-8 | Alert channel: email or Discord webhook? | Discord webhook (implemented in T7.5 as the provisioned contact point; switching to email means an SMTP block and a new contact point) | deployment, runbook, design §9 |
 | OD-9 | Where do nightly backups go (same disk is not a real backup)? | Separate Windows drive or cloud folder, path TBD | runbook |
 | OD-10 | Repository license (public repo)? | MIT | README |
-| OD-11 | Auth cache during a Postgres outage (raised in T7.8): key and tenant entries expire 300 s after fill even while in use, so every key gets 503 within 5 minutes of an outage. Sliding TTL, serve-stale only while Postgres is down, or keep? | Keep the fixed TTL (it bounds a stale record if a revocation's Redis overwrite fails, FM-2b); outage tolerance documented as under 5 minutes | failure-modes FM-3, runbook section 4, database.md, ADR on auth caching |
+
+## Decided
+
+Open decisions the owner has answered, with where the answer now lives.
+
+| # | Question | Decision | Recorded in |
+| --- | --- | --- | --- |
+| OD-11 | Auth cache during a Postgres outage (raised in T7.8): entries expired 300 s after fill even while in use, so every key got 503 within 5 minutes of an outage | Serve stale while Postgres is down (owner, 2026-12-12): fresh 300 s, kept 1 h, compare-and-set write-back | [ADR-017](ADR-017-auth-cache-serve-stale.md), failure-modes FM-3, database.md, runbook section 4 |
