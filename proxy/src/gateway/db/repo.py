@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -208,3 +208,16 @@ async def insert_request_rows(session: AsyncSession, rows: Sequence[RequestRow])
         return
     statement = pg_insert(RequestLog).on_conflict_do_nothing(index_elements=["request_id"])
     await session.execute(statement, [row.as_insert() for row in rows])
+
+
+async def prune_requests_batch(session: AsyncSession, cutoff: datetime, limit: int) -> int:
+    """Delete up to `limit` request-log rows created before `cutoff` (uses
+    `ix_requests_created_at`); returns how many. The caller commits each batch, so a long
+    prune never holds one big transaction or lock."""
+    if cutoff.tzinfo is None or limit < 1:
+        raise ValueError("cutoff must be timezone-aware and limit positive")
+    oldest = (
+        select(RequestLog.id).where(RequestLog.created_at < cutoff).limit(limit).scalar_subquery()
+    )
+    result = await session.execute(delete(RequestLog).where(RequestLog.id.in_(oldest)))
+    return int(result.rowcount or 0)  # type: ignore[attr-defined]

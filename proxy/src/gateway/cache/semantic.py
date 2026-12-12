@@ -341,6 +341,29 @@ class SemanticCache:
             raise SemanticCacheUnavailableError("upsert")
         return pid
 
+    async def delete_expired(self, *, now: int) -> int:
+        """Scheduler cleanup (T7.3): delete every point with `expires_at <= now`, across all
+        tenants. The one tenant-less write security.md allows: it filters on `expires_at`
+        alone and takes no caller input but the time. Searches already ignore expired points,
+        so this only frees space; it never replaces the retrieval-time check. Returns the
+        number of points that matched just before the delete (approximate under writes)."""
+        _check_time(now)
+        expired = models.Filter(
+            must=[models.FieldCondition(key="expires_at", range=models.Range(lte=now))]
+        )
+        failure = False
+        try:
+            matched = (await self._client.count(COLLECTION, count_filter=expired, exact=True)).count
+            if matched:
+                await self._client.delete(
+                    COLLECTION, points_selector=models.FilterSelector(filter=expired), wait=True
+                )
+        except _QDRANT_ERRORS:
+            failure = True
+        if failure:
+            raise SemanticCacheUnavailableError("delete_expired")
+        return matched
+
     async def record_hit(
         self, tenant_id: uuid.UUID, ns: int, candidate_id: uuid.UUID, hit_count: int
     ) -> None:

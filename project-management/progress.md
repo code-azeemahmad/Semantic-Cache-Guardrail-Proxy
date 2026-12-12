@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 7: Observability |
-| Next task | T7.3 `scheduler/run.py`: expired Qdrant points every 15 min; daily prune > 30 days |
+| Next task | T7.4 `compose.observability.yaml`, Prometheus 5 s scrape, provisioned Grafana dashboard |
 | Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
 | Blockers | Owner's ADR superseding ADR-002; memory: the model working set leaves ~460 MiB in WSL, before Phase 2 adds Postgres and Redis; `make` not on the Claude Code shell's PATH |
 | Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
@@ -23,7 +23,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
-| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.2 done |
+| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.3 done |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
@@ -57,6 +57,14 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Phase 5 exit, whole gateway, real nomic-embed-text, threshold 0.90, verifier off | paraphrases 12/20 HIT-L2; near-misses 0/46 served A's answer; 30 vs 60 days MISS | near-miss wrong hits <= 2% (0/46) | T5.7 |
 
 ## Log
+
+### 2026-12-12 (T7.3, scheduler)
+- `scheduler/run.py`: `Job(name, interval_s, action, timeout_s=300)`, `run_jobs(jobs, stop)` (each job once at start, then every interval; failures and timeouts logged by class and retried next interval; stop cancels a running job), `main()` (settings, logging, engine, `SemanticCache.from_url`, SIGTERM/SIGINT → stop, closes both). Jobs: `expire_semantic` every 15 min (`SemanticCache.delete_expired(now)`: count then filter delete on `expires_at <= now`, the tenant-less write security.md allows, fixed-text `SemanticCacheUnavailableError`), `prune_request_log` daily (`repo.prune_requests_batch`, 5,000 rows per DELETE by id, one transaction each, cutoff now − 30 days). Log fields `job` (fixed label) added to SAFE_FIELDS.
+- Not done here: a `scheduler` Compose service. The proxy itself is not in `deploy/compose.yaml` yet (Phase 10, per the compose file); the scheduler service goes in with it (same image, command `python -m gateway.scheduler.run`, needs `DATABASE_URL` and `QDRANT_URL`).
+- Tests: `test_semantic.py` +4 (expired points of every tenant deleted, live kept, nothing-to-delete, bad time, unreachable → fixed-text error), `tests/unit/scheduler/test_run.py` (6), integration `test_scheduler.py` (3: prune 12 old rows in 3 batches keeping 29-day-old ones; real Qdrant expiry across two tenants; real `main` runs and stops on SIGTERM). Unit 1837 green; ruff, mypy --strict clean.
+- Measured: a 5,000-row prune DELETE on Postgres 16 (testcontainers, 20,000 old rows) took 64 / 45 / 38 / 35 ms per batch.
+- Reviews: tenant isolation PASS (applied: 60 s grace on the expiry time against clock skew, a test that a point expiring 1 s after the cutoff survives, `prune_requests_batch` rejects a naive cutoff or a non-positive limit); docs sync (applied: FM-15 scheduler row, `scheduler_started`/`stopped` documented, security.md wording on the validated time, Compose service marked Phase 10, folder-structure, scheduler constants noted as fixed; its stray-docstring finding was wrong, run.py has one docstring).
+- Reliability review PASS with findings. Applied: a prune run stops between batches after a 240 s budget (inside the 300 s job timeout, so a large first backlog is never cancelled mid-run and lost) and returns `JobResult(count, more=True)`, and the job runs again in 60 s until the backlog is gone; 0.2 s pause between batches; a failed job retries after 60 s, doubling per failure in a row up to its interval (pure `next_delay`; before, a store not ready at start waited a full day for the prune); `scheduler_job_done` logs `more` (added to SAFE_FIELDS). Tests: unit `test_run.py` 9, integration `test_scheduler.py` 4 (new: budget stop reports 5 rows + `more`, then 7; the SIGTERM test now checks both jobs logged `scheduler_job_done`). Not applied: the Qdrant delete keeps `wait=True` (a slow delete past the timeout logs a failure though it may still finish server-side; harmless, it is idempotent).
 
 ### 2026-12-12 (T7.2, request log)
 - Owner decisions: migration 0003 (`cache_status` nullable; outcomes `invalid_request` and `error`) so every authenticated chat request gets an honest row; T7.2 includes the wiring, not only the writer.

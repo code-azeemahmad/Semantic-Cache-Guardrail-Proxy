@@ -72,7 +72,7 @@ One row per tenant (PK/FK `tenant_id`, ON DELETE CASCADE). All defaults are serv
 
 No foreign keys: the append-only log outlives the tenants and keys it names. One row per authenticated chat request, written by `db/log_writer.py` (`repo.insert_request_rows`, which skips a request ID already stored). Migration 0003's downgrade deletes rows the 0001 schema cannot hold (null `cache_status`, the two new outcomes). CHECK constraints on `cache_status` and `outcome` (value sets above); `guardrail_flags` defaults to `{}` and must be a JSON object (CHECK).
 
-Indexes: `(tenant_id, created_at DESC)` for the log view; `(created_at)` for pruning; partial `(tenant_id, created_at) WHERE outcome <> 'ok'`. The scheduler deletes rows older than 30 days.
+Indexes: `(tenant_id, created_at DESC)` for the log view; `(created_at)` for pruning; partial `(tenant_id, created_at) WHERE outcome <> 'ok'`. The scheduler deletes rows older than 30 days, daily, 5,000 per DELETE (one transaction each).
 
 ### Migrations (Alembic)
 

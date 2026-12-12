@@ -64,7 +64,9 @@ SAFE_FIELDS = frozenset(
         "attempt",
         "breaker_state",
         "dropped_fields",
-        "count",  # request_log_dropped: an int
+        "count",  # request_log_dropped, scheduler_job_done: an int
+        "job",  # scheduler job name: a fixed label
+        "more",  # scheduler_job_done: bool, work left
     }
 )
 SAFE_EVENT = re.compile(r"[a-z][a-z0-9_.]*")

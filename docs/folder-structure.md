@@ -30,7 +30,7 @@ semantic-gateway/                 # repo root (any Linux-filesystem path in WSL2
       providers/                # [1] base, ollama, models; [5] embeddings; [6] breaker, router, concurrency
       metrics/                  # [7] prom.py (metric definitions and helpers), __init__.py
       db/                       # [2] models, session, repo; [7] request_row (log row, facts), log_writer
-      scheduler/run.py          # [7]
+      scheduler/                # [7] run.py (jobs and loop), __init__.py
     tests/
       unit/                     # pure logic
       integration/              # testcontainers + mock Ollama

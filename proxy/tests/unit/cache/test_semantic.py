@@ -643,3 +643,37 @@ async def test_record_hit_failure_is_unavailable_and_unchained(
     with pytest.raises(SemanticCacheUnavailableError) as info:
         await cache.record_hit(TENANT_A, 1, uuid.uuid4(), 0)
     assert info.value.__context__ is None
+
+
+async def test_delete_expired_removes_only_expired_points_of_every_tenant(
+    cache: SemanticCache, client: AsyncQdrantClient
+) -> None:
+    await put(cache, TENANT_A, n=1, now=NOW, ttl_s=10)  # expires at NOW + 10
+    await put(cache, TENANT_B, n=2, now=NOW, ttl_s=10)
+    await put(cache, TENANT_A, n=3, now=NOW, ttl_s=1000)  # still live
+    await put(cache, TENANT_B, n=4, now=NOW, ttl_s=11)  # one second from the edge: kept
+
+    deleted = await cache.delete_expired(now=NOW + 10)  # expires_at <= now is expired
+
+    assert deleted == 2
+    assert (await client.count(COLLECTION, exact=True)).count == 2
+    assert len(await find(cache, now=NOW + 10)) == 1  # the live tenant-A entry
+
+
+async def test_delete_expired_with_nothing_expired_deletes_nothing(cache: SemanticCache) -> None:
+    await put(cache, now=NOW, ttl_s=TTL)
+    assert await cache.delete_expired(now=NOW) == 0
+
+
+async def test_delete_expired_rejects_a_bad_time(cache: SemanticCache) -> None:
+    with pytest.raises(ValueError, match="now"):
+        await cache.delete_expired(now=-1)
+
+
+async def test_delete_expired_failure_is_unavailable_with_fixed_text() -> None:
+    broken = AsyncQdrantClient(url="http://127.0.0.1:1", timeout=1, check_compatibility=False)
+    cache = SemanticCache(broken, dim=DIM)
+    with pytest.raises(SemanticCacheUnavailableError) as exc:
+        await cache.delete_expired(now=NOW)
+    assert exc.value.__cause__ is None
+    await broken.close()
