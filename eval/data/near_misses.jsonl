@@ -148,3 +148,33 @@
 {"a": "Convert 3 cups to milliliters", "b": "Convert 3 milliliters to cups", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
 {"a": "Is a debit the same as a credit to the seller?", "b": "Is a credit the same as a debit to the seller?", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
 {"a": "Can I move files from Drive to my laptop?", "b": "Can I move files from my laptop to Drive?", "label": "different", "category": "direction", "source": "T8.1 hand-written"}
+{"a": "Is it legal to park here overnight?", "b": "Is it illegal to park here overnight?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Why is my order complete?", "b": "Why is my order incomplete?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Is the photo ID required to vote?", "b": "Is the photo ID not required to vote?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Are the instructions clear?", "b": "Are the instructions unclear?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "How do I connect the printer?", "b": "How do I disconnect the printer?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Is the tap water drinkable here?", "b": "Is the tap water undrinkable here?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Is the device secure?", "b": "Is the device insecure?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Why was my payment approved?", "b": "Why was my payment rejected?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Does the gym permit guests?", "b": "Does the gym prohibit guests?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Is the claim true?", "b": "Is the claim false?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Which apps are trusted on my phone?", "b": "Which apps are untrusted on my phone?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "How do I lock the screen?", "b": "How do I unlock the screen?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Did the upload succeed?", "b": "Did the upload fail?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Is the mushroom edible?", "b": "Is the mushroom inedible?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Does the price include tax?", "b": "Does the price exclude tax?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "How do I follow this account?", "b": "How do I unfollow this account?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Is this behaviour normal for a puppy?", "b": "Is this behaviour abnormal for a puppy?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "Is the store accessible by wheelchair?", "b": "Is the store inaccessible by wheelchair?", "label": "different", "category": "negation", "source": "T8.2 held-out"}
+{"a": "How do I raise the volume?", "b": "How do I reduce the volume?", "label": "different", "category": "comparison", "source": "T8.2 held-out"}
+{"a": "Is the coffee hot?", "b": "Is the coffee cold?", "label": "different", "category": "comparison", "source": "T8.2 held-out"}
+{"a": "Is the flight long?", "b": "Is the flight short?", "label": "different", "category": "comparison", "source": "T8.2 held-out"}
+{"a": "Is this neighbourhood expensive?", "b": "Is this neighbourhood cheap?", "label": "different", "category": "comparison", "source": "T8.2 held-out"}
+{"a": "Why is my laptop fast?", "b": "Why is my laptop slow?", "label": "different", "category": "comparison", "source": "T8.2 held-out"}
+{"a": "Can I arrive early for the tour?", "b": "Can I arrive late for the tour?", "label": "different", "category": "time", "source": "T8.2 held-out"}
+{"a": "What is on in the morning?", "b": "What is on in the evening?", "label": "different", "category": "time", "source": "T8.2 held-out"}
+{"a": "How do I import contacts?", "b": "How do I export contacts?", "label": "different", "category": "direction", "source": "T8.2 held-out"}
+{"a": "How do I buy shares?", "b": "How do I sell shares?", "label": "different", "category": "direction", "source": "T8.2 held-out"}
+{"a": "How do I upload photos?", "b": "How do I download photos?", "label": "different", "category": "direction", "source": "T8.2 held-out"}
+{"a": "What is the weather in Lisbon?", "b": "What is the weather in Porto?", "label": "different", "category": "entities", "source": "T8.2 held-out"}
+{"a": "Does the box hold six bottles?", "b": "Does the box hold nine bottles?", "label": "different", "category": "numbers", "source": "T8.2 held-out"}

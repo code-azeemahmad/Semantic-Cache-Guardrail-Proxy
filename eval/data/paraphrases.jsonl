@@ -48,3 +48,15 @@
 {"a": "What is 15 percent of 200?", "b": "What is 15% of 200?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
 {"a": "How do I print a document from my phone?", "b": "How can I print a document from my phone?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
 {"a": "Can I pay in installments?", "b": "Is it possible to pay in installments?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I unsubscribe from the newsletter?", "b": "How can I unsubscribe from your newsletter?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Is it unsafe to swim after eating?", "b": "Is it dangerous to swim after eating?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "How do I install the update?", "b": "How can I install the update?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Why was my card declined?", "b": "Why did my card get declined?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Is the museum open late on Fridays?", "b": "Does the museum stay open late on Fridays?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "How do I discover new music?", "b": "How can I find new music?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Can I include a gift message?", "b": "Is it possible to include a gift message?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "What is an index fund?", "b": "What's an index fund?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Do I need to insure my bike?", "b": "Should I insure my bike?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "How do I disable notifications?", "b": "How can I turn off notifications?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Is coffee bad for you?", "b": "Is coffee unhealthy?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "How do I undo a sent email?", "b": "How can I undo sending an email?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}

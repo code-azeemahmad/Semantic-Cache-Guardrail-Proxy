@@ -3,22 +3,22 @@
     "near_misses.jsonl": {
       "categories": {
         "arithmetic": 15,
-        "comparison": 21,
-        "direction": 11,
-        "entities": 26,
-        "negation": 25,
-        "numbers": 32,
-        "time": 20
+        "comparison": 26,
+        "direction": 14,
+        "entities": 27,
+        "negation": 43,
+        "numbers": 33,
+        "time": 22
       },
-      "rows": 150,
-      "sha256": "d6c29303fe669f4d28a23313cc815b378e2083728480f4951eaefa499caaf937"
+      "rows": 180,
+      "sha256": "cd97493dc749430ffda4605d7ab7c129333b4063cb55ecf15124c8d372bb6a9a"
     },
     "paraphrases.jsonl": {
       "categories": {
-        "paraphrase": 50
+        "paraphrase": 62
       },
-      "rows": 50,
-      "sha256": "786e12528b376d45914a3f4090d178364b682dfb605bc93ed907c81cb9cb9fd4"
+      "rows": 62,
+      "sha256": "6436ecae47169980c4a116a6ef50c7d05abc137e662222916b19d72489bfdce5"
     },
     "qqp_duplicates.jsonl": {
       "categories": {
