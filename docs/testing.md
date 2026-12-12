@@ -53,7 +53,7 @@ Built in Phase 1. Supports scripted chunks, per-chunk delays, error injection (5
 | 4 | Second identical request `HIT-L1` p95 < 15 ms (gateway as its own process, Redis reached directly; judged on the median p95 of 5 runs and recorded in progress.md, the test asserts only a 50 ms regression ceiling); whitespace variants match; different `max_tokens` or system prompt does not; interrupted mock stream never cached; replay parses in SDK (`tests/integration/test_phase4_exit.py`) |
 | 5 | Paraphrases hit, near-misses miss (40 mismatch unit cases); tenant B MISS on A's prompt (L1 and L2); 1-second TTL entry never returned; stopped Qdrant still 200 |
 | 6 | Every breaker transition unit-tested; mock primary 500 → fallback → back after cooldown; 30 concurrent with limits 1/16 → 17 served, 13 quickly rejected; real Ollama with nonexistent primary name routes to qwen2.5:0.5b (`ollama stop` is not a valid test) |
-| 7 | 5-min `steady.js`: consistent numbers in Grafana and `/admin/stats`; killed Postgres does not slow requests |
+| 7 | 5-min `steady.js`: consistent numbers in Grafana and `/admin/stats`; killed Postgres does not slow requests (auth keeps working only until each key's cache entry expires, at most 5 min; FM-3) |
 | 8 | Near-miss wrong-hit ≤ 2% at chosen threshold; hit rate stated; sweep reproduces with same seed |
 | 9 | All ten acceptance tests pass |
 | 11 | Playground reproduces eval verdicts for 10 sample pairs |

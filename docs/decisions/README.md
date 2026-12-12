@@ -40,3 +40,4 @@ Each has a working assumption so work is not blocked. Answering one may change t
 | OD-8 | Alert channel: email or Discord webhook? | Discord webhook (implemented in T7.5 as the provisioned contact point; switching to email means an SMTP block and a new contact point) | deployment, runbook, design §9 |
 | OD-9 | Where do nightly backups go (same disk is not a real backup)? | Separate Windows drive or cloud folder, path TBD | runbook |
 | OD-10 | Repository license (public repo)? | MIT | README |
+| OD-11 | Auth cache during a Postgres outage (raised in T7.8): key and tenant entries expire 300 s after fill even while in use, so every key gets 503 within 5 minutes of an outage. Sliding TTL, serve-stale only while Postgres is down, or keep? | Keep the fixed TTL (it bounds a stale record if a revocation's Redis overwrite fails, FM-2b); outage tolerance documented as under 5 minutes | failure-modes FM-3, runbook section 4, database.md, ADR on auth caching |

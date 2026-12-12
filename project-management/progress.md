@@ -6,11 +6,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 7: Observability |
-| Next task | T7.8 **(exit)** 5-min steady run consistent in Grafana and stats; killed Postgres does not slow requests |
+| Current phase | Phase 8: Evaluation |
+| Next task | T8.1 `eval/build_dataset.py` |
 | Last release | v0.1.0 (2026-12-11, annotated tag, local only: not pushed, `main` not merged) |
 | Blockers | Owner's ADR superseding ADR-002; `make` not installed in the WSL distro (Claude Code ran the targets' commands directly). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
-| Open decisions | OD-1 … OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests? |
+| Open decisions | OD-1 … OD-11 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); owner, raised in T3.8: the documented 256 KB body cap (413) is not enforced (task or mark planned?); a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); raised in T4.2: unset `temperature` is cache-ineligible (shipped in T4.4 as the safe default; reversible), or should the gateway pin one for cacheable requests?; raised in T7.8: OD-11, auth cache entries expire 300 s after fill even while in use, so a Postgres outage turns into 503s for every key within 5 minutes |
 
 ## Phase tracker
 
@@ -23,7 +23,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 4 L1 cache | Exit passed | 2026-12-10 | 2026-12-11 | HIT-L1 p95 median 12.3 ms JSON / 14.0 ms SSE (Redis direct; ~22 ms through Docker's port proxy); ADR-014 |
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
-| 7 Observability | In progress | 2026-12-11 | | T7.1–T7.7 done |
+| 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min); Grafana memory fixed |
 | 8 Evaluation | Not started | | | |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
@@ -58,8 +58,19 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | `steady.js` 5 VUs × 5 min, real gemma2:2b + nomic + spaCy guardrails, MAX_INFLIGHT 1 (i7-1355U / WSL ~5.8 GiB, swappiness 10), `THINK_S` 15, warm hot set | 91 requests, 0 shed, checks 100%; hit rate 0.637; HIT-L1 p50 25 / p95 57 ms; MISS p50 4.1 / p95 6.9 s; `/admin/stats` for the window: 103 = 91 + 12 warm-up, 58 L1 / 45 miss, exactly k6 + warm-up; available memory ≥ 1,047 MB throughout (5 s samples) | thresholds pass | T7.7 |
 | 2026-12-12 | Resident memory, whole stack (RSS) | gemma2:2b runner ~2.0 GB (4096 ctx), nomic ~0.4 GB, gateway ~0.65 GB, Redis + Postgres + Qdrant ~0.15 GB | fits VM | T7.7 |
 | 2026-12-12 | gemma2:2b decode, same prompt, back to back (CPU) | 8–15 tok/s once warm; first call after idle down to 1.3 tok/s while swapped (swappiness 60) | | T7.7 |
+| 2026-12-12 | Phase 7 exit run A (`steady.js` 5 min, observability on): k6 / `/admin/stats` / Prometheus counters / Grafana range stats | requests 90 + 12 warm-up = 102 / 102 / 102 / 97.0; L1 58 / 58 / 58; misses incl. 3 shed 44 / 44 / 44; hit rate 0.569 (stats) vs 0.563 (Grafana); 5xx 2.9% vs 2.1%. Grafana is lower by each series' first sample (`increase()` cannot count a series' first value). L1 p50 21 ms (k6) / 18.5 ms (stats). k6's own thresholds failed (3 shed, one 76 s miss: host stalls) | consistent | T7.8 |
+| 2026-12-12 | Phase 7 exit run B: Postgres SIGKILLed at +150 s for 94 s; L1 hit p50 / p95 before, down, after | 98 / 2,582 ms (12), 72 / 844 ms (9), 34 / 488 ms (15); no auth or Postgres errors; `/admin/stats` 85 = k6 73 + 12 warm-up, Prometheus 85: 0 rows lost | not slower | T7.8 |
+| 2026-12-12 | Grafana 13.4.0 at `mem_limit` 256m vs 512m (no swap) | 256m: at limit, ~240 MB swapped, 2M reclaim events, 100–360% CPU used while idle; 512m: ~250 MB anon + page cache, 3–25% CPU idle | | T7.8 |
+| 2026-12-12 | First gemma2 request after a few idle minutes, VM at ~5.8 of 7.5 GB host | 0.1–1.6 tok/s, 20–70 s (Windows pages out idle VM memory; `VmSwap` 0 inside Linux); full speed after 1–4 requests | | T7.8 |
 
 ## Log
+
+### 2026-12-12 (T7.8, Phase 7 exit)
+- **Exit passed** on its two criteria, with the numbers in the measurements table. (1) Consistency: one 5-minute `steady.js` run with Prometheus and Grafana up. k6 (plus its 12 warm-up requests), `/admin/stats` and the Prometheus counters agree exactly (102 requests, 58 L1, 44 misses, 3 shed). Grafana's range stats, queried through Grafana's own API with the dashboard's expressions, read 97.0 requests, hit rate 0.563 and 5xx 2.1%, because `increase()` drops each label series' first value; the gateway restarts per run, so every series is new. (2) Postgres killed for 94 s mid-run: L1 hits were not slower while it was down, there were no auth or Postgres errors, and the request log buffered and wrote every row afterwards (85 = 85).
+- Limit found (owner decision): a hits-only run whose key cache entry expired during a 98 s outage got 6 × 503 `auth_unavailable`. Key and tenant cache entries live 300 s from fill and a hit does not extend them, so a Postgres outage is invisible for at most 5 minutes per key, often less. FM-3 and the runbook now say so. A sliding TTL or stale-while-down would change revocation safety, so it was not changed here (open decisions).
+- Fixed: Grafana's `mem_limit` 256m → 512m, and `memswap_limit` = `mem_limit` for Grafana and Prometheus (`deploy/compose.observability.yaml`). At 256m Grafana sat at its cap with ~240 MB swapped and used 1–3.6 CPUs reclaiming. That starved the CPU-only model: warm-up requests took 27–100 s, timed out, and fell back to a model whose cold load the gateway then cancelled (FM-16). Tests: `test_containers_cannot_swap_beyond_their_memory_limit`, `test_grafana_has_room_for_its_working_set`.
+- Host limits recorded in dev-environment.md section 6: with every model loaded plus observability, the stack does not fit (loading the fallback pushed 319 MB of gemma2 into swap). And with ~5.8 of 7.5 GB given to WSL, Windows pages out idle VM memory: the first model request after a few idle minutes ran at 0.1–1.6 tokens/s. The measured runs therefore loaded only the primary and embedding models, and warmed them directly in Ollama right before k6. Even so, host stalls failed k6's own latency and shed thresholds in the exit runs, though T7.7 passed them with the same settings: on this laptop those thresholds are best-effort.
+- Not run: a Grafana screenshot (no browser here); the dashboard queries were checked through Grafana's query API instead.
 
 ### 2026-12-12 (T7.7, steady-load script)
 - `loadtest/steady.js` (k6): 5 VUs × 5 min, 60% of requests from 12 hot one-sentence prompts, 40% never-repeated prompts (40 topics × 12 phrasings), 30% streamed, `temperature` 0, `max_tokens` 48. Each VU pauses `THINK_S` 15 s ±25% and staggers its first request. `setup()` optionally flushes the tenant's cache, checks `/v1/models`, and warms the 12 hot prompts. Custom metrics by `X-Cache`, thresholds (checks > 99%, failed < 1%, shed < 1%, HIT-L1 p95 < 250 ms, MISS p95 < 30 s), a compact summary and `loadtest/results/steady-summary.json` (git-ignored). `make load-steady` runs it in `grafana/k6:2.4.0` on the host network; settings by environment name only.

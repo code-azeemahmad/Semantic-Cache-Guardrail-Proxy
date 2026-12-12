@@ -57,7 +57,11 @@ The WSL2 VM is capped by `%UserProfile%\.wslconfig`. The Windows default (half t
 
 Also set `vm.swappiness=10` (`sudo sysctl vm.swappiness=10`, persisted in `/etc/sysctl.d/99-swappiness.conf`). At the default 60, with 1–2 GB still free, the kernel swapped out ~490 MB of the idle gateway between bursts: every PII scan and L2 lookup then paged in from swap, timed out (guardrail fails closed, L2 skipped), and the slow requests opened the primary's breaker. Check with `grep VmSwap /proc/$(pgrep -f 'uvicorn gateway')/status` (expect ~0).
 
-Starting container limits: Redis 600 MB, Qdrant 1 GB, Postgres 512 MB, proxy 1.5 GB.
+Windows pages out the VM itself: with ~5.8 GiB of the 7.5 GB host given to WSL2, the VM's idle memory (the model weights, after a few minutes without requests) goes to the Windows page file, invisible inside Linux (`VmSwap` 0). The first request after such a gap ran at 0.1–1.6 tokens/s and took 20–70 s, past the gateway's 20 s first-token limit (T7.8). Under steady traffic the model stays fast. Before a measured run, load the models directly in Ollama right before it starts, and repeat until a 48-token answer runs at full speed (~12 tokens/s).
+
+Container limits: Redis 600 MB, Qdrant 1 GB, Postgres 512 MB, proxy 1.5 GB; Prometheus 256 MB and Grafana 512 MB (T7.8), both with `memswap_limit` equal to `mem_limit`, so they cannot swap. At 256 MB Grafana 13 sat at its limit with ~240 MB in swap and used 1–3.6 CPUs reclaiming memory, which slowed the CPU-only model until requests timed out. Measured under 512 MB: ~250 MB of its own memory plus page cache, 3–25% CPU idle.
+
+Whole dev stack with observability (T7.8): gemma2:2b ~2.0 GB, nomic ~0.3–0.4 GB, gateway ~0.7 GB, Grafana up to 0.5 GB, Prometheus ~0.1 GB, stores ~0.15 GB, editor and agent tooling ~0.7 GB. Loading the fallback (~0.5 GB) on top pushed 319 MB of gemma2's weights into swap (6.7 tokens/s). On this laptop, run measured load tests with only the primary and embedding models loaded.
 
 ## 7. Environment variables
 

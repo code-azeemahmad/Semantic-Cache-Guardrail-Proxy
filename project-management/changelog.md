@@ -17,6 +17,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - `GET /admin/stats`: for a time window (default the last 24 hours, at most 30 days) and optionally one tenant: requests by outcome and cache status, cache hit rate overall and by layer, p50/p95 latency by cache status, guardrail findings by category and action, and token totals.
 
 ### Changed
+- Grafana's container memory limit is 512 MB (was 256 MB), and neither Grafana nor Prometheus may swap. At 256 MB Grafana thrashed swap and used several CPU cores, which slowed the model on CPU-only hosts.
 - Admin error responses now also carry `Cache-Control: no-store`, like successful ones.
 - Database migration 0003: `requests.cache_status` may be null, and `outcome` adds `invalid_request` and `error`.
 

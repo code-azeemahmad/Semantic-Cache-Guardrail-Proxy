@@ -178,6 +178,24 @@ def test_images_are_pinned_and_nothing_is_published_beyond_loopback(service: str
     assert "mem_limit" in spec
 
 
+@pytest.mark.parametrize("service", ["prometheus", "grafana"])
+def test_containers_cannot_swap_beyond_their_memory_limit(service: str) -> None:
+    # T7.8: Grafana pinned at a 256m limit with swap allowed thrashed (~240 MB swapped, 1-3.6
+    # CPUs reclaiming) and starved the CPU-only model. No swap: a container at its limit reclaims
+    # cache or is OOM-killed and restarted, visibly.
+    spec = load_yaml(COMPOSE)["services"][service]
+
+    assert spec["memswap_limit"] == spec["mem_limit"]
+
+
+def test_grafana_has_room_for_its_working_set() -> None:
+    # Measured in T7.8: Grafana 13 keeps ~250 MB of its own (anon) memory; 256m left no room.
+    limit = load_yaml(COMPOSE)["services"]["grafana"]["mem_limit"]
+
+    assert re.fullmatch(r"\d+m", limit), limit
+    assert int(limit[:-1]) >= 512
+
+
 def test_both_services_listen_on_loopback_only() -> None:
     services = load_yaml(COMPOSE)["services"]
 

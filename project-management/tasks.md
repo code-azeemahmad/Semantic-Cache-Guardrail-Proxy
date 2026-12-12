@@ -94,7 +94,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 - [x] T7.5 Grafana alerts (breaker, 5xx, queue, Redis degraded)
 - [x] T7.6 `/admin/requests` (keyset, max 200), `/admin/stats`
 - [x] T7.7 `loadtest/steady.js`
-- [ ] T7.8 **(exit)** 5-min steady run consistent in Grafana and stats; killed Postgres does not slow requests
+- [x] T7.8 **(exit)** 5-min steady run consistent in Grafana and stats; killed Postgres does not slow requests
 
 ## Phase 8: Evaluation harness (1.5 d)
 
