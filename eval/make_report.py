@@ -22,7 +22,7 @@ from build_dataset import DATA, MANIFEST, read_jsonl
 REPORT: Final = Path(__file__).resolve().parent / "report"
 NEAR_MISS_LIMIT: Final = 0.02
 DEFAULT_THRESHOLD: Final = (
-    0.90  # the provisional default (ADR-007) the report compares with
+    0.90  # the adopted default (ADR-007) the report compares with
 )
 # Chart colors: categorical slots 1-4 of the dataviz reference palette (validated, light);
 # text inks; the gray reference line. Lines also differ by marker and dash (CVD relief).
@@ -402,7 +402,10 @@ def section_choice(rows: Sequence[dict[str, Any]], chosen: float) -> str:
         )
     lines += [
         "",
-        "The final default, and whether to keep a margin below the limit, is recorded in ADR-007 (T8.5) once the owner confirms it.",
+        (
+            f"**Adopted default: {DEFAULT_THRESHOLD:.2f}** (owner decision, ADR-007): it keeps a "
+            "margin below the 2% limit. A tenant can lower its own threshold."
+        ),
     ]
     return "\n".join(lines)
 

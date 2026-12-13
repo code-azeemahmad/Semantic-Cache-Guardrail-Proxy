@@ -97,7 +97,7 @@ Rule (evaluation.md §3): the highest QQP-duplicate hit rate whose near-miss wro
 
 Margin: one step lower (0.87) the near-miss rate is 2.2%, over the limit. The current default 0.90 gives 1.1% near-miss wrong hits and 39.8% QQP-duplicate hits.
 
-The final default, and whether to keep a margin below the limit, is recorded in ADR-007 (T8.5) once the owner confirms it.
+**Adopted default: 0.90** (owner decision, ADR-007): it keeps a margin below the 2% limit. A tenant can lower its own threshold.
 
 ## 8. Known failures at 0.88
 

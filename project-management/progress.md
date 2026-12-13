@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 8: Evaluation |
-| Next task | T8.5 Finalize ADR-007 (owner: threshold, and whether to raise `L2_TIMEOUT_MS`) |
+| Next task | T8.6 **(exit)** near-miss wrong-hit ≤ 2%, hit rate stated, reproducible with seed |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
 | Blockers | None. Resolved 2026-12-13: `.env` created by the owner for T8.4. Earlier: Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
 | Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
@@ -75,6 +75,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
 
 ## Log
+
+### 2026-12-13 (T8.5)
+- **Owner decisions:** keep the default threshold at **0.90** (the §3 rule picks 0.88; 0.90 keeps a margin: near-miss wrong hits 1.1% against 1.7%, and 0.87 is already over 2%). No migration: the `policies` server default is already 0.90. Keep `L2_TIMEOUT_MS` at 250 ms for now; OD-13 records the T8.4 finding and the comparison run still needed.
+- ADR-007 accepted with the full results table (guard on vs off, verifier, latency, dataset seed and revision). ADR index, design.md, database.md updated from "provisional".
+- README Results filled from the report. New honest limit: the tight L2 budget on this CPU.
+- `make_report.py` states the adopted default under the rule's pick (§7); report regenerated, chart unchanged.
 
 ### 2026-12-13 (T8.4, measured)
 - **Result (`eval/report/latency.json`, report §6):** 200 requests, 0 sheds, 0 errors, 0 fallbacks; i7-1355U, WSL2 with 5.8 GiB, gemma2:2b on Ollama 0.40.17, threshold 0.90.

@@ -53,7 +53,7 @@ L1 key hash = SHA-256 over canonical JSON (sorted keys, no spaces, ASCII escapes
 
 ## 5. Semantic cache decision
 
-1. **Candidates:** top 3 Qdrant results at or above `similarity_threshold` (cosine; start at 0.90 for nomic-embed-text, final value from Phase 8, [ADR-007](decisions/ADR-007-similarity-threshold.md)). Query filters: `tenant_id`, `model`, `system_hash`, `params_hash`, `ns`, `expires_at > now`.
+1. **Candidates:** top 3 Qdrant results at or above `similarity_threshold` (cosine; default 0.90 for nomic-embed-text, confirmed by the Phase 8 sweep, [ADR-007](decisions/ADR-007-similarity-threshold.md)). Query filters: `tenant_id`, `model`, `system_hash`, `params_hash`, `ns`, `expires_at > now`.
 2. **Mismatch guard** (`cache/mismatch.py`, pure, `check_mismatch(query, candidate, query_entities, candidate_entities) -> Mismatch(mismatch, reason)`): reject a candidate if the normalized query and the cached `prompt_norm` differ in, checked in this order (the first difference names the reason, a fixed label):
    - `numbers`: the ordered sequence of numbers, digits and number words as values ("thirty" = 30, "1,000" = 1000, "2.5 million" = 2500000, "30.0" = 30), ordinals as their own kind ("2nd" = "second"), other numerals literally ("3²" ≠ "32", "½"); leading zeros kept;
    - `arithmetic`: the ordered sequence of operators in words or symbols (plus/add/sum/+, minus/negative/subtract/difference/-, times/multiply/product/×/*, divided/divide/quotient/÷//, power/^, squared, cubed, percent/%, root, modulo, half, double/twice, triple, quarter, average, equals/=/==, ≠/!=); `-` and `/` count only between digits; "mean" left out (definition questions);

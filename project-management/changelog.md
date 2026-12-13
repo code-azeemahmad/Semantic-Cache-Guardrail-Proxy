@@ -24,6 +24,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - `GET /admin/stats`: for a time window (default the last 24 hours, at most 30 days) and optionally one tenant: requests by outcome and cache status, cache hit rate overall and by layer, p50/p95 latency by cache status, guardrail findings by category and action, and token totals.
 
 ### Changed
+- The default semantic-cache similarity threshold stays at 0.90, now confirmed by the Phase 8 evaluation: 39.8% of duplicate questions hit the cache, with 1.1% wrong hits on a set of near-miss questions (target ≤ 2%). See ADR-007 and the README Results.
 - The semantic cache's mismatch guard now also rejects a cached answer when the two questions differ by a negating prefix (safe vs unsafe, connect vs disconnect) or use opposite words from a small table (allow vs forbid, open vs closed, early vs late, increase vs decrease, buy vs sell and similar). Cache logs can show the new outcome `mismatch:antonym`.
 - Request bodies over 256 KB are rejected with 413 `request_too_large` before they are parsed, whether the size is declared or streamed.
 - While Postgres is down, API keys and tenants used in the last hour keep working: their Redis entries (fresh for 5 minutes) are served stale instead of expiring into 503 `auth_unavailable` after 5 minutes. Revocations and policy changes still apply on the next request while Postgres is up. The Redis auth entries change format (stamped with their read time, kept 1 h); old entries are re-read once from Postgres after the upgrade (ADR-017).
