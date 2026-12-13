@@ -51,6 +51,7 @@ class FakeProvider:
     requests: list[ChatCompletionRequest] = field(default_factory=list)  # as the model got it
     closed: bool = False  # set when the stream generator is finalized (closed or exhausted)
     chat_delay_s: float = 0.0
+    chat_gate: asyncio.Event | None = None  # if set, `chat` waits for it (no timing races)
     chat_cancelled: bool = False
 
     async def stream_chat(
@@ -74,6 +75,8 @@ class FakeProvider:
         self.requests.append(request)
         try:
             await asyncio.sleep(self.chat_delay_s)
+            if self.chat_gate is not None:
+                await self.chat_gate.wait()
         except asyncio.CancelledError:
             self.chat_cancelled = True
             raise

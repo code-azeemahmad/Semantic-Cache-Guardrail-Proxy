@@ -4,13 +4,20 @@ Shed requests get 503 `overloaded` with `Retry-After` and never reach the model.
 """
 
 import asyncio
+import inspect
 import time
+import uuid
+from collections.abc import Callable
 from typing import Any
 
+import fakeredis
 import httpx
 import pytest
+from fastapi import FastAPI
 
+from gateway.api.chat import refuse_when_queue_full
 from gateway.auth.tenant_state import TenantState
+from gateway.cache.exact import ExactCache
 from gateway.config import Settings
 from gateway.main import create_app
 from tests.fakes.auth import (
@@ -26,24 +33,24 @@ from tests.fakes.auth import (
 from tests.fakes.guards import make_guards
 from tests.fakes.ratelimit import RecordingLimiter, make_rate_gate
 from tests.unit.api.fake_provider import FakeProvider, Sleep, chunk, usage_chunk
-from tests.unit.api.test_chat_cache import result
+from tests.unit.api.test_chat_cache import OTHER_HEADERS, OTHER_ISSUED, OTHER_TENANT_ID, result
 from tests.unit.api.test_disconnect import Client
 
 URL = "/v1/chat/completions"
 
 
-def app_for(provider: FakeProvider, **limits: Any) -> Any:
+def app_for(provider: FakeProvider, exact_cache: ExactCache | None = None, **limits: Any) -> Any:
     keys = InMemoryKeyDirectory()
     keys.add(TEST_ISSUED, TEST_TENANT_ID, TEST_KEY_ID)
-    tenants = InMemoryTenantDirectory()
-    tenants.add(
-        TEST_TENANT_ID,
-        TenantState(
-            status="active",
-            cache_ns=1,
-            policy=DEFAULT_POLICY.model_copy(update={"rpm": 6000, "burst": 100, "pii_mode": "off"}),
-        ),
+    keys.add(OTHER_ISSUED, OTHER_TENANT_ID, uuid.uuid4())
+    state = TenantState(
+        status="active",
+        cache_ns=1,
+        policy=DEFAULT_POLICY.model_copy(update={"rpm": 6000, "burst": 100, "pii_mode": "off"}),
     )
+    tenants = InMemoryTenantDirectory()
+    tenants.add(TEST_TENANT_ID, state)
+    tenants.add(OTHER_TENANT_ID, state)
     config = Settings(  # type: ignore[call-arg]
         _env_file=None, primary_model="primary-x", fallback_model="fallback-y", **limits
     )
@@ -53,6 +60,7 @@ def app_for(provider: FakeProvider, **limits: Any) -> Any:
         authenticator=make_authenticator(directory=keys, tenant_directory=tenants),
         rate_gate=make_rate_gate(RecordingLimiter()),
         guards=make_guards(),
+        exact_cache=exact_cache,
     )
 
 
@@ -213,3 +221,110 @@ async def test_the_slot_is_free_before_the_cache_write_runs(
 def test_bad_limits_fail_at_startup(limits: dict[str, float]) -> None:
     with pytest.raises(ValueError):
         Settings(_env_file=None, **limits)  # type: ignore[call-arg]
+
+
+# --- ADR-018: refuse before authentication while the queue is full ---------------------------
+
+
+FILL_DEADLINE_S = 5.0
+
+
+async def until(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + FILL_DEADLINE_S
+    while not condition():
+        assert time.monotonic() < deadline, "the admission queue did not fill"
+        await asyncio.sleep(0.005)
+
+
+async def fill_queue(
+    app: FastAPI, client: httpx.AsyncClient
+) -> list[asyncio.Future[httpx.Response]]:
+    """One request on the single slot and one waiting (max_inflight=1, max_queue=1). The
+    provider must hold its calls on `chat_gate`, so the queue stays full until it is set."""
+    running = asyncio.ensure_future(client.post(URL, json=body(1)))
+    await until(lambda: getattr(app.state, "limiter", None) is not None)
+    await until(lambda: app.state.limiter.inflight == 1)
+    queued = asyncio.ensure_future(client.post(URL, json=body(2)))
+    await until(lambda: app.state.limiter.waiting == 1)
+    return [running, queued]
+
+
+async def test_a_full_queue_refuses_before_the_key_is_checked() -> None:
+    gate = asyncio.Event()
+    provider = FakeProvider(result=result(), chat_gate=gate)
+    limiter = RecordingLimiter()
+    app = app_for(provider, max_inflight=1, max_queue=1)
+    app.state.rate_gate = make_rate_gate(limiter)
+    async with http(app) as client:
+        busy = await fill_queue(app, client)
+        admitted = len(limiter.admitted)
+        bad_key = await client.post(
+            URL, json=body(3), headers={"Authorization": "Bearer sk-not-a-real-key"}
+        )
+        good_key = await client.post(URL, json=body(4))
+        gate.set()
+        assert [r.status_code for r in await asyncio.gather(*busy)] == [200, 200]
+
+    for refused in (bad_key, good_key):
+        assert refused.status_code == 503  # a bad key too: auth never ran
+        assert refused.json()["error"]["code"] == "overloaded"
+        assert int(refused.headers["Retry-After"]) >= 1
+    assert len(limiter.admitted) == admitted  # no rate-limit token taken for either
+    assert len(provider.calls) == 2
+
+
+async def test_with_room_in_the_queue_a_bad_key_is_still_401() -> None:
+    app = app_for(FakeProvider(result=result()), max_inflight=1, max_queue=1)
+    async with http(app) as client:
+        response = await client.post(
+            URL, json=body(1), headers={"Authorization": "Bearer sk-not-a-real-key"}
+        )
+    assert response.status_code == 401
+
+
+async def test_a_full_queue_does_not_gate_the_models_list() -> None:
+    gate = asyncio.Event()
+    provider = FakeProvider(result=result(), chat_gate=gate)
+    app = app_for(provider, max_inflight=1, max_queue=1)
+    async with http(app) as client:
+        busy = await fill_queue(app, client)
+        models = await client.get("/v1/models")
+        unauthenticated = await client.get("/v1/models", headers={"Authorization": ""})
+        gate.set()
+        await asyncio.gather(*busy)
+    assert models.status_code == 200
+    assert unauthenticated.status_code == 401  # still behind the key
+
+
+async def test_a_full_queue_refuses_another_tenants_cache_hit() -> None:
+    # The ADR-018 trade-off, kept visible (ADR-019 proposes a per-tenant share): the early check
+    # runs before the key is known, so tenant B's would-be L1 hit is refused while tenant A's
+    # model calls fill the queue, and served again once there is room.
+    redis = fakeredis.FakeAsyncRedis(server=fakeredis.FakeServer(), decode_responses=True)
+    provider = FakeProvider(result=result())
+    app = app_for(provider, ExactCache(redis), max_inflight=1, max_queue=1)
+    cached = body(9, temperature=0)
+    async with http(app) as client:
+        assert (await client.post(URL, json=cached, headers=OTHER_HEADERS)).headers[
+            "x-cache"
+        ] == "MISS"
+        assert (await client.post(URL, json=cached, headers=OTHER_HEADERS)).headers[
+            "x-cache"
+        ] == "HIT-L1"
+        gate = asyncio.Event()
+        provider.chat_gate = gate
+        busy = await fill_queue(app, client)  # tenant A
+        refused = await client.post(URL, json=cached, headers=OTHER_HEADERS)
+        gate.set()
+        await asyncio.gather(*busy)
+        served = await client.post(URL, json=cached, headers=OTHER_HEADERS)
+
+    assert refused.status_code == 503
+    assert refused.json()["error"]["code"] == "overloaded"
+    assert served.headers["x-cache"] == "HIT-L1"
+
+
+def test_the_early_check_runs_on_the_event_loop() -> None:
+    # FastAPI runs a sync dependency in the threadpool: a thread hop for every request, the
+    # refused ones too, and asyncio state read from a worker thread (ADR-018 review)
+    assert inspect.iscoroutinefunction(refuse_when_queue_full)

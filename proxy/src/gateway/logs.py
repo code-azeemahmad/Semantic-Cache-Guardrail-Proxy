@@ -68,6 +68,8 @@ SAFE_FIELDS = frozenset(
         "job",  # scheduler job name: a fixed label
         "more",  # scheduler_job_done: bool, work left
         "age_s",  # key_served_stale / tenant_served_stale: int seconds (ADR-017)
+        "admission_reason",  # admission_rejected: queue_full / queue_full_early / queue_timeout
+        # (ADR-018). Never a generic `reason`: any later log call could put a digest in it.
     }
 )
 SAFE_EVENT = re.compile(r"[a-z][a-z0-9_.]*")

@@ -138,6 +138,18 @@ def test_fallback_and_rate_limited() -> None:
     assert value("rate_limited_total", reason="budget") == budget + 1
 
 
+def test_admission_rejections_are_counted_by_reason() -> None:
+    reasons = ("queue_full", "queue_full_early", "queue_timeout")
+    before = {r: value("admission_rejected_total", reason=r) for r in reasons}
+    other = value("admission_rejected_total", reason="other")
+    for reason in reasons:
+        prom.record_admission_rejected(reason)
+    prom.record_admission_rejected("free text")
+    for reason in reasons:
+        assert value("admission_rejected_total", reason=reason) == before[reason] + 1
+    assert value("admission_rejected_total", reason="other") == other + 1
+
+
 def test_l2_similarity_histogram() -> None:
     before = value("l2_similarity_count")
     prom.record_l2_similarity(0.91)

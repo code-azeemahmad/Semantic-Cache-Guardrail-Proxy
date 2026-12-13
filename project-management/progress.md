@@ -7,7 +7,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 9: Failure and load tests (Phase 8 exit passed 2026-12-13) |
-| Next task | T9.2 `loadtest/overload.js` |
+| Next task | T9.2 `loadtest/overload.js`: fails AT-6. ADR-018 (refuse before auth while the queue is full) implemented: queue-full refusals now all within 1 s (max 990 ms, was 22 s). Still failing on queue-timeout latency and client timeouts during a run with the host swapping; needs a rerun on a host with free memory |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
 | Blockers | None. Resolved 2026-12-13 (T9.1): `gemma2:2b` had slowed to 10–11 s per token (Windows host side); back to ~0.15 s per token after the owner restarted Windows. Earlier: none. Resolved 2026-12-13: `.env` created by the owner for T8.4. Earlier: Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
 | Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); OD-13 (raised in T8.4): raise `L2_TIMEOUT_MS`? (would amend ADR-015). Decided 2026-12-13: default threshold stays 0.90 (ADR-007). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
@@ -75,6 +75,65 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
 
 ## Log
+
+### 2026-12-13 (T9.2, ADR-018 implemented; third run: AT-6 fail, host swapping)
+
+- ADR-018 accepted and implemented test-first. `/v1/chat/completions` now has a router dependency, `refuse_when_queue_full`, that runs before `require_principal`. It calls `AdmissionLimiter.refuse_when_full()`, which only reads the counters and raises 503 `overloaded` + `Retry-After: 5` (`reason=queue_full_early`). Unit tests: `TestRefuseWhenFull`, plus `test_chat_admission.py` (a full queue refuses good and bad keys and takes no rate-limit token; with room a bad key is still 401; `/v1/models` is not gated). 2,083 unit tests pass; lint and mypy are clean.
+- Found during the run: the log filter dropped `reason` from every `admission_rejected` line (`dropped_fields: ["reason"]`), so neither the new `queue_full_early` nor the existing `queue_full` / `queue_timeout` labels were ever logged. The field is now `admission_reason`, added to `SAFE_FIELDS` test-first (renamed from `reason` after the privacy review: a generic key would let any later log call pass a digest or IP); a free-text value is still redacted, and a plain `reason` is still dropped. `capture_logs` in the unit test skips the processors, which is why the unit test missed it.
+- `make test-int`: 168 passed, 2 failed (`test_phase5_exit::test_paraphrases_hit_and_near_misses_miss`, `test_phase5_isolation::test_at3_...`). Both failed again on rerun; in one rerun the test errored in setup on a Qdrant client read timeout. Neither is caused by this change:
+  - both send their requests one at a time, so the queue never fills;
+  - `queue_full_early` and `admission_rejected` appear 0 times in all three runs' logs;
+  - the misses are L2 lookups that timed out (10 `l2_lookup` timeouts in the rerun) and L2 writes dropped for the same reason;
+  - load was 5–18 throughout, from the editor server re-indexing after a restart plus Ollama.
+  - Main's code passed the isolation test once in a worktree, in a quieter window. Rerun on a quiet host before tagging.
+- Third overload run, with ADR-018 in place. Before the start the host had 82 MB free and 3.3 GB of swap in use, and loading `gemma2:2b` took 173 s. k6 saw 4,051 requests, 97.7% shed:
+  - queue_full: 3,529, med 12 ms, max **990 ms**. AT-6's 1 s bound for refusals now holds (run 1: up to 22 s).
+  - queue_timeout: 429, med 10.2 s, max 29.0 s.
+  - served: **1** (13.9 s).
+  - 91 client timeouts and 92 unexpected responses; thresholds failed on `gw_latency_ms` and `gw_unexpected`.
+  - Gateway log: 114 PII tenant-share sheds, 6 `upstream_timeout`, 5 fallbacks.
+- `/healthz` probes: p50 10 ms, p95 212 ms (run 2: stalls up to 8 s), 9 stalls over 1 s, 5 at the 15 s probe timeout.
+  - 4 of the 15 s stalls coincide with 3,800–5,300 major page faults in the gateway process, while its main thread ran at only 20–70%: the OS was paging the gateway back in, so these are not CPU stalls on the event loop.
+  - 1 stall of 15 s had the main thread at about 100% CPU for 6 s with no faults, so some event-loop saturation is left.
+  - The system swapped in about 186k pages (about 730 MB) in 300 s; `llama-server` used 1,474 CPU-s.
+- Review follow-ups (tenant-isolation-reviewer and pii-privacy-auditor; both PASS, no critical or high findings):
+  - the early check is now `async`; FastAPI ran the sync version in its threadpool;
+  - the two queue-filling tests used 50 ms sleeps and failed 2 of 5 times under load. They now hold the fake model on an event and wait for the limiter's counters;
+  - the log field is renamed to `admission_reason`;
+  - new `admission_rejected_total{reason}` metric and dashboard panel;
+  - a test that a full queue refuses another tenant's L1 hit (the ADR-018 trade-off);
+  - `security.md` notes that a caller without a key can tell when the gateway is saturated.
+  ADR-019 (per-tenant share of the model queue) drafted as Proposed for the owner. 2,091 unit tests pass.
+- Reading: ADR-018 fixed the slow refusals. This run cannot judge the rest of AT-6, because memory pressure dominated it. Next: rerun on a host with free memory (the editor closed, or after a restart), with `METRICS_TOKEN` set for the RSS check. If queue timeouts still pass 12 s, profile the remaining event-loop stall.
+
+### 2026-12-13 (T9.2, py-spy profile under overload)
+
+- Gateway run under `uvx py-spy record` (0.4.4, 50 Hz, as the parent of uvicorn, without `--reload`), overload shortened to 30/90/10 s. k6: 1,811 requests, 98.6% shed, queue_timeout up to 29.7 s, 25 client timeouts; `/healthz` stalls up to 15.0 s (py-spy's own sampling adds overhead).
+- Main thread: 6,060 non-idle samples after startup, about 121 CPU-s in ~150 s: the event loop was CPU-saturated for the whole overload. Largest share **36% in the per-request API-key lookup in Redis** (`require_principal` → `read_through` → `RedisJsonCache.get` → redis-py: `send_packed_command` → `wait_for` → `Timeout.__aenter__` 1,065 samples; `ensure_connection` → `connect` 761), about 10 ms of CPU per `GET`, far above normal; 20% in the event loop's own native code (`Runner.run` leaf); Postgres key lookups (the fallback after a Redis timeout) ~4%.
+- Redis itself was not flooded: ~2 `GET` + 1.5 `EVALSHA` per request, 241 connections opened (94 with `HELLO`) during ~2,275 requests; 32 `key_cache_unavailable`, 14 `tenant_cache_unavailable`, 3 × `ratelimit_degraded`.
+- Reading: under overload every request (including the ~98% that are shed) pays for auth, rate limit and guardrails on the single event loop; once the loop is saturated, the 0.5 s Redis timeouts fire, the connection is dropped and the request falls back to Postgres, which adds work (a feedback loop) and stretches loop iterations to seconds. Not settled: how much of the ~10 ms per Redis call is this laptop (i7-1355U, 15 W, 2 P + 8 E cores under WSL2; idle CPU benchmark normal) versus the gateway's own cost.
+
+### 2026-12-13 (T9.2, second run with stall measurements: AT-6 fail, cause narrowed)
+
+- Same setup; `gemma2:2b` warm at 0.08 s/token. k6: 5,222 requests, 99.0% shed; queue_full 4,513 (max 1.0 s); queue_timeout 655 (med 10.0 s, p95 15.4 s, max 19.9 s); served 47 (med 11.8 s, max 21.1 s); 7 client timeouts at 30 s; every 429/503 had `Retry-After`.
+- A `/healthz` probe every 200 ms (1,405 probes) stalled 12 times over 1 s: 8.0, 7.2 and 4.9 s, the rest 1.2–1.7 s.
+- Per-thread CPU sampled each second from `/proc`: during every stall the gateway's **main (event-loop) thread** ran at 100% of one core while its other threads were idle; no page faults, gateway swap 0, no swap traffic worth noting. In the 4.9 s stall `llama-server` used no CPU and the machine was ~80% idle. So it is not CPU starvation or paging: the event loop itself does seconds of uninterrupted CPU work under overload. Main thread 118 CPU-s over the run, PII detector thread 40 CPU-s.
+- Not garbage collection alone: a process with both spaCy copies and Presidio tracks 134,604 objects; a full `gc.collect()` takes ~150 ms warm (3.8 s on the first call, which may have been paging).
+- Next: profile the event loop under the same load (py-spy as the parent of uvicorn, which ptrace_scope=1 allows) to find the code.
+
+### 2026-12-13 (T9.2, first run: AT-6 fail)
+
+- `make load-overload` after a Windows restart (`gemma2:2b` warm at 0.16 s/token with the stack up; ~90 MB free RAM before the run), tenant `overload-t92` (rpm 100000, burst 10000, pii_mode redact), commit b97d753 + uncommitted script.
+- 5,620 requests in 4 min 37 s; 98.1% shed. Gateway log: 503 5,513 (5,150 within 1 s: queue full; 237 at 1–10.5 s, 90 at 10.5–12 s: queue timeout; **36 over 12 s**, up to 22.0 s); 200 102 (med 9.2 s, **7 over 12 s**, max 30.2 s); 499 5 (k6's 30 s timeout; 7 status-0 responses in k6). Every 429/503 had `Retry-After`; no 429 (limits above the load). PII share full 71 (`guardrail_overloaded`), 3 guard timeouts; 5 primary TTFT timeouts → fallback.
+- Memory flat: gateway RSS 713 → 721 MB over the run (`ps` every 10 s; `METRICS_TOKEN` not used).
+- **Fails AT-6** (no request over 12 s). Cause seen: the gateway process went silent three times, for 10.4, 10.2 and 7.3 s (no log line while 50 VUs sent requests every few ms). That accounts for 503s at ~22 s (10 s queue wait + a stall), served answers over 12 s, and localhost Redis calls timing out at 0.5 s (37 `key_cache_unavailable`, `ratelimit_degraded` twice, 13 `budget_reconcile_failed`). Why the process stalled (CPU starvation by llama-server on the shared CPU, paging at ~90 MB free, or something holding the event loop or GIL) is not yet known. Separately, a PII wait (≤ 7.2 s, ADR-010) before a 10 s admission wait can by design exceed 12 s.
+- Script fix: per-outcome latency lines were missing from the summary (k6 keeps a sub-metric only when a threshold names it); added always-true thresholds for them.
+
+### 2026-12-13 (T9.2, script; run pending)
+
+- `loadtest/overload.js` and `make load-overload`: ramp to 50 VUs, distinct cache-bypassing prompts, `max_tokens` 8. AT-6 rule decided by the owner: rate-limit 429s and queue-full 503s within 1 s; a 503 after waiting out a bounded queue is allowed and counted; every request within 12 s; positive control that the queue overflowed; gateway RSS growth during the hold < 64 MB when `METRICS_TOKEN` is set. `k6 inspect` parses it.
+- Load tenant `overload-t92` created in dev Postgres (key in a private scratchpad file, not committed), policy raised to rpm 100000 / burst 10000 by SQL, pii_mode redact.
+- Not run: with the dev stores and gateway up, `gemma2:2b` fell to 7–15 s per token (free memory 81 MB, swap flat, PSI low: the Windows-side slowdown seen in T9.1). Gateway and stores stopped again.
 
 ### 2026-12-13 (T9.1)
 

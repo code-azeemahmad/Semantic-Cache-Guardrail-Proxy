@@ -5,6 +5,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 ## [Unreleased]
 
 ### Added
+- `admission_rejected_total{reason}` metric and a "Queue refusals/s by reason" dashboard panel: model-queue 503s, including those refused before authentication while the queue is full (`queue_full_early`), which carry no tenant.
 - `eval/build_dataset.py` builds the evaluation dataset:
   - 1,000 duplicate and 1,000 non-duplicate pairs from Quora Question Pairs (pinned revision, fixed seed);
   - 180 hand-written near-misses and 62 paraphrases (30 and 12 of them held out, written before the guard change).
@@ -24,6 +25,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - `GET /admin/stats`: for a time window (default the last 24 hours, at most 30 days) and optionally one tenant: requests by outcome and cache status, cache hit rate overall and by layer, p50/p95 latency by cache status, guardrail findings by category and action, and token totals.
 
 ### Changed
+- While the model queue is full, `POST /v1/chat/completions` now answers 503 `overloaded` (`Retry-After: 5`) before the API key is checked. An invalid key gets 503 rather than 401 during overload, and cache hits are refused too until the queue has room ([ADR-018](../docs/decisions/ADR-018-refuse-before-auth-when-queue-full.md)). Shedding a request no longer costs Redis or Postgres work, which had kept the gateway's event loop saturated under overload.
 - The default semantic-cache similarity threshold stays at 0.90, now confirmed by the Phase 8 evaluation: 39.8% of duplicate questions hit the cache, with 1.1% wrong hits on a set of near-miss questions (target ≤ 2%). See ADR-007 and the README Results.
 - The semantic cache's mismatch guard now also rejects a cached answer when the two questions differ by a negating prefix (safe vs unsafe, connect vs disconnect) or use opposite words from a small table (allow vs forbid, open vs closed, early vs late, increase vs decrease, buy vs sell and similar). Cache logs can show the new outcome `mismatch:antonym`.
 - Request bodies over 256 KB are rejected with 413 `request_too_large` before they are parsed, whether the size is declared or streamed.
@@ -32,6 +34,9 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - Grafana's container memory limit is 512 MB (was 256 MB), and neither Grafana nor Prometheus may swap. At 256 MB Grafana thrashed swap and used several CPU cores, which slowed the model on CPU-only hosts.
 - Admin error responses now also carry `Cache-Control: no-store`, like successful ones.
 - Database migration 0003: `requests.cache_status` may be null, and `outcome` adds `invalid_request` and `error`.
+
+### Fixed
+- Logs of requests refused by the model queue now keep the refusal reason as `admission_reason` (`queue_full`, `queue_full_early`, `queue_timeout`). The log filter used to drop it.
 
 ## [0.1.0] - 2026-12-11
 

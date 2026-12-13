@@ -8,6 +8,10 @@ most `queue_timeout_s`. A caller that finds the queue full, or waits too long, g
 `acquire()` returns a `Slot` that must be released exactly once on every exit of the call it
 guards (the release is idempotent). A caller cancelled while waiting leaves the queue and
 never holds a slot. Waiters are served in arrival order.
+
+`refuse_when_full()` is the cheap check that runs before authentication (ADR-018): while every
+slot and every waiting place is taken, a chat request is refused at once, so shed traffic does
+not pay for auth, rate limiting and guardrails on the event loop.
 """
 
 import asyncio
@@ -72,8 +76,20 @@ class AdmissionLimiter:
         """Callers queued for a slot (a gauge for Phase 7; the verifier skips when above 0)."""
         return self._waiting
 
+    @property
+    def queue_full(self) -> bool:
+        """True while a new caller would be refused at once: no free slot, no waiting place."""
+        return self._semaphore.locked() and self._waiting >= self._max_queue
+
+    def refuse_when_full(self) -> None:
+        """Raise 503 `overloaded` if the queue is full (ADR-018); otherwise do nothing.
+        Reads the counters only: no await, nothing reserved."""
+        if self.queue_full:
+            raise self._reject("queue_full_early")
+
     def _reject(self, reason: str) -> OverloadedError:
-        logger.info("admission_rejected", reason=reason)
+        logger.info("admission_rejected", admission_reason=reason)
+        prom.record_admission_rejected(reason)
         return OverloadedError(retry_after_s=ADMISSION_RETRY_AFTER_S)
 
     def _take(self) -> Slot:

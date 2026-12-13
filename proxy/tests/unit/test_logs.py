@@ -161,6 +161,28 @@ def test_served_stale_log_keeps_the_entry_age(event_name: str) -> None:
     assert sanitize(None, "warning", event) == event
 
 
+@pytest.mark.parametrize("reason", ["queue_full", "queue_full_early", "queue_timeout"])
+def test_admission_rejected_log_keeps_the_reason(reason: str) -> None:
+    # fixed labels from AdmissionLimiter; found dropped in the ADR-018 overload run
+    event = {"event": "admission_rejected", "admission_reason": reason}
+
+    assert sanitize(None, "info", event) == event
+
+
+def test_a_free_text_admission_reason_is_redacted() -> None:
+    event = {"event": "admission_rejected", "admission_reason": "she asked about her diagnosis"}
+
+    assert sanitize(None, "info", event)["admission_reason"] == "<redacted>"
+
+
+def test_a_generic_reason_key_is_still_dropped() -> None:
+    # a common kwarg name: an allowlisted `reason` would let a digest, IP or model name through
+    # under any future log call (ADR-018 privacy review), so the field name is specific
+    event = {"event": "x", "reason": "a" * 64}
+
+    assert sanitize(None, "info", event) == {"event": "x", "dropped_fields": ["reason"]}
+
+
 def test_fallback_log_keeps_both_model_names() -> None:
     # config values only (PRIMARY_MODEL / FALLBACK_MODEL); found dropped in the T6.7 exit run
     event = {
