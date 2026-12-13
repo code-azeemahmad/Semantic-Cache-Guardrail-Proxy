@@ -6,11 +6,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 8: Evaluation |
-| Next task | T8.1 `eval/build_dataset.py` |
+| Current phase | Phase 9: Failure and load tests (Phase 8 exit passed 2026-12-13) |
+| Next task | T9.1 `tests/e2e/test_failures.py` |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
-| Blockers | None. Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
-| Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
+| Blockers | None. Resolved 2026-12-13: `.env` created by the owner for T8.4. Earlier: Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
+| Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); OD-13 (raised in T8.4): raise `L2_TIMEOUT_MS`? (would amend ADR-015). Decided 2026-12-13: default threshold stays 0.90 (ADR-007). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
 
 ## Phase tracker
 
@@ -24,7 +24,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
 | 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min; lifted to 1 h by ADR-017, 2026-12-12); Grafana memory fixed |
-| 8 Evaluation | Not started | | | |
+| 8 Evaluation | Exit passed | 2026-12-12 | 2026-12-13 | Seeded dataset (20261212); sweep with guard negation/antonym fix; **0.90 adopted** (ADR-007; rule pick 0.88): QQP dup 39.8%, paraphrases 62.9%, near-miss 1.1% (2/180); latency AT-7 19.0x; reproducible from scratch; OD-13 opened |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
 | 11 Admin UI (v1.1.0) | Not started | | | |
@@ -49,6 +49,12 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-11 | Qdrant v1.20.3 (testcontainers, through Docker's published port), 2,000 points in 10 tenants, 768 dims, 200 calls each: `SemanticCache.search` / `upsert` (wait) | search p50 14.1 / p95 20.0 / max 29.6 ms; upsert p50 15.5 / p95 23.5 / max 71.4 ms | L2 budget 250 ms (embed + Qdrant) | |
 | 2026-12-11 | Verifier, real qwen2.5:0.5b alone (WSL CPU), 66 T5.3 eval pairs with the 1.5 s deadline: cold first call; latency; verdicts | cold 4.0 s; p50 337 / p95 609 / max 741 ms; near-misses 43/46 rejected (3 wrongly accepted), paraphrases 6/20 accepted | 1.5 s deadline; L2 budget 250 ms | |
 | | HIT-L2 p95 | | < 150 ms | |
+| 2026-12-12 | Threshold sweep, guard on (nomic-embed-text, `en_core_web_md`, 2,200 pairs): QQP dup hit / paraphrase hit / QQP non-dup wrong / near-miss wrong / wrong share of eligible | **0.95 (chosen): 25.0% / 32% / 2.6% / 2.0% (3/150) / 1.3%**. 0.90 (current default): 39.8% / 58% / 8.4% / 6.7% (10/150) / 4.3%. 0.85: 50.6% / 72% / 12.0% / 10.7% / 6.2% | near-miss ≤ 2% (AT-9) | T8.2 |
+| 2026-12-12 | Sweep after the guard learned prefix negation + antonyms (owner decision), 2,242 pairs incl. 42 held out, guard on: QQP dup / paraphrase / QQP non-dup wrong / near-miss wrong / share | **0.88 (chosen): 45.5% / 72.6% / 9.2% / 1.7% (3/180) / 4.2%**. 0.90: 39.8% / 62.9% / 8.2% / 1.1% (2/180) / 3.7%. 0.87: 47.8% / 75.8% / 9.7% / 2.2% | near-miss ≤ 2% (AT-9) | T8.2 |
+| 2026-12-12 | Held-out pairs (30 near-misses, 12 paraphrases, written before the guard change) at 0.88, guard on | near-misses 1/30 served (normal vs abnormal: prefix not in the list); paraphrases 11/12 | | T8.2 |
+| 2026-12-12 | Cost of the new checks | newly reject 1/1,000 QQP duplicates, 0/62 paraphrases; catch 15 more near-misses | | T8.2 |
+| 2026-12-12 | Same, guard off | 0.95: 32.2% / 36% / 3.3% / 22.0%; 0.90: 56.0% / 66% / 13.4% / 52.7% | | T8.2 |
+| 2026-12-12 | Verifier qwen2.5:0.5b on 521 guard-passing pairs scored 0.90–1.00 (nomic loaded, 1.5 s deadline) | p50 331 / p95 518 ms, 0 timeouts; 79 YES / 442 NO; rejected all 10 near-misses the guard missed. Best config within 2%: 0.90 + band 0.05 → QQP dup 25.7% (vs 25.0% without it). A first run right after loading: p95 1,505 ms, 140/521 timeouts | 1.5 s deadline | T8.2 |
 | 2026-12-11 | MISS p95 vs an instant mock Ollama (whole request, so an upper bound on gateway overhead; same setup, 50 distinct prompts × 5 runs): median of run p95s; p50 median | 21.4 ms (19.5–22.0); 16.4 ms | < 60 ms | |
 | | Backup restore tested | | before v1.0.0 | |
 | 2026-12-11 | L2 step on real nomic-embed-text + NER + Qdrant 1.20.3 (one stored entry per eval pair, verifier off) | threshold 0.90: paraphrases 12/20 hit, near-misses 0/46; 0.85: 15/20 and 1/46; lookup p50 ~55 ms, p95 58–103 ms | wrong hits 0; L2 step < 250 ms | T5.5 |
@@ -69,6 +75,104 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
 
 ## Log
+
+### 2026-12-13 (T8.6, Phase 8 exit: pass)
+- **Near-miss wrong hits ≤ 2% at the adopted threshold:** 1.1% (2/180) at 0.90, guard on, verifier off (AT-9 pass).
+- **Hit rate stated:** 39.8% of QQP duplicates, 62.9% of paraphrases, in ADR-007, the README Results and report §7.
+- **Reproducible with the seed**, checked from scratch, not from caches:
+  - the QQP files deleted and rebuilt from the pinned revision: byte-identical to the committed manifest, `--check` OK;
+  - `sweep.py --no-cache` (9 min): every pair score identical (max difference 0.0), all 38 rows without the verifier identical;
+  - only the verifier varies: 6 of 594 verdicts (5 involve its 1.5 s timeout, 1 flipped same → different), moving four band-0.10 rows by one pair; verifier p95 630 → 717 ms. The verifier is off by default, so nothing adopted depends on it. The committed outputs were kept, since ADR-007 and the report cite them.
+- `make test`: 2,077 passed.
+- **Carried into later phases:** OD-13 (`L2_TIMEOUT_MS`, comparison run on a machine that is not swapping); the guard's five false rejections (report §8); the startup-failure log gap in `make dev`.
+
+### 2026-12-13 (T8.5)
+- **Owner decisions:** keep the default threshold at **0.90** (the §3 rule picks 0.88; 0.90 keeps a margin: near-miss wrong hits 1.1% against 1.7%, and 0.87 is already over 2%). No migration: the `policies` server default is already 0.90. Keep `L2_TIMEOUT_MS` at 250 ms for now; OD-13 records the T8.4 finding and the comparison run still needed.
+- ADR-007 accepted with the full results table (guard on vs off, verifier, latency, dataset seed and revision). ADR index, design.md, database.md updated from "provisional".
+- README Results filled from the report. New honest limit: the tight L2 budget on this CPU.
+- `make_report.py` states the adopted default under the rule's pick (§7); report regenerated, chart unchanged.
+
+### 2026-12-13 (T8.4, measured)
+- **Result (`eval/report/latency.json`, report §6):** 200 requests, 0 sheds, 0 errors, 0 fallbacks; i7-1355U, WSL2 with 5.8 GiB, gemma2:2b on Ollama 0.40.17, threshold 0.90.
+
+  | Status | n | p50 ms | p95 ms |
+  | --- | --- | --- | --- |
+  | HIT-L1 | 73 | 26 | 64 |
+  | HIT-L2 | 21 | 216 | 288 |
+  | MISS | 106 | 3,054 | 5,465 |
+
+  **AT-7 passes: 19.0x** (needs ≥ 10x).
+- **Read with care:** the L2 step has a 250 ms deadline (`L2_TIMEOUT_MS`), so a slow lookup becomes a miss, never a slow hit; HIT-L2 p95 cannot go far past ~250 ms plus HTTP, and AT-7 passes almost by construction. The cost shows up in the hit rate: 36 of 127 lookups (28%) timed out. A direct embed alone is p50 148 / p95 232 ms. A timed-out `a` stores no vector, so its `b` finds no candidate: only 21 of 62 paraphrases hit L2, against ~39 the sweep predicts at 0.90. 7 answers were refusals (not cached), so a few exact repeats were misses too. **Owner decision for T8.5:** whether to raise `L2_TIMEOUT_MS` (ADR-015).
+- **Runs that did not count:**
+  - The first run had 200/200 answers from the fallback: gemma2:2b was not loaded, its cold load through the gateway ran past the first-token timeout, and the breaker opened (FM-16). The bench now loads the primary and `EMBED_MODEL` directly in Ollama first, records a fallback answer as `MISS-FALLBACK` (and exits 1), and aborts after the warm-up if the warm-up came from the fallback.
+  - A comparison at `L2_TIMEOUT_MS=600` was inconclusive and is not committed: memory pressure (92 MiB free, 1.6 GiB swap) slowed gemma2:2b to 33–52 s per call while its weights paged back in. 68 of 200 answers came from the fallback, MISS p95 reached 12 s, and 31 lookups still timed out. Rerun on a quieter machine before deciding the budget.
+- **Follow-up (not changed):** a startup failure in `make dev` logs only "Application startup failed": the reason (here `API_KEY_PEPPER is not set`) is dropped by the stdlib log bridge. Found by running the lifespan in a script.
+
+### 2026-12-13 (T8.4, script)
+- `eval/latency_bench.py` with `make bench`. It sends 200 sequential requests through the gateway: per paraphrase pair `a` (miss), `b` (L2 hit if it scores above the threshold and passes the guard), `a` again (L1 hit), then `a` repeats. It records client-side latency by `X-Cache` and writes `eval/report/latency.json` with the AT-7 verdict; `make bench` then rebuilds the report. A per-run tag in the system prompt gives each run a fresh cache scope (the system prompt is in the L1 key and the L2 scope), so no admin flush is needed. Requests are paced 1.05 s apart for the default 60/min policy; a 429/503 is retried after `Retry-After`.
+- Found while testing: under WSL a connection to a closed local port times out instead of being refused, so the client has a 5 s connect timeout (130 s total) and exits with a clear message.
+- 14 new unit tests (`test_latency_bench.py`). **Not run against the stack yet:** there is no `.env` in the repo, so `make up` cannot start. T8.4 stays unticked until the numbers are in. (Superseded: measured later the same day, see the entry above.)
+
+### 2026-12-13 (T8.3)
+- `eval/make_report.py` writes `eval/report/report.md` and `sweep.svg` from the sweep outputs. `make eval` runs it after the sweep. Two runs give byte-identical files: the SVG has no date and a fixed hash salt.
+- **Chart** (dataviz method): two panels. Left: QQP-duplicate hit rate against near-miss wrong-hit rate, guard off vs on, with the 2% limit and the chosen point. The x axis is symlog, because on a linear axis the guard-on curve sat inside 0–4%. Right: the four rates against threshold, guard on. Palette slots 1–4 validated, light mode: CVD ΔE 11.8, normal-vision 23.8. The contrast WARN is relieved by marker and dash differences, direct labels and the report's tables. Rendered and inspected; fixed the legend overlapping the chosen label.
+- **Report sections** follow evaluation.md §5. It quotes only hand-written pairs; QQP appears as counts and ids. Latency is a placeholder until T8.4's `latency.json`.
+- **Follow-ups the report surfaced (not changed):** the guard rejects five paraphrases scoring above 0.88 (report §8):
+  - "15 percent" vs "15%", and "30 days" vs "thirty days": entity text differs (PERCENT, DATE);
+  - "unsubscribe from the newsletter" vs "from your newsletter": the direction check skips articles but not possessives;
+  - "convert a string to an integer" vs "turn a string into an int": direction;
+  - "tallest" vs "highest": two different superlatives.
+- `matplotlib==3.11.2` added to the `eval` group. 5 new unit tests (`test_make_report.py`).
+
+### 2026-12-12 (T8.2, guard negation fix; owner decision)
+- **Owner decision:** improve the guard's negation handling, then sweep again, instead of accepting 0.95.
+- **Held-out set first:** 30 near-misses and 12 paraphrases (`T8.2 held-out`), committed in 69b8858 before any guard change and not tuned to afterwards.
+- **`cache/mismatch.py`:**
+  - negation by prefix: un/in/im/il/ir/dis/non + a word of 4+ letters that only the other side has;
+  - "non" added to the negation words;
+  - new reason `antonym`, from a table of 23 opposite-pole groups. It rejects only when both sides use a group with different poles.
+
+  enable/disable needed its own group, because "disable" is dis + "able". 15 unit rows were added, 7 negation and 8 paraphrase guards. Tenant-isolation review: pass.
+- **Result:** the §3 rule now picks **0.88**. QQP duplicate hit rate goes from 25.0% to 45.5%; near-miss wrong hits are 3/180. The remaining leaks:
+  - debit/credit swapped (0.979);
+  - normal/abnormal (held out, 0.958);
+  - "20% off" vs "20% on top of" (0.892).
+- **Verifier:** 594 pairs in its window (205 new calls), p50 348 / p95 630 ms. No verifier configuration within 2% beats 0.88 without it.
+- **Reproducibility:** a cached rerun is byte-identical. `pairs.csv` now carries `source`.
+
+### 2026-12-12 (T8.2)
+- `eval/sweep.py` runs the production L2 decision without Qdrant:
+  - the real `OllamaEmbedder`, `check_mismatch` with the NER-only spaCy model, and the real `Verifier`;
+  - acceptance at score ≥ threshold, as Qdrant's `score_threshold`;
+  - the verifier only inside the band, after the guard.
+- Outputs `eval/report/sweep.csv`, `pairs.csv` and `summary.json`, with no text in any of them. Vectors and verdicts are cached under `eval/data/cache/` (git-ignored). Each run re-embeds 20 texts: max drift 2e-16.
+- Reproducibility: a cached rerun is byte-identical in 28 s. `make eval` builds the dataset if the QQP sample is missing.
+- Results: see Measurements. By the §3 rule the threshold is **0.95** (guard on): QQP duplicate hit 25.0%, near-miss wrong 3/150. **The current default 0.90 fails AT-9 on the full set: 10/150 (6.7%)**, versus 0/46 on the T5.3 rows.
+- Guard misses by category (near-misses the guard lets through, at any score):
+  - negation 12/25 and entities 4/26;
+  - comparison 2/21;
+  - arithmetic, direction and time 1 each;
+  - numbers 0/32.
+
+  The leaks at ≥ 0.90 are prefix negations and antonyms: safe/unsafe, compatible/incompatible, valid/invalid, available/unavailable, allow/forbid, enable/disable, warmer/colder, early/late, debit/credit swapped.
+- Cost of the guard: it rejects 418/1,000 QQP duplicates (entities 117, comparison 111, numbers 106, direction 44). QQP "duplicate" means same intent, not same answer (§1), so part of that is correct.
+- Verifier: precise but conservative. At best it adds 0.7 points of hit rate (0.90 + band 0.05) for a call of ~330 ms (p50) on borderline requests, and timeouts under memory pressure. Not worth enabling on this data; the final word goes in ADR-007 (T8.5).
+- 16 new unit tests (`tests/unit/eval/test_sweep.py`, pure logic). `sweep.py` uses no numpy, so CI can import it without the eval group.
+
+### 2026-12-12 (T8.1)
+- `eval/build_dataset.py` builds the dataset. QQP comes from `nyu-mll/glue`, `qqp` train split at revision `bcdcba79`. It fetches that one parquet file with `hf_hub_download`: `load_dataset` also pulled the test split and stalled on this connection. Cleaning keeps 363,782 of 363,846 rows (dropped: empty, identical, or over 500 chars). It takes 1,000 per label with `random.Random(20261212)` after sorting by `idx`. Builds in ~13 s once cached.
+- Data:
+  - Near-misses 46 → **150**: numbers 32, negation 25, entities 26, comparison 21, time 20, arithmetic 15, direction 11.
+  - Paraphrases 20 → **50**.
+  - The 104 + 30 new rows are tagged `T8.1 hand-written`. Hard cases (lower-case entities, "a dozen" vs 10, last vs next week, increase vs decrease) are deliberately **not** in the mismatch unit table; the sweep measures them.
+- Reproducibility checks:
+  - Rebuilding gives byte-identical QQP files and manifest.
+  - `--check` exits 0.
+  - Changing one QQP row makes `--check` exit 1, naming the file.
+  - The QQP files are git-ignored (owner's decision: Quora terms); `eval/data/manifest.json` holds the seed, revision and sha256s.
+- `eval` dependency group: `datasets==5.2.0` (pulls pyarrow, pandas, huggingface_hub). Run eval scripts with `--group eval`.
+- `test_phase5_exit.py` is pinned to the 66 T5.3 rows, so the larger set does not move a past gate; AT-9 on the full set is T8.2's. Re-run against real nomic-embed-text: 2 passed, paraphrases HIT-L2 12/20, near-misses served 0/46 (same as T5.7).
+- 18 new unit tests (`tests/unit/eval/test_build_dataset.py`). `make lint`, `make typecheck` and `make test` pass (1,999).
 
 ### 2026-12-12 (T7.9, open items before Phase 8; branch chore/open-items)
 - Owner decisions (2026-12-12): OD-11 serve stale while Postgres is down; `/metrics` behind a bearer token; enforce the 256 KB body cap; OD-8 Discord; unset `temperature` stays cache-ineligible; fast-forward `main` and push. ADR-016 written (supersedes ADR-002); `make` installed by the owner.

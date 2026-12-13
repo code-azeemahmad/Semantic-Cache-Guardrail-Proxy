@@ -13,6 +13,9 @@ Exit bar: no near-miss is served A's answer (PRD: wrong-hit rate <= 2% on the ne
 what Phase 8's threshold sweep tunes). The numbers are printed and recorded in progress.md.
 The other exit rows are tested elsewhere: the 49 near-miss unit rows (`test_mismatch.py`),
 tenant B MISS on L1 and L2, the 1-second TTL and a stopped Qdrant (`test_phase5_isolation.py`).
+
+Only the T5.3 rows (`source == "T5.3 unit table"`) are used, so growing the eval files in Phase 8
+(T8.1) does not move this past gate; the full set is measured by `eval/sweep.py` (AT-9).
 """
 
 import asyncio
@@ -40,11 +43,13 @@ DATA = Path(__file__).resolve().parents[3] / "eval" / "data"
 PARAPHRASE_HIT_FLOOR = 0.5  # measured 12/20 at 0.90 (T5.5); a floor, not the target
 WRITE_WAIT_S = 5.0
 WRITE_ATTEMPTS = 3  # an embed over L2_TIMEOUT_MS (CPU contention) leaves nothing to write
+PHASE5_SOURCE = "T5.3 unit table"
 
 
 def pairs(name: str) -> list[dict[str, Any]]:
     lines = (DATA / name).read_text().splitlines()
-    return [json.loads(line) for line in lines if line.strip()]
+    rows = [json.loads(line) for line in lines if line.strip()]
+    return [row for row in rows if row["source"] == PHASE5_SOURCE]
 
 
 def real_embeddings_available() -> bool:

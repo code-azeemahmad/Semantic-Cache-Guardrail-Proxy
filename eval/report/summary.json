@@ -1,0 +1,39 @@
+{
+  "chosen": {
+    "guard": true,
+    "near_miss_accepted": 3,
+    "near_miss_rate": 0.0167,
+    "near_miss_total": 180,
+    "paraphrase_accepted": 45,
+    "paraphrase_rate": 0.7258,
+    "paraphrase_total": 62,
+    "qqp_dup_accepted": 455,
+    "qqp_dup_rate": 0.455,
+    "qqp_dup_total": 1000,
+    "qqp_non_accepted": 92,
+    "qqp_non_rate": 0.092,
+    "qqp_non_total": 1000,
+    "threshold": 0.88,
+    "verify_band": 0.0,
+    "verify_calls": 0,
+    "wrong_share": 0.0424
+  },
+  "embedding_drift_max": 2.220446049250313e-16,
+  "setup": {
+    "cpu": "13th Gen Intel(R) Core(TM) i7-1355U",
+    "embed_dim": 768,
+    "embed_model": "nomic-embed-text",
+    "manifest_sha256": "92afeed1bf6cc283546b5e6c11b1c2691ec0d4e8659e8e72503955f4536d4b27",
+    "memory_gib": 5.8,
+    "ollama_version": "0.40.17",
+    "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "seed": 20261212,
+    "spacy_model": "en_core_web_md",
+    "verifier_model": "qwen2.5:0.5b"
+  },
+  "verifier_calls": 594,
+  "verifier_latency_ms": {
+    "p50": 347.6,
+    "p95": 630.4
+  }
+}

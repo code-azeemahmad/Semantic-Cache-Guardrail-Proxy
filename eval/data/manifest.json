@@ -1,0 +1,47 @@
+{
+  "files": {
+    "near_misses.jsonl": {
+      "categories": {
+        "arithmetic": 15,
+        "comparison": 26,
+        "direction": 14,
+        "entities": 27,
+        "negation": 43,
+        "numbers": 33,
+        "time": 22
+      },
+      "rows": 180,
+      "sha256": "cd97493dc749430ffda4605d7ab7c129333b4063cb55ecf15124c8d372bb6a9a"
+    },
+    "paraphrases.jsonl": {
+      "categories": {
+        "paraphrase": 62
+      },
+      "rows": 62,
+      "sha256": "6436ecae47169980c4a116a6ef50c7d05abc137e662222916b19d72489bfdce5"
+    },
+    "qqp_duplicates.jsonl": {
+      "categories": {
+        "qqp": 1000
+      },
+      "rows": 1000,
+      "sha256": "b36fdca2af5bc065b6fe9b61f73805d45cfa834c9ed664bf2878f982c53e78d8"
+    },
+    "qqp_non_duplicates.jsonl": {
+      "categories": {
+        "qqp": 1000
+      },
+      "rows": 1000,
+      "sha256": "383020e958a73d949fd55a3f85b59f6912cf6cde3914ed0ad3aaf6f848452126"
+    }
+  },
+  "qqp": {
+    "config": "qqp",
+    "dataset": "nyu-mll/glue",
+    "max_chars": 500,
+    "per_label": 1000,
+    "revision": "bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c",
+    "split": "train"
+  },
+  "seed": 20261212
+}

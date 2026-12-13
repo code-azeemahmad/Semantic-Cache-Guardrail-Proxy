@@ -36,7 +36,7 @@ Model names are configured only through `PRIMARY_MODEL`, `FALLBACK_MODEL`, `EMBE
 | pytest, pytest-asyncio, respx, fakeredis, testcontainers, pytest-cov (DA-5) | Tests | All |
 | k6 (Docker image `grafana/k6:2.4.0`, no local install) | Load tests (`steady.js` from T7.7, `overload.js`) | V1 |
 | ruff, mypy, pre-commit, GitHub Actions, gitleaks, pip-audit | Quality and CI | All |
-| matplotlib, pandas, datasets | Eval charts, QQP loading | Eval only (separate dependency group) |
+| matplotlib, pandas, datasets | Eval charts, QQP loading | Eval only (`eval` dependency group, `--group eval`). `datasets==5.2.0` (T8.1), which also brings pandas, pyarrow and huggingface_hub; `matplotlib==3.11.2` (T8.3, report chart) |
 | Cloudflare Tunnel (cloudflared), Cloudflare Access | Public HTTPS, auth in front of Grafana/UI | Deploy |
 | Next.js (App Router, TypeScript), Tailwind, TanStack Query | Admin UI | V1.1 |
 

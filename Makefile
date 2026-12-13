@@ -41,10 +41,21 @@ migrate:
 obs-up:
 	@test -f .env || { echo "Missing .env: copy .env.example to .env and fill in values."; exit 1; }
 	$(COMPOSE_OBS) up -d --wait
+# Threshold sweep (docs/evaluation.md): needs Ollama with EMBED_MODEL and VERIFIER_MODEL, no
+# stores. Builds the dataset first if the QQP sample is missing (git-ignored), then the sweep,
+# then eval/report/report.md and sweep.svg.
+EVAL := $(UV) --group eval python
 eval:
-	@echo "not yet implemented (Phase 8: evaluation)"; exit 1
+	@test -f eval/data/qqp_duplicates.jsonl || $(EVAL) eval/build_dataset.py
+	$(EVAL) eval/sweep.py
+	$(EVAL) eval/make_report.py
+# Latency by cache status (T8.4, AT-7): 200 requests through `make dev` against real Ollama.
+# API_KEY comes from the environment (scripts/create_key.py); writes eval/report/latency.json,
+# then rebuilds the report so its latency section is filled (only when the bench exits 0).
 bench:
-	@echo "not yet implemented (Phase 8: evaluation)"; exit 1
+	@test -n "$$API_KEY" || { echo "Set API_KEY to a tenant key (scripts/create_key.py); see eval/latency_bench.py."; exit 1; }
+	$(UV) python eval/latency_bench.py
+	$(EVAL) eval/make_report.py
 # k6 in Docker on the host network (reaches `make dev` at 127.0.0.1:8000). Settings and the
 # tenant key come from the environment, never the command line: see loadtest/steady.js.
 K6_IMAGE := grafana/k6:2.4.0

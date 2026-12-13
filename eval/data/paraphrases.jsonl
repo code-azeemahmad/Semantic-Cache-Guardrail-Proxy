@@ -18,3 +18,45 @@
 {"a": "Is it 2.5 million users?", "b": "Is it 2500000 users?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
 {"a": "How do I get to the airport?", "b": "How can I get to the airport?", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
 {"a": "Convert 5 celsius to fahrenheit", "b": "Change 5 celsius into fahrenheit", "label": "same", "category": "paraphrase", "source": "T5.3 unit table"}
+{"a": "How do I change my email address?", "b": "How can I update my email address?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Where is my package?", "b": "Where's my parcel?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Can I cancel my order?", "b": "Is it possible to cancel my order?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "What payment methods do you accept?", "b": "Which payment methods do you take?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I delete my account?", "b": "How can I close my account permanently?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "What are your opening hours?", "b": "When are you open?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Do you offer student discounts?", "b": "Is there a discount for students?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How long does delivery take?", "b": "How long will shipping take?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I contact customer support?", "b": "How can I reach customer service?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Can I change my delivery address?", "b": "Is it possible to change the shipping address?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I install Python on Windows?", "b": "How can I install Python on Windows?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "What is the boiling point of water?", "b": "At what temperature does water boil?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How many days are in a leap year?", "b": "How many days does a leap year have?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "What is the tallest mountain in the world?", "b": "Which mountain is the highest in the world?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I convert a string to an integer in Python?", "b": "How can I turn a string into an int in Python?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "What does HTTP stand for?", "b": "What is HTTP short for?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Is there a fee for international transfers?", "b": "Do international transfers cost anything?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I update my billing information?", "b": "How do I change my billing details?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Can I get an invoice for my purchase?", "b": "Can you send me an invoice for my purchase?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "What is your return policy?", "b": "What's your policy on returns?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I turn on dark mode?", "b": "How can I enable dark mode?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Why is my internet slow?", "b": "Why is my internet connection so slow?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "What is the speed of light?", "b": "How fast does light travel?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I make pancakes?", "b": "What is a recipe for pancakes?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How many ounces are in a pound?", "b": "How many ounces make a pound?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Do you ship internationally?", "b": "Do you deliver overseas?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Who wrote Pride and Prejudice?", "b": "Who is the author of Pride and Prejudice?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "What is 15 percent of 200?", "b": "What is 15% of 200?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I print a document from my phone?", "b": "How can I print a document from my phone?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "Can I pay in installments?", "b": "Is it possible to pay in installments?", "label": "same", "category": "paraphrase", "source": "T8.1 hand-written"}
+{"a": "How do I unsubscribe from the newsletter?", "b": "How can I unsubscribe from your newsletter?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Is it unsafe to swim after eating?", "b": "Is it dangerous to swim after eating?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "How do I install the update?", "b": "How can I install the update?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Why was my card declined?", "b": "Why did my card get declined?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Is the museum open late on Fridays?", "b": "Does the museum stay open late on Fridays?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "How do I discover new music?", "b": "How can I find new music?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Can I include a gift message?", "b": "Is it possible to include a gift message?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "What is an index fund?", "b": "What's an index fund?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Do I need to insure my bike?", "b": "Should I insure my bike?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "How do I disable notifications?", "b": "How can I turn off notifications?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "Is coffee bad for you?", "b": "Is coffee unhealthy?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}
+{"a": "How do I undo a sent email?", "b": "How can I undo sending an email?", "label": "same", "category": "paraphrase", "source": "T8.2 held-out"}

@@ -5,6 +5,13 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 ## [Unreleased]
 
 ### Added
+- `eval/build_dataset.py` builds the evaluation dataset:
+  - 1,000 duplicate and 1,000 non-duplicate pairs from Quora Question Pairs (pinned revision, fixed seed);
+  - 180 hand-written near-misses and 62 paraphrases (30 and 12 of them held out, written before the guard change).
+
+  It writes a manifest with each file's checksum. `--check` proves a rebuild reproduces it. The QQP pairs are not committed (Quora's terms).
+- `make eval` runs the semantic-cache threshold sweep (`eval/sweep.py`). It covers thresholds 0.80–0.98 with the mismatch guard off and on, and verifier settings around the chosen threshold. Results are written to `eval/report/` (`sweep.csv`, `pairs.csv`, `summary.json`). It then generates the evaluation report, `eval/report/report.md`, with a hit-rate vs wrong-hit-rate chart (`sweep.svg`).
+- `make bench` runs the latency benchmark (`eval/latency_bench.py`): 200 requests through the running gateway, p50/p95 for L1 hits, L2 hits and misses, and the AT-7 check (an L2 hit's p95 at least 10x faster than a miss's). It loads the primary and embedding models in Ollama first, and reports answers from the fallback model separately (`MISS-FALLBACK`). Results go to `eval/report/latency.json` and the report's latency section. Measured: L1 hit p95 64 ms, L2 hit p95 288 ms, miss p95 5.5 s (AT-7 passes, 19x).
 - `GET /metrics`: Prometheus metrics for requests by tenant, status and cache outcome, latency, cache hits by layer, streaming time to first token and tokens per second, model queue wait and depth, guardrail events, circuit breaker state, fallbacks, rate-limit rejections and semantic-cache similarity. Requires `Authorization: Bearer <METRICS_TOKEN>` (401 without it, or when `METRICS_TOKEN` is unset); Prometheus reads the token from a Compose secret. Keep it off the public network anyway.
 - Request log: every authenticated chat request is recorded in Postgres (`requests`): tenant, key, models, cache outcome, status and outcome, latency, time to first token, queue wait, tokens and guardrail categories, never prompt or answer text. Written in the background in batches, so a slow or stopped database does not slow requests; during an outage up to 10,000 rows wait, then the oldest are dropped.
 - Scheduler (`python -m gateway.scheduler.run`, same image): deletes expired semantic-cache entries every 15 minutes and request-log rows older than 30 days once a day.
@@ -17,6 +24,8 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 - `GET /admin/stats`: for a time window (default the last 24 hours, at most 30 days) and optionally one tenant: requests by outcome and cache status, cache hit rate overall and by layer, p50/p95 latency by cache status, guardrail findings by category and action, and token totals.
 
 ### Changed
+- The default semantic-cache similarity threshold stays at 0.90, now confirmed by the Phase 8 evaluation: 39.8% of duplicate questions hit the cache, with 1.1% wrong hits on a set of near-miss questions (target ≤ 2%). See ADR-007 and the README Results.
+- The semantic cache's mismatch guard now also rejects a cached answer when the two questions differ by a negating prefix (safe vs unsafe, connect vs disconnect) or use opposite words from a small table (allow vs forbid, open vs closed, early vs late, increase vs decrease, buy vs sell and similar). Cache logs can show the new outcome `mismatch:antonym`.
 - Request bodies over 256 KB are rejected with 413 `request_too_large` before they are parsed, whether the size is declared or streamed.
 - While Postgres is down, API keys and tenants used in the last hour keep working: their Redis entries (fresh for 5 minutes) are served stale instead of expiring into 503 `auth_unavailable` after 5 minutes. Revocations and policy changes still apply on the next request while Postgres is up. The Redis auth entries change format (stamped with their read time, kept 1 h); old entries are re-read once from Postgres after the upgrade (ADR-017).
 - Every admin endpoint answers 503 `overloaded` with `Retry-After: 5` when Postgres is down (some answered 500 before).

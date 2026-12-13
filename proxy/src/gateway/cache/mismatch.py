@@ -9,8 +9,14 @@ this order (the first difference names the reason):
 - arithmetic operators, in order, as words or symbols (plus/add/+, minus/subtract/-, times/×/*,
   divided/÷//, power/^, half, double, average, equals/=/≠ ...); "-" and "/" count only
   between digits, so "well-known" and "and/or" are not operators;
-- negations (not, no, never, without, except, nor, none, nothing, nobody, neither, nowhere;
-  "n't" and "cannot" count as "not"), compared as counts;
+- negations (not, no, never, without, except, nor, none, nothing, nobody, neither, nowhere,
+  non; "n't" and "cannot" count as "not"), compared as counts; and negation by prefix: a word
+  on one side that is un/in/im/il/ir/dis/non + a word (4+ letters) on the other side only
+  ("safe" vs "unsafe", "connect" vs "disconnect");
+- antonyms from a small table of opposite poles (allow/forbid, enable/disable,
+  accept/decline, increase/decrease, open/closed, early/late, hot/cold, buy/sell,
+  send/receive ...): a mismatch only when the two sides use different poles of the same
+  group, so a synonym that is not in the table costs nothing;
 - comparison words and symbols (more = greater, less = fewer, before/after, above/below,
   superlatives, `>`, `<`, `>=`, `<=`), compared as sets;
 - direction: the word after from / into / than / versus / vs, and after "to" when the prompt
@@ -27,8 +33,10 @@ When unsure it says mismatch: entities that could not be extracted (`None`), an 
 or a number too large to handle give `uncertain`. Being strict costs hits, never
 correctness; the Phase 8 sweep measures the cost. Known strict spots: "one" as a pronoun,
 "second" as time, "times" in "how many times", "add" as in "add a user", "over" as
-"finished". Not caught by a word-level guard: antonyms without a cue word ("increase" vs
-"decrease the price"); the similarity threshold and the optional verifier cover those.
+"finished", "close" as "near", a prefixed word whose stem is an unrelated word ("inform" vs
+"form"). Not caught: antonyms outside the table or with other prefixes ("normal" vs
+"abnormal"), and two opposite words swapped ("debit ... credit" vs "credit ... debit"); the
+similarity threshold and the optional verifier cover those.
 """
 
 import re
@@ -46,6 +54,7 @@ class MismatchReason(StrEnum):
     NUMBERS = "numbers"
     ARITHMETIC = "arithmetic"
     NEGATION = "negation"
+    ANTONYM = "antonym"
     COMPARISON = "comparison"
     DIRECTION = "direction"
     TIME = "time"
@@ -115,8 +124,49 @@ _ORDINALS: Final = {
 }  # fmt: skip
 
 _NEGATIONS: Final = frozenset(
-    "not no never without except nor none nothing nobody neither nowhere".split()
+    "not no never without except nor none nothing nobody neither nowhere non".split()
 )
+_NEGATING_PREFIXES: Final = ("non", "dis", "un", "in", "im", "il", "ir")
+_MIN_STEM: Final = 4  # "unit" is not un + "it"
+# Opposite poles: (one side's words, the other side's words). Comparatives in _COMPARISONS
+# (later, cheaper, longer ...) are left there; prefix negations (unsafe) need no entry.
+_ANTONYM_GROUPS: Final = (
+    ("allow allows allowed allowing permit permits permitted permitting",
+     "forbid forbids forbade forbidden forbidding prohibit prohibits prohibited prohibiting "
+     "ban bans banned banning"),
+    ("accept accepts accepted accepting approve approves approved approving",
+     "reject rejects rejected rejecting decline declines declined declining refuse refuses "
+     "refused refusing deny denies denied denying"),
+    ("include includes included including", "exclude excludes excluded excluding"),
+    ("enable enables enabled enabling", "disable disables disabled disabling"),
+    ("increase increases increased increasing raise raises raised raising",
+     "decrease decreases decreased decreasing reduce reduces reduced reducing"),
+    ("open opens opened", "close closes closed shut"),
+    ("start starts started starting begin begins began",
+     "stop stops stopped stopping end ends ended finish finishes finished"),
+    ("succeed succeeds succeeded success successful", "fail fails failed failing failure"),
+    ("win wins won winning", "lose loses lost losing"),
+    ("buy buys bought buying purchase purchased", "sell sells sold selling"),
+    ("send sends sent sending", "receive receives received receiving"),
+    ("import imports imported importing", "export exports exported exporting"),
+    ("upload uploads uploaded uploading", "download downloads downloaded downloading"),
+    ("early", "late"),
+    ("warm warmer warmest hot hotter hottest", "cold colder coldest"),
+    ("true", "false"),
+    ("safe", "dangerous risky"),
+    ("good", "bad"),
+    ("cheap", "expensive costly"),
+    ("long", "short"),
+    ("fast quick", "slow"),
+    ("big large huge", "small tiny"),
+    ("high", "low"),
+)  # fmt: skip
+_POLES: Final = {
+    word: (group, pole)
+    for group, poles in enumerate(_ANTONYM_GROUPS)
+    for pole, words in enumerate(poles)
+    for word in words.split()
+}
 _COMPARISONS: Final = {
     "more": "more", "greater": "more", "less": "less", "fewer": "less",
     **{w: w for w in (
@@ -348,6 +398,32 @@ def _negations(text: str) -> Counter[str]:
     return found
 
 
+def _prefix_negated(words: frozenset[str], others: frozenset[str]) -> bool:
+    """A word of `words` is a negating prefix + a word that only `others` has."""
+    only_here, only_there = words - others, others - words
+    return any(
+        word.startswith(prefix) and len(word) - len(prefix) >= _MIN_STEM
+        and word[len(prefix):] in only_there
+        for word in only_here
+        for prefix in _NEGATING_PREFIXES
+    )  # fmt: skip
+
+
+def _poles(words: frozenset[str]) -> dict[int, frozenset[int]]:
+    found: dict[int, set[int]] = {}
+    for word in words:
+        if word in _POLES:
+            group, pole = _POLES[word]
+            found.setdefault(group, set()).add(pole)
+    return {group: frozenset(poles) for group, poles in found.items()}
+
+
+def _opposed(query: frozenset[str], candidate: frozenset[str]) -> bool:
+    """Both sides use an antonym group, with different poles."""
+    left, right = _poles(query), _poles(candidate)
+    return any(left[g] != right[g] for g in left.keys() & right.keys())
+
+
 def _comparisons(text: str) -> frozenset[str]:
     tokens = _tokens(_fold(text))
     words = {_COMPARISONS[t.value] for t in tokens if t.kind == "word" and t.value in _COMPARISONS}
@@ -420,8 +496,13 @@ def check_mismatch(
         return Mismatch(True, MismatchReason.NUMBERS)
     if _operators(query) != _operators(candidate):
         return Mismatch(True, MismatchReason.ARITHMETIC)
-    if _negations(query) != _negations(candidate):
+    query_words, cand_words = frozenset(_words(query)), frozenset(_words(candidate))
+    if _negations(query) != _negations(candidate) or (
+        _prefix_negated(query_words, cand_words) or _prefix_negated(cand_words, query_words)
+    ):
         return Mismatch(True, MismatchReason.NEGATION)
+    if _opposed(query_words, cand_words):
+        return Mismatch(True, MismatchReason.ANTONYM)
     if _comparisons(query) != _comparisons(candidate):
         return Mismatch(True, MismatchReason.COMPARISON)
     if _directions(query) != _directions(candidate):

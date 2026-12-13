@@ -2,7 +2,7 @@
 
 An OpenAI-compatible LLM gateway in front of local [Ollama](https://ollama.com). Client apps change only their `base_url` and API key; every chat request then gets tenant authentication, rate limits and token budgets, PII and prompt-injection guardrails, a two-layer cache (exact match in Redis, semantic match in Qdrant with a mismatch guard), a circuit breaker with model fallback, load shedding, and metrics.
 
-> **Status:** v0.1.0 (MVP, Phases 0–6): auth, limits, guardrails, L1 + L2 cache, fallback and load shedding. Phase 7 (observability) exit passed 2026-12-12: metrics, request log, scheduler, Prometheus + Grafana dashboard and alerts, admin request log and stats. Next: Phase 8 (evaluation). See [`project-management/progress.md`](project-management/progress.md) and [`project-management/changelog.md`](project-management/changelog.md).
+> **Status:** v0.1.0 (MVP, Phases 0–6): auth, limits, guardrails, L1 + L2 cache, fallback and load shedding. Phase 7 (observability) exit passed 2026-12-12: metrics, request log, scheduler, Prometheus + Grafana dashboard and alerts, admin request log and stats. Phase 8 (evaluation) exit passed 2026-12-13: similarity threshold 0.90 hits 39.8% of duplicate questions with 1.1% wrong hits on near-misses, and an L2 hit's p95 is 19x faster than a miss (see Results). Next: Phase 9 (failure and load tests). See [`project-management/progress.md`](project-management/progress.md) and [`project-management/changelog.md`](project-management/changelog.md).
 
 ```python
 from openai import OpenAI
@@ -50,17 +50,18 @@ make test
 
 ## Results
 
-Filled in after Phases 8 and 9 (see [`docs/evaluation.md`](docs/evaluation.md)).
+From Phase 8 ([`eval/report/report.md`](eval/report/report.md), [ADR-007](docs/decisions/ADR-007-similarity-threshold.md); method in [`docs/evaluation.md`](docs/evaluation.md)). Reproduce with `make eval` and `make bench`.
 
 | Metric | Value |
 | --- | --- |
-| Chosen similarity threshold | _TBD_ |
-| Hit rate at threshold | _TBD_ |
-| Wrong-hit rate on near-miss set (target ≤ 2%) | _TBD_ |
-| p50 / p95 latency HIT-L1 | _TBD_ |
-| p50 / p95 latency HIT-L2 | _TBD_ |
-| p50 / p95 latency MISS | _TBD_ |
-| Hardware | Windows 11 laptop, 7.5 GB RAM; Ollama on CPU inside WSL2 (see [dev-environment.md](docs/dev-environment.md)) |
+| Similarity threshold (default) | 0.90, mismatch guard on, verifier off (the ≤ 2% rule alone would pick 0.88; 0.90 keeps a margin) |
+| Hit rate at threshold | 39.8% of 1,000 QQP duplicates; 62.9% of 62 hand-written paraphrases |
+| Wrong-hit rate on near-miss set (target ≤ 2%) | 1.1% (2/180); the guard removes 87 of the 89 near-miss hits the threshold alone would serve |
+| Wrong-hit rate on QQP non-duplicates | 8.2% (noisy labels: many are related questions with the same answer) |
+| p50 / p95 latency HIT-L1 | 26 / 64 ms |
+| p50 / p95 latency HIT-L2 | 216 / 288 ms |
+| p50 / p95 latency MISS | 3,054 / 5,465 ms (an L2 hit's p95 is 19x faster: AT-7 passes) |
+| Hardware | Intel i7-1355U laptop, Windows 11; Ollama 0.40.17 on CPU inside WSL2 with 5.8 GiB (see [dev-environment.md](docs/dev-environment.md)); gemma2:2b, nomic-embed-text |
 
 ## Documentation
 
@@ -92,6 +93,7 @@ Filled in after Phases 8 and 9 (see [`docs/evaluation.md`](docs/evaluation.md)).
 - The fallback model protects against model-level failures (load errors, timeouts, OOM), not against Ollama itself being down. If Ollama is down the proxy returns 503 and still serves cache hits.
 - Heuristic injection detection and automated PII detection reduce risk; they do not guarantee safety. This is a gateway with privacy and safety controls, not a safety guarantee.
 - Cached answers can be stale until TTL expiry or a tenant cache flush.
+- On this CPU the 250 ms L2 budget is tight: in the latency bench 28% of semantic lookups ran out of time and became misses, so live L2 hit rates are below the sweep's (open decision OD-13).
 - PII and injection detection are English-only.
 
 ## License
