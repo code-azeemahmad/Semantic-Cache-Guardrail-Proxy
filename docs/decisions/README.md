@@ -23,6 +23,8 @@ Architecture Decision Records (half a page each) and the open decisions that nee
 | [ADR-015](ADR-015-l2-budget-startup-and-ner.md) | The L2 verifier gets its own deadline; L2 starts off on failure; NER from a second SPACY_MODEL copy | Accepted |
 | [ADR-016](ADR-016-ollama-and-docker-in-wsl2.md) | Ollama and Docker Engine inside WSL2, CPU only | Accepted |
 | [ADR-017](ADR-017-auth-cache-serve-stale.md) | Auth cache serves stale entries while Postgres is down | Accepted |
+| [ADR-018](ADR-018-refuse-before-auth-when-queue-full.md) | Refuse chat requests before authentication while the admission queue is full | Accepted |
+| [ADR-019](ADR-019-per-tenant-admission-share.md) | Give each tenant at most half the model queue | Proposed |
 
 Other choices fixed by the plan and documented in place rather than as ADRs: model assignments ([tech-stack.md](../tech-stack.md)), cache key includes sampling parameters ([design.md §4](../design.md#4-cache-keys)), Cloudflare Tunnel for edge/TLS ([deployment.md](../deployment.md)), Grafana before a custom UI ([roadmap.md](../roadmap.md)). Promote any of them to an ADR if it is ever challenged.
 

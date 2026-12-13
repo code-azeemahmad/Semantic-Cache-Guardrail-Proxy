@@ -59,7 +59,8 @@ bench:
 # k6 in Docker on the host network (reaches `make dev` at 127.0.0.1:8000). Settings and the
 # tenant key come from the environment, never the command line: see loadtest/steady.js.
 K6_IMAGE := grafana/k6:2.4.0
-K6_ENV := API_KEY BASE_URL VUS DURATION REPEAT_RATIO STREAM_RATIO THINK_S MAX_TOKENS SUMMARY_PATH ADMIN_TOKEN TENANT_ID
+K6_ENV := API_KEY BASE_URL VUS DURATION REPEAT_RATIO STREAM_RATIO THINK_S MAX_TOKENS SUMMARY_PATH ADMIN_TOKEN TENANT_ID \
+	PEAK_VUS RAMP_S HOLD_S DOWN_S MAX_LATENCY_MS FAST_MS METRICS_TOKEN MEM_EVERY_S MEM_GROWTH_MB
 K6 := docker run --rm --network host --user $(shell id -u):$(shell id -g) \
 	-v $(CURDIR)/loadtest:/scripts -w /scripts $(foreach v,$(K6_ENV),-e $(v)) $(K6_IMAGE)
 
@@ -67,7 +68,11 @@ load-steady:
 	@test -n "$$API_KEY" || { echo "Set API_KEY to a tenant key (scripts/create_key.py); see loadtest/steady.js."; exit 1; }
 	@mkdir -p loadtest/results
 	$(K6) run steady.js
+# AT-6 (T9.2): ramp to 50 VUs; pass criteria in loadtest/overload.js. METRICS_TOKEN (optional)
+# adds the gateway memory check.
 load-overload:
-	@echo "not yet implemented (Phase 9: load tests)"; exit 1
+	@test -n "$$API_KEY" || { echo "Set API_KEY to a tenant key (scripts/create_key.py); see loadtest/overload.js."; exit 1; }
+	@mkdir -p loadtest/results
+	$(K6) run overload.js
 backup:
 	@echo "not yet implemented (Phase 10: backups)"; exit 1

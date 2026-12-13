@@ -164,3 +164,44 @@ class TestValidation:
 
 def test_slot_type_is_exported() -> None:
     assert Slot is not None
+
+
+class TestRefuseWhenFull:
+    """ADR-018: the early check before authentication only reads the counters."""
+
+    async def test_queue_full_only_when_every_slot_and_waiting_place_is_taken(self) -> None:
+        gate = limiter(inflight=1, queue=2)
+        assert not gate.queue_full
+        slot = await gate.acquire()
+        assert not gate.queue_full  # the slot is busy, but nobody waits yet
+        waiters = [asyncio.ensure_future(gate.acquire()) for _ in range(2)]
+        await settle()
+        assert gate.waiting == 2 and gate.queue_full
+        slot.release()
+        await settle()
+        assert not gate.queue_full  # one waiter took the slot: a waiting place is free
+        for waiter in waiters:
+            waiter.cancel()
+        await asyncio.gather(*waiters, return_exceptions=True)
+
+    async def test_refuse_when_full_raises_overloaded_and_logs_the_early_reason(self) -> None:
+        from structlog.testing import capture_logs
+
+        gate = limiter(inflight=1, queue=1)
+        slot = await gate.acquire()
+        waiter = asyncio.ensure_future(gate.acquire())
+        await settle()
+        with capture_logs() as logs, pytest.raises(OverloadedError) as raised:
+            gate.refuse_when_full()
+        assert raised.value.retry_after_s >= 1
+        assert {
+            "event": "admission_rejected",
+            "admission_reason": "queue_full_early",
+        }.items() <= logs[0].items()
+        assert (gate.inflight, gate.waiting) == (1, 1)  # refusing changes nothing
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)
+        slot.release()
+
+    def test_refuse_when_full_with_room_does_nothing(self) -> None:
+        limiter(inflight=1, queue=1).refuse_when_full()

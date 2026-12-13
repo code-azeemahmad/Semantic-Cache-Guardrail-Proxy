@@ -29,6 +29,7 @@ CLIENT_GONE_STATUS: Final = "499"  # the client left before a response started
 CACHE_VALUES: Final = frozenset({"hit_l1", "hit_l2", "miss", "bypass", "ineligible"})
 LAYERS: Final = frozenset({"l1", "l2"})
 LIMIT_REASONS: Final = frozenset({"rate", "budget"})
+ADMISSION_REASONS: Final = frozenset({"queue_full", "queue_full_early", "queue_timeout"})
 BREAKER_CODES: Final = {BreakerState.CLOSED: 0, BreakerState.HALF_OPEN: 1, BreakerState.OPEN: 2}
 OUTPUT_PII_ACTIONS: Final = {"output-pii-redacted": "redact", "output-pii-flagged": "flag"}
 
@@ -55,6 +56,7 @@ LABEL_NAMES: Final[Mapping[str, tuple[str, ...]]] = {
     "breaker_state": ("model",),
     "fallback_total": (),
     "rate_limited_total": ("reason",),
+    "admission_rejected_total": ("reason",),
     "l2_similarity": (),
     "ratelimit_degraded": (),
 }
@@ -92,6 +94,11 @@ _BREAKER: Final = Gauge(
 )
 _FALLBACK: Final = Counter("fallback_total", "Calls sent to the fallback model")
 _RATE_LIMITED: Final = Counter("rate_limited_total", "Requests refused by limits", ["reason"])
+_ADMISSION_REJECTED: Final = Counter(
+    "admission_rejected_total",
+    "Requests refused by the model queue (503 overloaded), early ones before auth (ADR-018)",
+    ["reason"],
+)
 _L2_SIMILARITY: Final = Histogram(
     "l2_similarity", "Best L2 candidate's cosine similarity", buckets=SIMILARITY_BUCKETS
 )
@@ -184,6 +191,10 @@ def record_fallback() -> None:
 
 def record_rate_limited(reason: str) -> None:
     _RATE_LIMITED.labels(reason=_known(reason, LIMIT_REASONS)).inc()
+
+
+def record_admission_rejected(reason: str) -> None:
+    _ADMISSION_REJECTED.labels(reason=_known(reason, ADMISSION_REASONS)).inc()
 
 
 def record_l2_similarity(score: float) -> None:
