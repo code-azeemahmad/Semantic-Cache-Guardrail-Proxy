@@ -1,0 +1,36 @@
+{
+  "by_status": {
+    "HIT-L1": {
+      "n": 73,
+      "p50_ms": 25.5,
+      "p95_ms": 64.4
+    },
+    "HIT-L2": {
+      "n": 21,
+      "p50_ms": 216.2,
+      "p95_ms": 287.8
+    },
+    "MISS": {
+      "n": 106,
+      "p50_ms": 3053.7,
+      "p95_ms": 5464.8
+    }
+  },
+  "at7": {
+    "ratio": 19.0,
+    "passed": true
+  },
+  "requests": 200,
+  "sheds": 0,
+  "errors": 0,
+  "setup": {
+    "cpu": "13th Gen Intel(R) Core(TM) i7-1355U",
+    "memory_gib": 5.8,
+    "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "primary_model": "gemma2:2b",
+    "embed_model": "nomic-embed-text",
+    "ollama_version": "0.40.17",
+    "threshold": 0.9
+  },
+  "note": "200 requests, one at a time, client-side latency per `X-Cache` (0 shed and retried, 0 errors). AT-7 passes: MISS p95 / HIT-L2 p95 = 19.0x (needs ≥ 10x). Primary model gemma2:2b on Ollama 0.40.17, tenant threshold 0.90; 13th Gen Intel(R) Core(TM) i7-1355U, 5.8 GiB, Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43. MISS-FALLBACK (if any) is a miss the fallback model answered: never cached, and not counted as MISS. Misses include the model's answer; hits include the embedding (L2) and Redis (L1). Reproduce: `make bench` (docs/evaluation.md §4)."
+}

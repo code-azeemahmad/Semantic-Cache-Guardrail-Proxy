@@ -83,7 +83,13 @@ Calls: 594 pairs in the window; verdicts different 540, same 51, timeout 3. Late
 
 ## 6. Latency
 
-Not measured yet: `eval/latency_bench.py` (T8.4) writes `latency.json`, and this section is rebuilt from it.
+| Cache status | Requests | p50 ms | p95 ms |
+|---|---|---|---|
+| HIT-L1 | 73 | 26 | 64 |
+| HIT-L2 | 21 | 216 | 288 |
+| MISS | 106 | 3054 | 5465 |
+
+200 requests, one at a time, client-side latency per `X-Cache` (0 shed and retried, 0 errors). AT-7 passes: MISS p95 / HIT-L2 p95 = 19.0x (needs ≥ 10x). Primary model gemma2:2b on Ollama 0.40.17, tenant threshold 0.90; 13th Gen Intel(R) Core(TM) i7-1355U, 5.8 GiB, Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43. MISS-FALLBACK (if any) is a miss the fallback model answered: never cached, and not counted as MISS. Misses include the model's answer; hits include the embedding (L2) and Redis (L1). Reproduce: `make bench` (docs/evaluation.md §4).
 
 ## 7. Chosen threshold
 

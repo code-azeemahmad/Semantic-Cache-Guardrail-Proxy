@@ -51,7 +51,8 @@ CONNECT_TIMEOUT_S = (
 MAX_RETRY_AFTER_S = 60.0
 MAX_SHEDS = 20
 AT7_FACTOR = 10.0
-STATUS_ORDER = ("HIT-L1", "HIT-L2", "MISS", "BYPASS", "INELIGIBLE")
+STATUS_ORDER = ("HIT-L1", "HIT-L2", "MISS", "MISS-FALLBACK", "BYPASS", "INELIGIBLE")
+PRELOAD_TIMEOUT_S = 300.0  # a cold model load from disk on CPU
 
 
 class Planned(NamedTuple):
@@ -79,6 +80,16 @@ def build_plan(pairs: Sequence[dict[str, Any]], n: int) -> list[Planned]:
         plan.append(Planned(pairs[i % len(pairs)]["a"], "HIT-L1"))
         i += 1
     return plan[:n]
+
+
+def classify(x_cache: str | None, model_used: str | None, primary: str) -> str:
+    """The `X-Cache` value, except that a miss answered by any model but the primary is
+    MISS-FALLBACK: fallback answers are never cached, and timing them as misses would hide that
+    the primary was down."""
+    status = x_cache or "none"
+    if status == "MISS" and model_used is not None and model_used != primary:
+        return "MISS-FALLBACK"
+    return status
 
 
 def percentile(values: Sequence[float], q: float) -> float:
@@ -150,9 +161,10 @@ def note(
         f"{requests} requests, one at a time, client-side latency per `X-Cache` "
         f"({sheds} shed and retried, {errors} errors). {result} "
         f"Primary model {setup['primary_model']} on Ollama {setup['ollama_version']}, "
-        f"tenant threshold {setup['threshold']:.2f}; {setup['cpu']}, "
+        f"threshold {setup['threshold']:.2f} (--threshold); {setup['cpu']}, "
         f"{setup['memory_gib']} GiB, {setup['platform']}. "
-        "Misses include the model's answer; hits include the embedding (L2) and Redis "
+        "MISS-FALLBACK (if any) is a miss the fallback model answered: never cached, and not "
+        "counted as MISS. Misses include the model's answer; hits include the embedding (L2) and Redis "
         "(L1). Reproduce: `make bench` (docs/evaluation.md §4)."
     )
 
@@ -199,6 +211,26 @@ def primary_model(client: httpx.Client) -> str:
     return names[0] if names else "default"
 
 
+def preload(url: str, generate_model: str, embed_model: str) -> None:
+    """Load both models in Ollama directly: a cold load through the gateway outlasts its
+    timeouts, and the router then answers from the fallback (runbook)."""
+    try:
+        httpx.post(
+            f"{url}/api/generate",
+            json={"model": generate_model, "keep_alive": "30m"},
+            timeout=PRELOAD_TIMEOUT_S,
+        ).raise_for_status()
+        httpx.post(
+            f"{url}/api/embed",
+            json={"model": embed_model, "input": "warm", "keep_alive": "30m"},
+            timeout=PRELOAD_TIMEOUT_S,
+        ).raise_for_status()
+    except httpx.HTTPError as exc:
+        raise SystemExit(
+            f"could not load models in Ollama: {type(exc).__name__}"
+        ) from None
+
+
 def ollama_version(url: str) -> str:
     try:
         return str(httpx.get(f"{url}/api/version", timeout=5).json()["version"])
@@ -207,8 +239,8 @@ def ollama_version(url: str) -> str:
 
 
 class Bench:
-    def __init__(self, client: httpx.Client, system: str) -> None:
-        self.client, self.system = client, system
+    def __init__(self, client: httpx.Client, system: str, primary: str) -> None:
+        self.client, self.system, self.primary = client, system, primary
         self.sheds = self.errors = 0
         self.last_start = 0.0
 
@@ -244,10 +276,15 @@ class Bench:
                 self.errors += 1
                 print(f"  HTTP {response.status_code}", file=sys.stderr)
                 return None
-            return response.headers.get("X-Cache", "none"), ms
+            status = classify(
+                response.headers.get("X-Cache"),
+                response.headers.get("X-Model-Used"),
+                self.primary,
+            )
+            return status, ms
 
 
-def run(n: int, threshold: float) -> dict[str, Any]:
+def run(n: int, threshold: float, embed_model: str) -> dict[str, Any]:
     key = os.environ.get("API_KEY", "")
     if not key:
         raise SystemExit("Set API_KEY to a tenant key (scripts/create_key.py).")
@@ -258,16 +295,24 @@ def run(n: int, threshold: float) -> dict[str, Any]:
         headers=headers,
         timeout=httpx.Timeout(TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
     ) as client:
+        primary = primary_model(client)
+        ollama = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+        print(f"  loading {primary} and {embed_model} in Ollama", file=sys.stderr)
+        preload(ollama, primary, embed_model)
         setup = hardware() | {
-            "primary_model": primary_model(client),
-            "ollama_version": ollama_version(
-                os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
-            ),
+            "primary_model": primary,
+            "embed_model": embed_model,
+            "ollama_version": ollama_version(ollama),
             "threshold": threshold,
         }
         run_id = uuid.uuid4().hex[:8]
-        bench = Bench(client, system_prompt(run_id))
-        bench.ask(f"Warm-up {run_id}: say ready.")  # loads the models; not counted
+        bench = Bench(client, system_prompt(run_id), primary)
+        warm = bench.ask(f"Warm-up {run_id}: say ready.")  # not counted
+        if warm is None or warm[0] == "MISS-FALLBACK":
+            raise SystemExit(
+                f"the warm-up was not answered by {primary}: the primary timed out or its "
+                "breaker is open (FM-16). Load it in Ollama, restart the gateway, run again."
+            )
         bench.sheds = bench.errors = 0
         results: list[tuple[str, float]] = []
         for i, step in enumerate(build_plan(load_pairs(), n), 1):
@@ -305,23 +350,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=0.90,
         help="the tenant's similarity_threshold, recorded in the setup (default 0.90)",
     )
+    parser.add_argument(
+        "--embed-model",
+        default=os.environ.get("EMBED_MODEL", "nomic-embed-text"),
+        help="loaded in Ollama before the run with the primary (default: EMBED_MODEL)",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=OUT,
+        help="where to write the results (default eval/report/latency.json, which the report reads)",
+    )
     args = parser.parse_args(argv)
     try:
-        data = run(args.requests, args.threshold)
+        data = run(args.requests, args.threshold, args.embed_model)
     except (
         httpx.TransportError
     ) as exc:  # gateway or Ollama not reachable: no partial file
         raise SystemExit(
             f"gateway unreachable: {type(exc).__name__} (is `make dev` running?)"
         ) from None
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     for status, v in data["by_status"].items():
         print(
             f"{status:<11} n={v['n']:<4} p50={v['p50_ms']:>9.1f} ms  p95={v['p95_ms']:>9.1f} ms"
         )
     print(data["note"])
-    return 0 if data["at7"]["passed"] and not data["errors"] else 1
+    clean = not data["errors"] and "MISS-FALLBACK" not in data["by_status"]
+    return 0 if data["at7"]["passed"] and clean else 1
 
 
 if __name__ == "__main__":

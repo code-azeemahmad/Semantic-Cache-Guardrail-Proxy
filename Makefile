@@ -51,7 +51,7 @@ eval:
 	$(EVAL) eval/make_report.py
 # Latency by cache status (T8.4, AT-7): 200 requests through `make dev` against real Ollama.
 # API_KEY comes from the environment (scripts/create_key.py); writes eval/report/latency.json,
-# then rebuilds the report so its latency section is filled.
+# then rebuilds the report so its latency section is filled (only when the bench exits 0).
 bench:
 	@test -n "$$API_KEY" || { echo "Set API_KEY to a tenant key (scripts/create_key.py); see eval/latency_bench.py."; exit 1; }
 	$(UV) python eval/latency_bench.py

@@ -126,3 +126,25 @@ def test_note_states_hardware_models_and_the_at7_verdict() -> None:
     assert "Test CPU" in text and "gemma2:2b" in text and "0.40.17" in text
     assert "AT-7 passes" in text and "66.7x" in text
     assert "200 requests" in text
+
+
+@pytest.mark.parametrize(
+    ("x_cache", "model_used", "expected"),
+    [
+        ("MISS", "gemma2:2b", "MISS"),
+        ("MISS", "qwen2.5:0.5b", "MISS-FALLBACK"),
+        ("HIT-L1", "gemma2:2b", "HIT-L1"),
+        ("HIT-L2", None, "HIT-L2"),
+        (None, None, "none"),
+    ],
+)
+def test_classify_separates_fallback_answers(
+    x_cache: str | None, model_used: str | None, expected: str
+) -> None:
+    assert lb.classify(x_cache, model_used, "gemma2:2b") == expected
+
+
+def test_summarize_puts_fallback_after_miss() -> None:
+    summary = lb.summarize([("MISS-FALLBACK", 900.0), ("MISS", 3000.0), ("HIT-L1", 5.0)])
+
+    assert list(summary) == ["HIT-L1", "MISS", "MISS-FALLBACK"]

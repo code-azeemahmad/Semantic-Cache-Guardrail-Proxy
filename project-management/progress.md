@@ -7,9 +7,9 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 8: Evaluation |
-| Next task | T8.4 `eval/latency_bench.py`: script done, measurement run pending (needs `.env`) |
+| Next task | T8.5 Finalize ADR-007 (owner: threshold, and whether to raise `L2_TIMEOUT_MS`) |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
-| Blockers | T8.4's run needs the stack (`make up`), and the repo has no `.env` (2026-12-13); the owner creates it. Earlier: Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
+| Blockers | None. Resolved 2026-12-13: `.env` created by the owner for T8.4. Earlier: Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
 | Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
 
 ## Phase tracker
@@ -76,10 +76,26 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 ## Log
 
-### 2026-12-13 (T8.4, script; run pending)
+### 2026-12-13 (T8.4, measured)
+- **Result (`eval/report/latency.json`, report §6):** 200 requests, 0 sheds, 0 errors, 0 fallbacks; i7-1355U, WSL2 with 5.8 GiB, gemma2:2b on Ollama 0.40.17, threshold 0.90.
+
+  | Status | n | p50 ms | p95 ms |
+  | --- | --- | --- | --- |
+  | HIT-L1 | 73 | 26 | 64 |
+  | HIT-L2 | 21 | 216 | 288 |
+  | MISS | 106 | 3,054 | 5,465 |
+
+  **AT-7 passes: 19.0x** (needs ≥ 10x).
+- **Read with care:** the L2 step has a 250 ms deadline (`L2_TIMEOUT_MS`), so a slow lookup becomes a miss, never a slow hit; HIT-L2 p95 cannot go far past ~250 ms plus HTTP, and AT-7 passes almost by construction. The cost shows up in the hit rate: 36 of 127 lookups (28%) timed out. A direct embed alone is p50 148 / p95 232 ms. A timed-out `a` stores no vector, so its `b` finds no candidate: only 21 of 62 paraphrases hit L2, against ~39 the sweep predicts at 0.90. 7 answers were refusals (not cached), so a few exact repeats were misses too. **Owner decision for T8.5:** whether to raise `L2_TIMEOUT_MS` (ADR-015).
+- **Runs that did not count:**
+  - The first run had 200/200 answers from the fallback: gemma2:2b was not loaded, its cold load through the gateway ran past the first-token timeout, and the breaker opened (FM-16). The bench now loads the primary and `EMBED_MODEL` directly in Ollama first, records a fallback answer as `MISS-FALLBACK` (and exits 1), and aborts after the warm-up if the warm-up came from the fallback.
+  - A comparison at `L2_TIMEOUT_MS=600` was inconclusive and is not committed: memory pressure (92 MiB free, 1.6 GiB swap) slowed gemma2:2b to 33–52 s per call while its weights paged back in. 68 of 200 answers came from the fallback, MISS p95 reached 12 s, and 31 lookups still timed out. Rerun on a quieter machine before deciding the budget.
+- **Follow-up (not changed):** a startup failure in `make dev` logs only "Application startup failed": the reason (here `API_KEY_PEPPER is not set`) is dropped by the stdlib log bridge. Found by running the lifespan in a script.
+
+### 2026-12-13 (T8.4, script)
 - `eval/latency_bench.py` with `make bench`. It sends 200 sequential requests through the gateway: per paraphrase pair `a` (miss), `b` (L2 hit if it scores above the threshold and passes the guard), `a` again (L1 hit), then `a` repeats. It records client-side latency by `X-Cache` and writes `eval/report/latency.json` with the AT-7 verdict; `make bench` then rebuilds the report. A per-run tag in the system prompt gives each run a fresh cache scope (the system prompt is in the L1 key and the L2 scope), so no admin flush is needed. Requests are paced 1.05 s apart for the default 60/min policy; a 429/503 is retried after `Retry-After`.
 - Found while testing: under WSL a connection to a closed local port times out instead of being refused, so the client has a 5 s connect timeout (130 s total) and exits with a clear message.
-- 14 new unit tests (`test_latency_bench.py`). **Not run against the stack yet:** there is no `.env` in the repo, so `make up` cannot start. T8.4 stays unticked until the numbers are in.
+- 14 new unit tests (`test_latency_bench.py`). **Not run against the stack yet:** there is no `.env` in the repo, so `make up` cannot start. T8.4 stays unticked until the numbers are in. (Superseded: measured later the same day, see the entry above.)
 
 ### 2026-12-13 (T8.3)
 - `eval/make_report.py` writes `eval/report/report.md` and `sweep.svg` from the sweep outputs. `make eval` runs it after the sweep. Two runs give byte-identical files: the SVG has no date and a fixed hash salt.
