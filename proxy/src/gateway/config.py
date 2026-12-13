@@ -54,8 +54,8 @@ class Settings(BaseSettings):
 
     # Admission and timeouts (docs/design.md section 10)
     max_inflight: int = Field(default=1, gt=0)  # matches OLLAMA_NUM_PARALLEL=1 (CPU)
-    max_queue: int = Field(default=16, gt=0)
-    queue_timeout_s: float = Field(default=10, gt=0)
+    max_queue: int = Field(default=2, gt=0)  # ADR-020: wait + miss p95 within AT-6's 12 s
+    queue_timeout_s: float = Field(default=6, gt=0)  # ADR-020
     ttft_timeout_s: float = Field(default=20, gt=0)
     total_timeout_s: float = Field(default=120, gt=0)
     l2_timeout_ms: int = Field(default=250, gt=0)

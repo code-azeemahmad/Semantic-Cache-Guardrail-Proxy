@@ -249,14 +249,24 @@ async def fill_queue(
     return [running, queued]
 
 
-async def test_a_full_queue_refuses_before_the_key_is_checked() -> None:
+async def overload(app: FastAPI, client: httpx.AsyncClient) -> list[asyncio.Future[httpx.Response]]:
+    """Fill the queue, then send one more request that is refused at the queue itself (step 9,
+    past auth): sustained overload, which arms the early refusal (ADR-020)."""
+    busy = await fill_queue(app, client)
+    at_the_queue = await client.post(URL, json=body(99))
+    assert at_the_queue.status_code == 503
+    assert app.state.limiter.sustained_overload
+    return busy
+
+
+async def test_under_sustained_overload_a_full_queue_refuses_before_the_key_is_checked() -> None:
     gate = asyncio.Event()
     provider = FakeProvider(result=result(), chat_gate=gate)
     limiter = RecordingLimiter()
     app = app_for(provider, max_inflight=1, max_queue=1)
     app.state.rate_gate = make_rate_gate(limiter)
     async with http(app) as client:
-        busy = await fill_queue(app, client)
+        busy = await overload(app, client)
         admitted = len(limiter.admitted)
         bad_key = await client.post(
             URL, json=body(3), headers={"Authorization": "Bearer sk-not-a-real-key"}
@@ -273,6 +283,20 @@ async def test_a_full_queue_refuses_before_the_key_is_checked() -> None:
     assert len(provider.calls) == 2
 
 
+async def test_a_full_queue_alone_still_checks_the_key() -> None:
+    # ADR-020: a spike that only fills the (3-place) queue is not sustained overload
+    gate = asyncio.Event()
+    app = app_for(FakeProvider(result=result(), chat_gate=gate), max_inflight=1, max_queue=1)
+    async with http(app) as client:
+        busy = await fill_queue(app, client)
+        bad_key = await client.post(
+            URL, json=body(3), headers={"Authorization": "Bearer sk-not-a-real-key"}
+        )
+        gate.set()
+        await asyncio.gather(*busy)
+    assert bad_key.status_code == 401
+
+
 async def test_with_room_in_the_queue_a_bad_key_is_still_401() -> None:
     app = app_for(FakeProvider(result=result()), max_inflight=1, max_queue=1)
     async with http(app) as client:
@@ -282,12 +306,12 @@ async def test_with_room_in_the_queue_a_bad_key_is_still_401() -> None:
     assert response.status_code == 401
 
 
-async def test_a_full_queue_does_not_gate_the_models_list() -> None:
+async def test_sustained_overload_does_not_gate_the_models_list() -> None:
     gate = asyncio.Event()
     provider = FakeProvider(result=result(), chat_gate=gate)
     app = app_for(provider, max_inflight=1, max_queue=1)
     async with http(app) as client:
-        busy = await fill_queue(app, client)
+        busy = await overload(app, client)
         models = await client.get("/v1/models")
         unauthenticated = await client.get("/v1/models", headers={"Authorization": ""})
         gate.set()
@@ -296,10 +320,10 @@ async def test_a_full_queue_does_not_gate_the_models_list() -> None:
     assert unauthenticated.status_code == 401  # still behind the key
 
 
-async def test_a_full_queue_refuses_another_tenants_cache_hit() -> None:
-    # The ADR-018 trade-off, kept visible (ADR-019 proposes a per-tenant share): the early check
-    # runs before the key is known, so tenant B's would-be L1 hit is refused while tenant A's
-    # model calls fill the queue, and served again once there is room.
+async def test_another_tenants_cache_hit_is_refused_only_under_sustained_overload() -> None:
+    # The ADR-018 trade-off as narrowed by ADR-020: while tenant A's calls merely fill the
+    # queue, tenant B's L1 hit is served; once a request has been refused at the queue, the
+    # early check (before the key is known) refuses B's hit too, until there is room again.
     redis = fakeredis.FakeAsyncRedis(server=fakeredis.FakeServer(), decode_responses=True)
     provider = FakeProvider(result=result())
     app = app_for(provider, ExactCache(redis), max_inflight=1, max_queue=1)
@@ -308,20 +332,20 @@ async def test_a_full_queue_refuses_another_tenants_cache_hit() -> None:
         assert (await client.post(URL, json=cached, headers=OTHER_HEADERS)).headers[
             "x-cache"
         ] == "MISS"
-        assert (await client.post(URL, json=cached, headers=OTHER_HEADERS)).headers[
-            "x-cache"
-        ] == "HIT-L1"
         gate = asyncio.Event()
         provider.chat_gate = gate
         busy = await fill_queue(app, client)  # tenant A
-        refused = await client.post(URL, json=cached, headers=OTHER_HEADERS)
+        during_spike = await client.post(URL, json=cached, headers=OTHER_HEADERS)
+        assert (await client.post(URL, json=body(99))).status_code == 503  # A, at the queue
+        during_overload = await client.post(URL, json=cached, headers=OTHER_HEADERS)
         gate.set()
         await asyncio.gather(*busy)
-        served = await client.post(URL, json=cached, headers=OTHER_HEADERS)
+        after = await client.post(URL, json=cached, headers=OTHER_HEADERS)
 
-    assert refused.status_code == 503
-    assert refused.json()["error"]["code"] == "overloaded"
-    assert served.headers["x-cache"] == "HIT-L1"
+    assert during_spike.headers["x-cache"] == "HIT-L1"
+    assert during_overload.status_code == 503
+    assert during_overload.json()["error"]["code"] == "overloaded"
+    assert after.headers["x-cache"] == "HIT-L1"
 
 
 def test_the_early_check_runs_on_the_event_loop() -> None:

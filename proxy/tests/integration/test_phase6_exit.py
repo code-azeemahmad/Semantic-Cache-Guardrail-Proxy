@@ -6,9 +6,9 @@ whole gateway (real lifespan: Postgres, Redis, Qdrant containers; real Ollama cl
    again and the 30 s cooldown has passed, two probes close the breaker and the primary
    answers. Default thresholds; the router gets a test clock, so no test sleeps or races the
    cooldown.
-2. 30 concurrent requests with the default limits (MAX_INFLIGHT=1, MAX_QUEUE=16,
-   QUEUE_TIMEOUT_S=10): 1 + 16 = 17 served, 13 rejected quickly with 503 `overloaded` +
-   `Retry-After`. The mock holds every model call on a gate until the 13 rejections are in,
+2. 30 concurrent requests with the default limits (MAX_INFLIGHT=1, MAX_QUEUE=2,
+   QUEUE_TIMEOUT_S=6, ADR-020): 1 + 2 = 3 served, 27 rejected quickly with 503 `overloaded` +
+   `Retry-After`. The mock holds every model call on a gate until the 27 rejections are in,
    so the split does not depend on arrival timing or machine speed. A warm-up request first
    puts the key and tenant in the Redis caches. The tenant runs with `pii_mode=off`: with PII
    scanning on, the PII queue's per-tenant share (12 of 24, ADR-013) would shed part of a
@@ -44,7 +44,7 @@ FALLBACK = "qwen2.5:0.5b"
 COOLDOWN_S = 30.0  # BREAKER_COOLDOWN_S default
 OPENS_AFTER = 10  # BREAKER_MIN_CALLS at 100% failures
 CONCURRENT = 30
-SERVED = 1 + 16  # MAX_INFLIGHT + MAX_QUEUE
+SERVED = 1 + 2  # MAX_INFLIGHT + MAX_QUEUE (ADR-020)
 REJECT_WITHIN_S = 1.0  # AT-6
 GATE_WAIT_S = 5.0  # all rejections must be in well before QUEUE_TIMEOUT_S
 OLLAMA_URL = os.environ.get("EXIT_OLLAMA_URL", "http://localhost:11434")
@@ -116,7 +116,7 @@ async def test_primary_500_falls_back_opens_the_breaker_and_recovers(
     assert state.router.state(PRIMARY) is BreakerState.CLOSED
 
 
-# --- 2. 30 concurrent with limits 1/16 → 17 served, 13 rejected quickly -----------------
+# --- 2. 30 concurrent with limits 1/2 → 3 served, 27 rejected quickly --------------------
 
 
 @pytest.fixture
@@ -127,7 +127,7 @@ async def gated_stack(
         yield stack
 
 
-async def test_thirty_concurrent_requests_serve_seventeen_and_shed_thirteen(
+async def test_thirty_concurrent_requests_fill_the_slot_and_queue_and_shed_the_rest(
     gated_stack: Stack,
 ) -> None:
     stack = gated_stack

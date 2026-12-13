@@ -54,6 +54,9 @@ async def app(engine: AsyncEngine, database_url: str, redis_url: str) -> AsyncIt
         redis_url=redis_url,
         api_key_pepper=TEST_PEPPER,
         admin_token=TEST_ADMIN_TOKEN,
+        # AT-8 tests the rate limiter: a queue that holds the whole admitted burst, so no
+        # request is shed at admission (the default MAX_QUEUE is 2 since ADR-020)
+        max_queue=PARALLEL,
     )
     provider = FakeProvider(result=ChatResult("up", "m", "pong", "stop", Usage(9, 2)))
     application = create_app(settings, provider=provider)

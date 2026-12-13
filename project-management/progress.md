@@ -76,6 +76,34 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 ## Log
 
+### 2026-12-13 (T9.2, fourth run after the owner's restart: AT-6 fail)
+
+- The restart did not reach WSL (the VM had been up 19 h; 2.7 GB of swap still in use). Loading the models took 94 s (`gemma2:2b`) and 52 s (`qwen2.5:0.5b`); once they were resident, 139 MB was free. The memory scenario ran with a one-off `METRICS_TOKEN` passed to `make dev` and to k6 as an environment variable (`.env` not read).
+- k6 saw 4,539 requests, 98.3% shed:
+  - queue_full: 3,813, max **998 ms** (AT-6's 1 s bound holds);
+  - queue_timeout: 647, med 7.3 s, p95 14.9 s, max 29.9 s;
+  - served: **2** (19.4 s and 26.4 s);
+  - 77 unexpected responses (28 client timeouts);
+  - RSS growth during the hold 37.9 MB, under the 64 MB limit, so the **memory check passes**. RSS fell from 685 to 477 MB as pages were swapped out.
+- Gateway log: 2,941 `admission_reason=queue_full_early` (ADR-018 now takes most of the shedding), 426 `queue_full`, 229 `queue_timeout`, 147 PII tenant-share sheds. Auth still timed out on requests admitted past the early check: 111 `key_cache_unavailable`, 55 `auth_unavailable`.
+- Host: about 665 MB swapped in and 885 MB swapped out in 300 s; memory pressure up to 30% (run 3: 18%); `llama-server` used 1,022 CPU-s for 2 answers, so the model's weights were being re-read from swap.
+- `/healthz`: p50 14 ms, p95 367 ms, 18 stalls over 1 s.
+  - The two longest (15.1 s and 10.5 s) coincide with about 6,000 major page faults in the gateway.
+  - One 9.8 s stall had the main thread at 100% CPU with no faults: the event loop is still saturated at times.
+- Finding: the defaults conflict with AT-6's 12 s bound on their own.
+  - A request may wait `QUEUE_TIMEOUT_S` (10 s) and then run a model call (miss p50 3.1 s, p95 5.5 s measured by `make bench` on an idle host). An admitted request that waited longer than about 7–9 s therefore ends after 12 s even on a healthy host.
+  - With 1 slot and about 3 s per call, 16 waiters are about 48 s of work against a 10 s timeout, so most waiters can only time out (647 did here), each after paying for the steps before admission.
+  - Changing `MAX_QUEUE` / `QUEUE_TIMEOUT_S` needs the owner's decision (CLAUDE.md).
+- Reading: two separate problems.
+  - This laptop cannot hold the models, the gateway, the stores, k6 and the editor without swapping, which starves the model.
+  - Independently, the queue defaults allow waits plus generation beyond 12 s.
+- ADR-020 accepted with ADR-018 narrowed to sustained overload, both implemented test-first:
+  - defaults `MAX_QUEUE` 2 and `QUEUE_TIMEOUT_S` 6;
+  - the early refusal fires only while the queue is full and a request was refused at step 9 for a full queue within `SUSTAINED_OVERLOAD_WINDOW_S` (5 s, injected clock in tests). Early refusals do not re-arm it.
+  - New tests: a full queue alone still checks the key (401) and serves another tenant's L1 hit; under sustained overload both are refused before auth; the window lapses; early refusals do not keep it armed.
+  - The AT-8 test pins `max_queue` to its 50-request burst; the Phase 6 exit test expects 3 served / 27 shed.
+  - Unit 2,096 passed; lint and mypy clean. Integration: AT-8 and Phase 6 exit 6/7 at first. The Phase 6 shed test saw all 27 refusals at 1.18–1.30 s (limit 1 s), but it had run in parallel with the full unit suite. Rerun alone, back to back: pre-ADR-018 code (`b97d753`, limits 1/2) 302–379 ms, current code **251–346 ms**, pass. So it was CPU contention from my own parallel run, not a regression.
+
 ### 2026-12-13 (T9.2, ADR-018 implemented; third run: AT-6 fail, host swapping)
 
 - ADR-018 accepted and implemented test-first. `/v1/chat/completions` now has a router dependency, `refuse_when_queue_full`, that runs before `require_principal`. It calls `AdmissionLimiter.refuse_when_full()`, which only reads the counters and raises 503 `overloaded` + `Retry-After: 5` (`reason=queue_full_early`). Unit tests: `TestRefuseWhenFull`, plus `test_chat_admission.py` (a full queue refuses good and bad keys and takes no rate-limit token; with room a bad key is still 401; `/v1/models` is not gated). 2,083 unit tests pass; lint and mypy are clean.

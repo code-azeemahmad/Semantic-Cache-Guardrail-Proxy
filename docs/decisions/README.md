@@ -25,6 +25,7 @@ Architecture Decision Records (half a page each) and the open decisions that nee
 | [ADR-017](ADR-017-auth-cache-serve-stale.md) | Auth cache serves stale entries while Postgres is down | Accepted |
 | [ADR-018](ADR-018-refuse-before-auth-when-queue-full.md) | Refuse chat requests before authentication while the admission queue is full | Accepted |
 | [ADR-019](ADR-019-per-tenant-admission-share.md) | Give each tenant at most half the model queue | Proposed |
+| [ADR-020](ADR-020-shorter-model-queue.md) | Shorter model queue (MAX_QUEUE 2, QUEUE_TIMEOUT_S 6); refuse before auth only under sustained overload | Accepted |
 
 Other choices fixed by the plan and documented in place rather than as ADRs: model assignments ([tech-stack.md](../tech-stack.md)), cache key includes sampling parameters ([design.md §4](../design.md#4-cache-keys)), Cloudflare Tunnel for edge/TLS ([deployment.md](../deployment.md)), Grafana before a custom UI ([roadmap.md](../roadmap.md)). Promote any of them to an ADR if it is ever challenged.
 
