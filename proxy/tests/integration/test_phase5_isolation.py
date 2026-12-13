@@ -193,6 +193,29 @@ async def stack(
         yield started
 
 
+# AT-3 needs every one of its 200 writes to land before it can check isolation. On the CPU
+# laptop under load an L2 lookup can pass its 250 ms budget (no vector is stored, FM-9) and an
+# output PII scan its 300 ms (the write is skipped, FM-10), so the setup misses writes and the
+# test fails before it checks anything. These budgets are not what AT-3 tests; the T9.1 drills
+# raise the same two.
+AT3_L2_TIMEOUT_MS = 5000
+AT3_GUARD_TIMEOUT_MS = 2000
+
+
+@pytest.fixture
+async def at3_stack(
+    engine: AsyncEngine, database_url: str, redis_url: str, qdrant_url: str
+) -> AsyncIterator[Stack]:
+    async with running(
+        database_url,
+        redis_url,
+        qdrant_url,
+        l2_timeout_ms=AT3_L2_TIMEOUT_MS,
+        guard_timeout_ms=AT3_GUARD_TIMEOUT_MS,
+    ) as started:
+        yield started
+
+
 @pytest.fixture
 def own_qdrant() -> Iterator[Any]:
     """A Qdrant container this test may pause or stop (the session one stays up)."""
@@ -216,7 +239,8 @@ def url_of(container: Any) -> str:
 # --- AT-3: tenant isolation on L1 and L2 -----------------------------------------------------
 
 
-async def test_at3_tenant_b_never_gets_tenant_a_answers_on_l1_or_l2(stack: Stack) -> None:
+async def test_at3_tenant_b_never_gets_tenant_a_answers_on_l1_or_l2(at3_stack: Stack) -> None:
+    stack = at3_stack
     a, b = await stack.tenant("a"), await stack.tenant("b")
     prompts = random_prompts(20261211, PROMPTS)
     for prompt in prompts:

@@ -48,19 +48,33 @@ The Qdrant, Redis, invalid-primary and Ollama-unreachable drills are automated i
 
 ## 4. Drill results
 
-Fill in during Phase 9 (date, commit, hardware, numbers, Grafana screenshot path under `docs/img/`).
+Filled in during Phase 9 (T9.3). Hardware for every row: i7-1355U laptop (2 performance + 8 efficiency cores, 15 W), WSL2 VM with 5.9 GB RAM and 4 GB swap, CPU only, `gemma2:2b` primary and `qwen2.5:0.5b` fallback. Grafana screenshots are in [§4.1](#41-grafana-steady-run).
 
 | AT | Date | Commit | Result | Numbers | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| AT-1 Primary fails | | | | breaker opened after __ requests | |
-| AT-2 Qdrant stopped | | | | added p95 __ ms | |
-| AT-3 Tenant isolation | | | | 0 / 100 cross hits | |
-| AT-4 PII handling | | | | 0 raw values found | |
-| AT-5 Interrupted stream | | | | upstream closed in __ ms | |
-| AT-6 Overload | | | | max latency __ s; shed __% | |
+| AT-1 Primary fails | 2026-12-13 | T9.1 (`224e1ba`) | pass | Missing primary on real Ollama: every answer from `qwen2.5:0.5b`, breaker open after **10** requests; after the model existed and the 5 s test cooldown passed, 3 of 3 answered by the primary and the breaker closed | `tests/e2e/test_failures.py`; mock 500 → open at 10 → recovery: `tests/integration/test_phase6_exit.py` |
+| AT-2 Qdrant stopped | 2026-12-13 | `ed46dd0` | pass | Added p95 **−165 ms** (MISS p95 348 ms up, 183 ms down, 40 MISS each: L2 is skipped at once after the first failure). Real Ollama drill: cached prompt `HIT-L1`, new prompts 200 `MISS`, L2 back 29 s after Qdrant start, no restart | `tests/integration/test_phase5_isolation.py`; `tests/e2e/test_failures.py` |
+| AT-3 Tenant isolation | 2026-12-13 | `ed46dd0` + AT-3 fixture | pass (2 of 2 runs) | **0 / 100** cross hits on L1 and L2 (tenant B all MISS; positive control: A's repeats HIT-L2). Earlier the same day it failed 3 times before checking isolation: under host load L2 lookups and output scans passed their budgets, so setup writes were missing. The test now raises those two budgets (5000 / 2000 ms), as the T9.1 drills do | `tests/integration/test_phase5_isolation.py` |
+| AT-4 PII handling | 2026-12-13 | `ed46dd0` | pass | Model receives placeholders only; 0 raw values in the JSON log stream, handler records and raw stdout/stderr over every PII path (all `pii_mode`s, stream and not, blocks, timeouts, failures), and none echoed in error bodies. Stores: the 30 PII values sent under each `pii_mode` (stream and not), plus PII answers in streaming and buffered mode; 0 raw values in every Redis key and value, every Qdrant payload and every row of every Postgres table, with positive controls (clean entries in L1 and L2, `off` prompts in L1 only, a request-log row per request). 3 of 3 runs | `tests/unit/test_pii_never_logged.py`, `tests/integration/test_at4_pii_stores.py` |
+| AT-5 Interrupted stream | 2026-12-13 | `ed46dd0` | pass | Upstream closed **within 1 s** of a client disconnect (asserted bound, mid-stream, before the response and during keep-alive); an interrupted or incomplete upstream stream and a client hang-up mid-stream are never cached in L1 or L2 | `tests/unit/api/test_disconnect.py`; `tests/integration/test_phase4_exit.py` |
+| AT-6 Overload | 2026-12-13 | `ed46dd0` (ADR-018, ADR-020) | **accepted as host-limited** (owner); counted as a pass for the Phase 9 exit (T9.4) | Refusals within 1 s with `Retry-After`: max 990 / 998 / 989 ms over runs 3–5 (3,529–3,994 queue-full each), shed 97.5–98.3%. Memory flat with the gateway resident: +37.9 MB (run 4, limit 64). Not measurable here: "no request > 12 s" (runs 3–5 served 1, 2 and 0 answers, the model starved by swapping) | `loadtest/overload.js`; `project-management/progress.md` (T9.2 runs 1–5) |
 | AT-7 Latency | 2026-12-13 | T8.4 | pass, 19.0x (MISS p95 / HIT-L2 p95) | p50/p95: L1 26/64 ms, L2 216/288 ms, MISS 3,054/5,465 ms; 28% of L2 lookups hit the 250 ms deadline (FM-9), so L2 p95 is bounded by it | `eval/report/latency.json`, report §6 |
 | FM-3 Postgres killed (T7.8, Phase 7 exit) | 2026-12-12 | T7.8 | pass, with a limit | `steady.js`, Postgres SIGKILLed at +150 s for 94 s: L1 hits p50 98 → 72 → 34 ms (before / down / after), no Postgres-caused errors, request log `request_log_write_failed` then `request_log_recovered`, 0 rows lost (`/admin/stats` 85 = k6 73 + 12 warm-up). Limit: a hits-only run whose key entry expired during a 98 s outage got 6 × 503 `auth_unavailable` (fixed by ADR-017, see the OD-11 drill below) | `project-management/progress.md` (T7.8) |
 | FM-3 OD-11 drill (serve stale, ADR-017) | 2026-12-12 | T7.9 | pass | Key cached, Postgres stopped 400 s: `/v1/models` 200 at +60/+200/+310/+400 s, `key_served_stale` / `tenant_served_stale` with `age_s` 348–552; an uncached key 503; 200 after restart | `project-management/progress.md` (T7.9) |
 | AT-8 Rate limit | 2026-12-10 | T2.10 | pass | 10/50 over 20 of 20 runs (HTTP, real Redis 7 + Postgres 16, fake model) | `tests/integration/test_phase2_exit.py` |
 | AT-9 Near-miss | 2026-12-13 | T8.6 | pass, 1.1% at 0.90 (2/180) | guard on, verifier off; 1.7% (3/180) at 0.88, the §3 rule's pick; 49.4% at 0.90 with the guard off | `eval/report/report.md` §3–4, `eval/report/sweep.csv` |
-| AT-10 Redis stopped | | | | recovered in __ s | |
+| AT-10 Redis stopped | 2026-12-13 | T9.1 (`224e1ba`) | pass | Known key authenticated from Postgres, answers 200, burst 10 halved to 5 admitted then 429 `rate_limited` + `Retry-After`; `HIT-L1` and Redis limits back **41 s** after start, no restart | `tests/e2e/test_failures.py` |
+
+### 4.1 Grafana: steady run
+
+`make load-steady` (5 VUs, 5 min, `steady.js`) on 2026-12-13, 13:59–14:05 UTC, against `make dev` on `ed46dd0` plus the T9.3 test changes, fresh tenant `steady-t93` with the default policy, after a Windows restart (`gemma2:2b` at 0.086 s per token warm). Grafana was stopped during the run (Prometheus recorded it) and started again for the screenshots: on this 5.9 GB host, a dashboard left open on a 10 s refresh had earlier driven Grafana to ~10 cores and starved the gateway.
+
+k6 summary, end to end: HIT-L1 n=52, p50 23 ms, p95 56 ms; MISS n=37, p50 4.0 s, p95 7.7 s; hit rate 0.578 (52/90). One request (1.1%) was refused with 503 after the full 6 s queue wait (`queue_timeout`, ADR-020), which fails `steady.js`'s own pacing check (`gw_shed < 1%`). No HIT-L2: 30 of 51 L2 lookups passed the 250 ms budget (FM-9) and the other 21 found no candidate. AT-7's L2 numbers come from `eval/latency_bench.py` (row above). The dashboard's hit rate over the range (50.5%) also counts the warm-up request and Prometheus' range rounding.
+
+![Traffic and latency rows: hit rate by layer, p50/p95 by cache status, time to first token, upstream tokens/s](img/grafana-overview.png)
+
+![Capacity and breaker row: queue depth against MAX_QUEUE 2, queue wait, both breakers closed, Redis rate limits, no fallback calls](img/grafana-capacity.png)
+
+![Guardrails and limits row: no guardrail events or rate-limit rejections (clean prompts, default policy); one queue_timeout refusal](img/grafana-guardrails.png)
+
+Not in screenshots: AT-1, AT-2 and AT-10 ran against throwaway test containers that Prometheus does not scrape (T9.1), and the AT-6 overload runs were not captured in Grafana; their numbers are in the table above.

@@ -6,8 +6,8 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 9: Failure and load tests (Phase 8 exit passed 2026-12-13) |
-| Next task | T9.2 `loadtest/overload.js`: fails AT-6. ADR-018 (refuse before auth while the queue is full) implemented: queue-full refusals now all within 1 s (max 990 ms, was 22 s). Still failing on queue-timeout latency and client timeouts during a run with the host swapping; needs a rerun on a host with free memory |
+| Current phase | Phase 10: Deployment, hardening, docs (Phase 9 exit passed 2026-12-13) |
+| Next task | T10.1: multi-stage non-root Dockerfile, spaCy baked in |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
 | Blockers | None. Resolved 2026-12-13 (T9.1): `gemma2:2b` had slowed to 10–11 s per token (Windows host side); back to ~0.15 s per token after the owner restarted Windows. Earlier: none. Resolved 2026-12-13: `.env` created by the owner for T8.4. Earlier: Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
 | Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); OD-13 (raised in T8.4): raise `L2_TIMEOUT_MS`? (would amend ADR-015). Decided 2026-12-13: default threshold stays 0.90 (ADR-007). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
@@ -25,7 +25,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
 | 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min; lifted to 1 h by ADR-017, 2026-12-12); Grafana memory fixed |
 | 8 Evaluation | Exit passed | 2026-12-12 | 2026-12-13 | Seeded dataset (20261212); sweep with guard negation/antonym fix; **0.90 adopted** (ADR-007; rule pick 0.88): QQP dup 39.8%, paraphrases 62.9%, near-miss 1.1% (2/180); latency AT-7 19.0x; reproducible from scratch; OD-13 opened |
-| 9 Failure and load | In progress | 2026-12-13 | | T9.1 done (owner accepted the host stall as a laptop limit): drills pass on real Ollama: AT-1 breaker open after 10, L2 back 29 s after Qdrant start, Redis back 41 s after start; a second run 3/4 (host stall) |
+| 9 Failure and load | Exit passed | 2026-12-13 | 2026-12-13 | Exit 2026-12-13: AT-1..AT-10 pass (AT-6 host-limited, counted by the owner); lint, mypy, 2,099 unit, 171 integration, 7 e2e green. T9.1 done (owner accepted the host stall as a laptop limit): drills pass on real Ollama: AT-1 breaker open after 10, L2 back 29 s after Qdrant start, Redis back 41 s after start; a second run 3/4 (host stall) |
 | 10 Deploy (v1.0.0) | Not started | | | |
 | 11 Admin UI (v1.1.0) | Not started | | | |
 
@@ -75,6 +75,69 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
 
 ## Log
+
+### 2026-12-13 (T9.4: Phase 9 exit passed)
+
+- Owner's decision: AT-6, accepted as host-limited in T9.2, counts as a pass for the exit. The gateway's half passes (refusals within 1 s with `Retry-After`, memory flat); "no request > 12 s" cannot be measured on this laptop.
+- Exit check, run on the working tree (`ed46dd0` plus the T9.3 test and doc changes), with the dev gateway and Grafana stopped to give the tests memory:
+  - `make lint` and `make typecheck`: clean.
+  - `make test`: 2,099 passed (1 min 51 s).
+  - `make test-int`: 171 passed, none skipped (6 min 22 s), including AT-3 (with its fixture), AT-4 store half, AT-5 integration, AT-8 and the Phase 6 queue test.
+  - `make test-e2e`: 7 passed, none skipped (6 min 35 s): the four T9.1 drills (Qdrant, Redis, invalid primary, Ollama down; AT-1, AT-2, AT-10) and the Phase 1 real-Ollama tests.
+  - No leftover test containers; no `e2e-t91-primary` alias in Ollama.
+- AT-1..AT-10 per failure-modes.md §4: AT-1, AT-2, AT-3, AT-4, AT-5, AT-7, AT-8, AT-9, AT-10 pass; AT-6 host-limited, counted. T9.4 ticked; Phase 9 done. Next: T10.1.
+
+### 2026-12-13 (T9.3 done: Grafana steady run and screenshots)
+
+- Screenshots of a `make load-steady` run (5 VUs, 5 min, 13:59–14:05 UTC, new tenant `steady-t93`, default policy) are in `docs/img/` and linked in failure-modes.md §4.1: traffic and latency, capacity and breaker, guardrails and limits.
+  - k6: HIT-L1 p50 23 / p95 56 ms (n=52); MISS p50 4.0 / p95 7.7 s (n=37); hit rate 0.578 (52/90). One 503 `queue_timeout` (1.1%) failed the script's `gw_shed < 1%` pacing check. No HIT-L2: 30 of 51 L2 lookups timed out at 250 ms (FM-9), 21 found no candidate. Breakers closed throughout, no fallback calls.
+- Getting a clean run took four tries, all host-side:
+  - port 8000 was held by another project's container (owner stopped it);
+  - a Grafana tab on a 10 s refresh drove Grafana to ~10 cores (load average 28) and starved the gateway's Redis and Qdrant calls; the tab was closed and Grafana stopped during the run;
+  - memory thrashing (300–600 MB/s page-ins with 70 MB free);
+  - `gemma2:2b` at 5–13 s per token. `wsl --shutdown` did not fix it; a Windows restart did (0.086 s per token warm), as in T9.1.
+- T9.3 ticked.
+
+### 2026-12-13 (T9.3: AT-4 store half written, AT-4 passes)
+
+- New integration test `tests/integration/test_at4_pii_stores.py` (no gateway change). It sends the 30 PII values of the T3.6 table under each `pii_mode` (off, flag, redact, block), alternating stream and not, then answers carrying PII for clean prompts (streaming and buffered output). It scans every Redis key and value, every Qdrant payload and every row of every Postgres table, value by value, with the log half's matcher (as written, lowercased, bare digits).
+  - Result: 0 raw values in any store; the model received placeholders only under `redact` and nothing under `block`; the embedding model never saw a raw value; buffered + redact delivered a redacted answer. 3 of 3 runs pass, about 40 s each.
+  - Positive controls: a clean prompt per scanning tenant is in L1 and L2 and is found by the scan; the `off` tenant's PII prompts are in L1 (digest keys) and nothing of that tenant is in L2 (ADR-015); the request log has a row for every request.
+  - First run failed on my control, not the gateway: I had expected `off` to write L2 for a clean prompt; it never writes L2 at all (`orchestrator.py`, ADR-015).
+  - AT-4 recorded as pass in failure-modes.md §4.
+
+### 2026-12-13 (T9.2 done: AT-6 accepted as host-limited; T9.3 started)
+
+- Owner's decision after five overload runs: AT-6 is accepted as limited by the host, like the T9.1 memory stall. T9.2 is ticked.
+  - **Pass, gateway side:** every rate-limit or queue-full refusal arrives within 1 s with `Retry-After` (max 990 / 998 / 989 ms in runs 3–5, since ADR-018). Memory stays flat with the gateway resident (run 4: 37.9 MB growth, limit 64 MB).
+  - **Not measurable on this laptop:** "no request > 12 s". With the models, gateway, stores, k6, the editor and other sessions in a 5.9 GB VM, the model was starved by swapping in runs 3–5 (1, 2 and 0 answers).
+  - ADR-020 sized the queue so that the bound holds on an idle host (6 s wait + 5.5 s miss p95).
+- T9.3 started: the results table in failure-modes.md §4 now has AT-1 to AT-6 and AT-10 (AT-7, AT-8 and AT-9 were already in), with the hardware line.
+  - Reran on `ed46dd0`: AT-4 log half and AT-5 unit tests (58 pass); Phase 4 exit and Phase 5 isolation (16 of 17).
+  - **AT-2:** added p95 −165 ms.
+  - **AT-3** failed on missing setup writes under host load (22 L2 lookup timeouts, 1 output-scan timeout). It now has its own fixture raising `L2_TIMEOUT_MS` to 5000 and `GUARD_TIMEOUT_MS` to 2000, as the T9.1 drills do, and passes 2 of 2 (0/100 cross hits).
+  - **Gap: the AT-4 store half** (Redis, Qdrant and Postgres scanned for raw PII) has no test. AT-4 is recorded as partial.
+  - **Doc fix:** testing.md said AT-3, AT-4, AT-5 and AT-8 run in CI. CI runs only `make test` (unit), so the integration ones run locally only.
+  - **Still to do for T9.3:** Grafana screenshots under `docs/img/`.
+
+### 2026-12-13 (T9.2, fifth run, ADR-020 defaults: AT-6 fail, model starved)
+
+- Setup: the scratchpad had been cleared, so a new key was issued for `overload-t92` with `scripts/create_key.py` (straight into a private file). The tenant policy was unchanged (rpm 100000, burst 10000, redact). A one-off `METRICS_TOKEN` was set by environment variable.
+- Host: swap was clear at the start of the session, but loading the three models took 248 s (`qwen2.5:0.5b`) and over 300 s (`gemma2:2b`, timed out), and swap climbed to 2.2 GB within about 12 minutes (load 21, memory pressure about 12% full). `nomic-embed-text` and `qwen2.5:0.5b` were unloaded for the run, because the test bypasses the cache and never calls them; this freed about 860 MB. The run started at the owner's request with load 5.4 (not settled).
+- k6 saw 4,539 requests, 97.5% shed:
+  - queue_full: 3,994, max **989 ms** (AT-6's 1 s bound holds again);
+  - queue_timeout: 433, med 2.9 s, max 29 s;
+  - served: **0**;
+  - 112 unexpected responses (110 client timeouts).
+  - RSS growth 116 MB, which fails the 64 MB check. But the gateway started at 49 MB RSS (normally about 685 MB), so it was mostly swapped out and the growth is paging back in; run 4 measured 37.9 MB with the gateway resident.
+- Gateway log:
+  - 3,557 `queue_full_early`, 453 `queue_full`, 38 `queue_timeout`;
+  - 53 `admission_overload_started` (it re-arms as places free);
+  - 156 PII tenant-share sheds;
+  - 6 `upstream_timeout` (no first token within 20 s);
+  - auth unavailable 33, key cache unavailable 121.
+- `/healthz`: p50 13 ms, p95 375 ms, max 16.2 s, 18 stalls over 1 s, 5 failed. About 240 MB swapped in during the run. The rewritten monitor's gateway figures (12 major faults, main thread never ≥90%) are not trustworthy: with the gateway at 49 MB RSS it probably picked uvicorn's reloader parent.
+- Reading: the gateway-side criteria hold (fast refusals with `Retry-After`; memory flat when resident, run 4). The model cannot serve on this laptop while the gateway, the stores, k6, the editor and other sessions share 5.9 GB. That is the third run in a row decided by memory.
 
 ### 2026-12-13 (ADR-020 reliability review fixes)
 
