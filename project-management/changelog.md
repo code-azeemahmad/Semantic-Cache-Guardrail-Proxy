@@ -7,7 +7,7 @@ All notable user-visible changes. Format based on [Keep a Changelog](https://kee
 ### Added
 - `eval/build_dataset.py` builds the evaluation dataset:
   - 1,000 duplicate and 1,000 non-duplicate pairs from Quora Question Pairs (pinned revision, fixed seed);
-  - 150 hand-written near-misses and 50 paraphrases.
+  - 180 hand-written near-misses and 62 paraphrases (30 and 12 of them held out, written before the guard change).
 
   It writes a manifest with each file's checksum. `--check` proves a rebuild reproduces it. The QQP pairs are not committed (Quora's terms).
 - `make eval` runs the semantic-cache threshold sweep (`eval/sweep.py`). It covers thresholds 0.80–0.98 with the mismatch guard off and on, and verifier settings around the chosen threshold. Results are written to `eval/report/` (`sweep.csv`, `pairs.csv`, `summary.json`). It then generates the evaluation report, `eval/report/report.md`, with a hit-rate vs wrong-hit-rate chart (`sweep.svg`).

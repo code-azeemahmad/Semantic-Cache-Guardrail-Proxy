@@ -6,11 +6,11 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 | Field | Value |
 | --- | --- |
-| Current phase | Phase 8: Evaluation |
-| Next task | T8.6 **(exit)** near-miss wrong-hit ≤ 2%, hit rate stated, reproducible with seed |
+| Current phase | Phase 9: Failure and load tests (Phase 8 exit passed 2026-12-13) |
+| Next task | T9.1 `tests/e2e/test_failures.py` |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
 | Blockers | None. Resolved 2026-12-13: `.env` created by the owner for T8.4. Earlier: Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
-| Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
+| Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); OD-13 (raised in T8.4): raise `L2_TIMEOUT_MS`? (would amend ADR-015). Decided 2026-12-13: default threshold stays 0.90 (ADR-007). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
 
 ## Phase tracker
 
@@ -24,7 +24,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 5 L2 cache | Exit passed | 2026-12-11 | 2026-12-11 | Through the gateway with real embeddings: paraphrases 12/20 HIT-L2, near-misses 0/46 served; AT-3 L1+L2, 1 s TTL, Qdrant stopped/paused pass; ADR-015 |
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
 | 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min; lifted to 1 h by ADR-017, 2026-12-12); Grafana memory fixed |
-| 8 Evaluation | In progress | 2026-12-12 | | T8.1 dataset (seed 20261212); T8.2 sweep, then guard negation fix (owner): guard on, **0.88 chosen** (QQP dup 45.5%, paraphrases 72.6%, near-miss 1.7%, 3/180) |
+| 8 Evaluation | Exit passed | 2026-12-12 | 2026-12-13 | Seeded dataset (20261212); sweep with guard negation/antonym fix; **0.90 adopted** (ADR-007; rule pick 0.88): QQP dup 39.8%, paraphrases 62.9%, near-miss 1.1% (2/180); latency AT-7 19.0x; reproducible from scratch; OD-13 opened |
 | 9 Failure and load | Not started | | | |
 | 10 Deploy (v1.0.0) | Not started | | | |
 | 11 Admin UI (v1.1.0) | Not started | | | |
@@ -75,6 +75,16 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
 
 ## Log
+
+### 2026-12-13 (T8.6, Phase 8 exit: pass)
+- **Near-miss wrong hits ≤ 2% at the adopted threshold:** 1.1% (2/180) at 0.90, guard on, verifier off (AT-9 pass).
+- **Hit rate stated:** 39.8% of QQP duplicates, 62.9% of paraphrases, in ADR-007, the README Results and report §7.
+- **Reproducible with the seed**, checked from scratch, not from caches:
+  - the QQP files deleted and rebuilt from the pinned revision: byte-identical to the committed manifest, `--check` OK;
+  - `sweep.py --no-cache` (9 min): every pair score identical (max difference 0.0), all 38 rows without the verifier identical;
+  - only the verifier varies: 6 of 594 verdicts (5 involve its 1.5 s timeout, 1 flipped same → different), moving four band-0.10 rows by one pair; verifier p95 630 → 717 ms. The verifier is off by default, so nothing adopted depends on it. The committed outputs were kept, since ADR-007 and the report cite them.
+- `make test`: 2,077 passed.
+- **Carried into later phases:** OD-13 (`L2_TIMEOUT_MS`, comparison run on a machine that is not swapping); the guard's five false rejections (report §8); the startup-failure log gap in `make dev`.
 
 ### 2026-12-13 (T8.5)
 - **Owner decisions:** keep the default threshold at **0.90** (the §3 rule picks 0.88; 0.90 keeps a margin: near-miss wrong hits 1.1% against 1.7%, and 0.87 is already over 2%). No migration: the `policies` server default is already 0.90. Keep `L2_TIMEOUT_MS` at 250 ms for now; OD-13 records the T8.4 finding and the comparison run still needed.

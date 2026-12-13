@@ -114,7 +114,7 @@ def chart(rows: Sequence[dict[str, Any]], chosen: float, path: Path) -> None:
     best = pick(rows, chosen, True)
     left.plot([100 * best["near_miss_rate"]], [100 * best["qqp_dup_rate"]], marker="o",
               markersize=11, markerfacecolor="none", markeredgecolor=INK, markeredgewidth=1.5)  # fmt: skip
-    left.annotate(f"chosen {chosen:.2f}", (100 * best["near_miss_rate"], 100 * best["qqp_dup_rate"]),
+    left.annotate(f"rule pick {chosen:.2f}", (100 * best["near_miss_rate"], 100 * best["qqp_dup_rate"]),
                   textcoords="offset points", xytext=(-68, 6), fontsize=8, color=INK)  # fmt: skip
     # symlog: linear up to 1%, logarithmic above, so the guard-on curve (0-4%) is readable
     # beside guard off (up to 93%); 0% stays plottable.
@@ -153,7 +153,7 @@ def chart(rows: Sequence[dict[str, Any]], chosen: float, path: Path) -> None:
             label=label,
         )
     right.axvline(chosen, color=INK_2, linewidth=1, linestyle=":")
-    right.text(chosen + 0.002, 95, f"chosen {chosen:.2f}", color=INK_2, fontsize=8)
+    right.text(chosen + 0.002, 95, f"rule pick {chosen:.2f}", color=INK_2, fontsize=8)
     right.set_ylim(0, 100)
     right.set_xlabel("Similarity threshold (guard on)")
     right.set_ylabel("Share of pairs (%)")
@@ -258,7 +258,7 @@ def section_sweep(rows: Sequence[dict[str, Any]], chosen: float) -> str:
     body = [
         rate_row(
             pick(rows, t, True),
-            f"{t:.2f}" + (" (chosen)" if abs(t - chosen) < 1e-9 else ""),
+            f"{t:.2f}" + (" (rule pick)" if abs(t - chosen) < 1e-9 else ""),
         )
         for t in near
         if 0.80 <= t <= 0.98
@@ -268,7 +268,7 @@ def section_sweep(rows: Sequence[dict[str, Any]], chosen: float) -> str:
         "Left: each point is a threshold (0.80 to 0.98); up and to the left is better. The x "
         "axis is linear to 1% and logarithmic above, so both curves fit. "
         "Right: the four rates with the guard on. Full numbers: [sweep.csv](sweep.csv).\n\n"
-        "### Around the chosen threshold (guard on)\n\n" + table(RATE_HEADER, body)
+        "### Around the rule's pick (guard on)\n\n" + table(RATE_HEADER, body)
     )
 
 
@@ -382,7 +382,7 @@ def section_choice(rows: Sequence[dict[str, Any]], chosen: float) -> str:
     below = max(lower, key=lambda r: r["threshold"]) if lower else None
     default = pick(rows, DEFAULT_THRESHOLD, True)
     lines = [
-        "## 7. Chosen threshold",
+        f"## 7. Threshold: rule pick {chosen:.2f}, adopted {DEFAULT_THRESHOLD:.2f}",
         "",
         (
             "Rule (evaluation.md §3): the highest QQP-duplicate hit rate whose near-miss wrong-hit "
@@ -446,7 +446,7 @@ def section_failures(pairs: Sequence[dict[str, str]], chosen: float) -> str:
 
     qqp_wrong = sum(1 for p in pairs if p["group"] == "qqp_non" and served(p))
     return (
-        f"## 8. Known failures at {chosen:.2f}\n\n"
+        f"## 8. Known failures at the rule pick ({chosen:.2f})\n\n"
         "Near-misses served the cached answer (wrong hits):\n\n"
         + table(
             ("Score", "Category", "Source", "Cached / query"), rows(leaks, "category")

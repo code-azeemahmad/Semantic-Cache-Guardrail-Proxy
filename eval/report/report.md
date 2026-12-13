@@ -45,14 +45,14 @@ Hand-written pairs by origin. `T8.2 held-out` pairs were committed before the gu
 
 Left: each point is a threshold (0.80 to 0.98); up and to the left is better. The x axis is linear to 1% and logarithmic above, so both curves fit. Right: the four rates with the guard on. Full numbers: [sweep.csv](sweep.csv).
 
-### Around the chosen threshold (guard on)
+### Around the rule's pick (guard on)
 
 | Setting | QQP duplicates hit | Paraphrases hit | QQP non-duplicates wrong | Near-misses wrong | Wrong hits / eligible |
 |---|---|---|---|---|---|
 | 0.85 | 50.5% (505/1000) | 75.8% (47/62) | 11.8% (118/1000) | 2.2% (4/180) | 5.4% |
 | 0.86 | 49.2% (492/1000) | 75.8% (47/62) | 11.0% (110/1000) | 2.2% (4/180) | 5.1% |
 | 0.87 | 47.8% (478/1000) | 75.8% (47/62) | 9.7% (97/1000) | 2.2% (4/180) | 4.5% |
-| 0.88 (chosen) | 45.5% (455/1000) | 72.6% (45/62) | 9.2% (92/1000) | 1.7% (3/180) | 4.2% |
+| 0.88 (rule pick) | 45.5% (455/1000) | 72.6% (45/62) | 9.2% (92/1000) | 1.7% (3/180) | 4.2% |
 | 0.89 | 42.7% (427/1000) | 67.7% (42/62) | 8.9% (89/1000) | 1.7% (3/180) | 4.1% |
 | 0.90 | 39.8% (398/1000) | 62.9% (39/62) | 8.2% (82/1000) | 1.1% (2/180) | 3.8% |
 | 0.91 | 37.4% (374/1000) | 58.1% (36/62) | 7.0% (70/1000) | 1.1% (2/180) | 3.2% |
@@ -91,7 +91,7 @@ Calls: 594 pairs in the window; verdicts different 540, same 51, timeout 3. Late
 
 200 requests, one at a time, client-side latency per `X-Cache` (0 shed and retried, 0 errors). AT-7 passes: MISS p95 / HIT-L2 p95 = 19.0x (needs ≥ 10x). Primary model gemma2:2b on Ollama 0.40.17, tenant threshold 0.90; 13th Gen Intel(R) Core(TM) i7-1355U, 5.8 GiB, Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43. MISS-FALLBACK (if any) is a miss the fallback model answered: never cached, and not counted as MISS. Misses include the model's answer; hits include the embedding (L2) and Redis (L1). Reproduce: `make bench` (docs/evaluation.md §4).
 
-## 7. Chosen threshold
+## 7. Threshold: rule pick 0.88, adopted 0.90
 
 Rule (evaluation.md §3): the highest QQP-duplicate hit rate whose near-miss wrong-hit rate is at most 2% with the guard on. **Result: 0.88**: QQP duplicates 45.5%, paraphrases 72.6%, near-misses wrong 1.7% (3/180), wrong hits 4.2% of eligible requests.
 
@@ -99,7 +99,7 @@ Margin: one step lower (0.87) the near-miss rate is 2.2%, over the limit. The cu
 
 **Adopted default: 0.90** (owner decision, ADR-007): it keeps a margin below the 2% limit. A tenant can lower its own threshold.
 
-## 8. Known failures at 0.88
+## 8. Known failures at the rule pick (0.88)
 
 Near-misses served the cached answer (wrong hits):
 
