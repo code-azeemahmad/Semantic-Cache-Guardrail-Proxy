@@ -92,7 +92,7 @@ groups:
             params:
             - 0.05
   - uid: gateway-queue-full
-    title: Model queue full for 2 min
+    title: Model queue refusing requests for 2 min
     condition: C
     for: 2m
     noDataState: OK
@@ -100,8 +100,8 @@ groups:
     labels:
       severity: warning
     annotations:
-      summary: 'The model queue has been at MAX_QUEUE for 2 minutes: new requests are shed with 503'
-      description: queue_depth equals queue_capacity (MAX_QUEUE); every request beyond it gets 503 overloaded.
+      summary: 'Requests have been refused for a full model queue for 2 minutes (503 overloaded)'
+      description: admission_rejected_total{reason=queue_full|queue_full_early} kept rising. With MAX_QUEUE 2 (ADR-020) a full queue alone is ordinary load, so the alert watches refusals instead of queue depth.
       runbook: docs/runbook.md section 3 (Alerts and responses)
     dashboardUid: gateway-overview
     data:
@@ -112,7 +112,7 @@ groups:
       datasourceUid: prometheus
       model:
         refId: A
-        expr: max(queue_depth) / max(queue_capacity)
+        expr: sum(rate(admission_rejected_total{reason=~"queue_full|queue_full_early"}[1m]))
         instant: true
         intervalMs: 1000
         maxDataPoints: 43200
@@ -129,7 +129,7 @@ groups:
         - evaluator:
             type: gt
             params:
-            - 0.999
+            - 0
   - uid: gateway-ratelimit-degraded
     title: Rate limits in memory (Redis down)
     condition: C

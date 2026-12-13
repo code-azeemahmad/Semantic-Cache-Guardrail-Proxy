@@ -76,6 +76,16 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 
 ## Log
 
+### 2026-12-13 (ADR-020 reliability review fixes)
+
+- `reliability-reviewer` on ADR-020: **FAIL**, 1 high, 3 medium, 4 low. Fixed test-first on `feat/t9-shorter-queue`:
+  - **High:** the 5 s arming window could lapse during an event-loop stall (7–10 s stalls measured in T9.2) while the queue was still full, letting the buffered backlog through auth at once. It now arms on a step-9 queue-full refusal and stays armed until an early check finds room, with no timer; the injected clock and `SUSTAINED_OVERLOAD_WINDOW_S` are gone. ADR-020 records the revision.
+  - **Arming is visible:** `admission_overload_started` is logged once per overload.
+  - **Tests:** stays armed while full; disarms on room; re-arms; a queue timeout or a cancelled waiter does not arm; arming is logged once. The Phase 6 exit test now also sends a bad key after the burst and gets 503 before auth, so the refusal before auth is covered end to end (refusals 219–289 ms, pass).
+  - **Scope of the 12 s bound** (ADR-020, FM-7): it holds only with the cache bypassed or a fast L2, no verifier, a PII scan that does not wait, and short answers. FM-10b notes that the PII wait adds to the queue wait.
+  - **Alert:** `gateway-queue-full` now fires on `rate(admission_rejected_total{reason=~"queue_full|queue_full_early"}) > 0` for 2 min; with 2 places, a full queue alone is ordinary load. Updated in design, deployment and runbook.
+  - **Stale 16/10 text** fixed in `overload.js`, `testing.md` and `design.md`; FM-7's "within 1 s" now covers queue-full refusals only (a queue timeout arrives after 6 s).
+
 ### 2026-12-13 (T9.2, fourth run after the owner's restart: AT-6 fail)
 
 - The restart did not reach WSL (the VM had been up 19 h; 2.7 GB of swap still in use). Loading the models took 94 s (`gemma2:2b`) and 52 s (`qwen2.5:0.5b`); once they were resident, 139 MB was free. The memory scenario ran with a one-off `METRICS_TOKEN` passed to `make dev` and to k6 as an environment variable (`.env` not read).
@@ -99,7 +109,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
   - Independently, the queue defaults allow waits plus generation beyond 12 s.
 - ADR-020 accepted with ADR-018 narrowed to sustained overload, both implemented test-first:
   - defaults `MAX_QUEUE` 2 and `QUEUE_TIMEOUT_S` 6;
-  - the early refusal fires only while the queue is full and a request was refused at step 9 for a full queue within `SUSTAINED_OVERLOAD_WINDOW_S` (5 s, injected clock in tests). Early refusals do not re-arm it.
+  - the early refusal fires only while the queue is full and a request was refused at step 9 for a full queue. The first version used a 5 s window; see the review entry below.
   - New tests: a full queue alone still checks the key (401) and serves another tenant's L1 hit; under sustained overload both are refused before auth; the window lapses; early refusals do not keep it armed.
   - The AT-8 test pins `max_queue` to its 50-request burst; the Phase 6 exit test expects 3 served / 27 shed.
   - Unit 2,096 passed; lint and mypy clean. Integration: AT-8 and Phase 6 exit 6/7 at first. The Phase 6 shed test saw all 27 refusals at 1.18–1.30 s (limit 1 s), but it had run in parallel with the full unit suite. Rerun alone, back to back: pre-ADR-018 code (`b97d753`, limits 1/2) 302–379 ms, current code **251–346 ms**, pass. So it was CPU contention from my own parallel run, not a regression.

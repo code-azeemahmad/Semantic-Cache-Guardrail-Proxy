@@ -19,7 +19,7 @@
 //   THINK_S        default 1: mean pause after each response, jittered ±25%
 //   STREAM_RATIO   default 0.3
 //   MAX_TOKENS     default 8: a served request must finish soon after it leaves the queue, or a
-//                  request admitted near the end of its 10 s wait could pass 12 s on CPU
+//                  request admitted near the end of its 6 s wait (QUEUE_TIMEOUT_S) could pass 12 s
 //   MAX_LATENCY_MS default 12000; FAST_MS default 1000
 //   METRICS_TOKEN  optional: scrape /metrics for process_resident_memory_bytes every MEM_EVERY_S
 //                  (default 10) and fail if RSS during the hold grows more than MEM_GROWTH_MB
