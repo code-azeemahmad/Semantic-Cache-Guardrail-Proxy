@@ -3,6 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-12-13
 - **Phase:** 9
+- **Note:** written before [ADR-020](ADR-020-shorter-model-queue.md) (`MAX_QUEUE` 2): the share below would be 1 place per tenant, and ADR-018 now fires only under sustained overload. Revisit both points before deciding.
 - **Amends:** [ADR-018](ADR-018-refuse-before-auth-when-queue-full.md) (who can make the queue full)
 
 ## Context

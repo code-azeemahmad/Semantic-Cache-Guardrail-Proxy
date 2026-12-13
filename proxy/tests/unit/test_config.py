@@ -19,8 +19,8 @@ def test_defaults_match_design_tunables() -> None:
     settings = make()
 
     assert settings.max_inflight == 1
-    assert settings.max_queue == 16
-    assert settings.queue_timeout_s == 10
+    assert settings.max_queue == 2  # ADR-020
+    assert settings.queue_timeout_s == 6  # ADR-020
     assert settings.ttft_timeout_s == 20
     assert settings.total_timeout_s == 120
     assert settings.l2_timeout_ms == 250
@@ -172,7 +172,7 @@ def test_blank_values_from_copied_env_example_fall_back_to_defaults(
 
     assert settings.env == "dev"
     assert settings.max_inflight == 1
-    assert settings.queue_timeout_s == 10
+    assert settings.queue_timeout_s == 6  # ADR-020
     assert settings.log_prompts is False
     assert settings.primary_model == "gemma2:2b"
 

@@ -9,13 +9,18 @@ most `queue_timeout_s`. A caller that finds the queue full, or waits too long, g
 guards (the release is idempotent). A caller cancelled while waiting leaves the queue and
 never holds a slot. Waiters are served in arrival order.
 
-`refuse_when_full()` is the cheap check that runs before authentication (ADR-018): while every
-slot and every waiting place is taken, a chat request is refused at once, so shed traffic does
-not pay for auth, rate limiting and guardrails on the event loop.
+`refuse_when_full()` is the cheap check that runs before authentication (ADR-018), narrowed to
+sustained overload (ADR-020): a chat request is refused at once only while every slot and
+waiting place is taken *and* a caller was refused at the queue itself (step 9, queue full)
+within the last `SUSTAINED_OVERLOAD_WINDOW_S`. A short spike that only fills the queue never
+arms it, so cache hits and auth work as usual; in a flood, shed traffic stops paying for auth,
+rate limiting and guardrails on the event loop. Early refusals do not re-arm it: when the
+window lapses, the next caller that finds the queue full at step 9 does.
 """
 
 import asyncio
 import time
+from collections.abc import Callable
 from types import TracebackType
 from typing import Self
 
@@ -27,6 +32,9 @@ from gateway.metrics import prom
 logger = structlog.get_logger(__name__)
 
 ADMISSION_RETRY_AFTER_S = 5
+# How long a refusal at the queue (step 9) keeps the early refusal armed (ADR-020): about one
+# model call (miss p95 5.5 s), so a flood keeps it armed and a lone spike does not.
+SUSTAINED_OVERLOAD_WINDOW_S = 5.0
 
 
 class Slot:
@@ -53,9 +61,17 @@ class Slot:
 
 
 class AdmissionLimiter:
-    def __init__(self, max_inflight: int, max_queue: int, queue_timeout_s: float) -> None:
+    def __init__(
+        self,
+        max_inflight: int,
+        max_queue: int,
+        queue_timeout_s: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         if max_inflight < 1 or max_queue < 1 or queue_timeout_s <= 0:
             raise ValueError("limits must be positive")
+        self._clock = clock
+        self._last_full_refusal: float | None = None
         self._max_queue = max_queue
         self._queue_timeout_s = queue_timeout_s
         self._semaphore = asyncio.Semaphore(max_inflight)
@@ -81,10 +97,16 @@ class AdmissionLimiter:
         """True while a new caller would be refused at once: no free slot, no waiting place."""
         return self._semaphore.locked() and self._waiting >= self._max_queue
 
+    @property
+    def sustained_overload(self) -> bool:
+        """A caller was refused at the queue (step 9) within the window (ADR-020)."""
+        last = self._last_full_refusal
+        return last is not None and self._clock() - last < SUSTAINED_OVERLOAD_WINDOW_S
+
     def refuse_when_full(self) -> None:
-        """Raise 503 `overloaded` if the queue is full (ADR-018); otherwise do nothing.
-        Reads the counters only: no await, nothing reserved."""
-        if self.queue_full:
+        """Raise 503 `overloaded` if the queue is full under sustained overload (ADR-018,
+        ADR-020); otherwise do nothing. Reads the counters only: no await, nothing reserved."""
+        if self.queue_full and self.sustained_overload:
             raise self._reject("queue_full_early")
 
     def _reject(self, reason: str) -> OverloadedError:
@@ -106,6 +128,7 @@ class AdmissionLimiter:
             prom.record_queue_wait(0.0)
             return self._take()
         if self._waiting >= self._max_queue:
+            self._last_full_refusal = self._clock()
             raise self._reject("queue_full")
         self._waiting += 1
         queued_at = time.perf_counter()

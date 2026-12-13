@@ -53,7 +53,7 @@ Per-phase work breakdown with exit criteria ("done when"). Task IDs (`T<phase>.<
 ## Phase 6: Reliability and output checks, MVP (2 days)
 
 - Breaker state machine with injected clock; router with fallback retry only before the first chunk.
-- `asyncio.Semaphore(MAX_INFLIGHT=1)`, bounded queue `MAX_QUEUE=16`, `QUEUE_TIMEOUT_S=10`; TTFT and total timeouts.
+- `asyncio.Semaphore(MAX_INFLIGHT=1)`, bounded queue `MAX_QUEUE=16`, `QUEUE_TIMEOUT_S=10` (lowered to 2 and 6 by ADR-020 in Phase 9); TTFT and total timeouts.
 - Output checks (PII, empty, refusal); `output_mode` (DA-3).
 - Embedding, Qdrant, Redis failure paths per [failure-modes.md](failure-modes.md); `/readyz`.
 - **Done when:** every breaker transition is unit-tested; mock primary 500 → fallback → back after cooldown; 30 concurrent with limits 1/16 → 17 served, 13 quickly rejected; real Ollama with a nonexistent primary routes to qwen2.5:0.5b. **Tag v0.1.0.**

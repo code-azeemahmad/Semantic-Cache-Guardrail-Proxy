@@ -7,7 +7,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from gateway.api.errors import OverloadedError
-from gateway.providers.concurrency import AdmissionLimiter, Slot
+from gateway.providers.concurrency import SUSTAINED_OVERLOAD_WINDOW_S, AdmissionLimiter, Slot
 
 
 def limiter(inflight: int = 2, queue: int = 16, timeout_s: float = 10.0) -> AdmissionLimiter:
@@ -184,13 +184,41 @@ class TestRefuseWhenFull:
             waiter.cancel()
         await asyncio.gather(*waiters, return_exceptions=True)
 
-    async def test_refuse_when_full_raises_overloaded_and_logs_the_early_reason(self) -> None:
-        from structlog.testing import capture_logs
-
-        gate = limiter(inflight=1, queue=1)
+    async def full(self, clock: "Clock") -> tuple[AdmissionLimiter, Slot, asyncio.Future[Slot]]:
+        """One slot busy and the one waiting place taken (max_inflight=1, max_queue=1)."""
+        gate = AdmissionLimiter(max_inflight=1, max_queue=1, queue_timeout_s=10.0, clock=clock)
         slot = await gate.acquire()
         waiter = asyncio.ensure_future(gate.acquire())
         await settle()
+        assert gate.queue_full
+        return gate, slot, waiter
+
+    async def overloaded(
+        self, clock: "Clock"
+    ) -> tuple[AdmissionLimiter, Slot, asyncio.Future[Slot]]:
+        """Full, and one more caller already refused at the queue itself (step 9): sustained."""
+        gate, slot, waiter = await self.full(clock)
+        with pytest.raises(OverloadedError):
+            await gate.acquire()
+        return gate, slot, waiter
+
+    @staticmethod
+    async def drain(slot: Slot, waiter: asyncio.Future[Slot]) -> None:
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)
+        slot.release()
+
+    async def test_a_full_queue_alone_is_not_refused_early(self) -> None:
+        # ADR-020: a short spike that only fills the queue (3 places) must not turn every
+        # tenant's cache hits into 503s; only sustained overload does
+        gate, slot, waiter = await self.full(Clock())
+        gate.refuse_when_full()
+        await self.drain(slot, waiter)
+
+    async def test_after_a_refusal_at_the_queue_a_full_queue_is_refused_early(self) -> None:
+        from structlog.testing import capture_logs
+
+        gate, slot, waiter = await self.overloaded(Clock())
         with capture_logs() as logs, pytest.raises(OverloadedError) as raised:
             gate.refuse_when_full()
         assert raised.value.retry_after_s >= 1
@@ -199,9 +227,45 @@ class TestRefuseWhenFull:
             "admission_reason": "queue_full_early",
         }.items() <= logs[0].items()
         assert (gate.inflight, gate.waiting) == (1, 1)  # refusing changes nothing
+        await self.drain(slot, waiter)
+
+    async def test_the_early_refusal_lapses_after_the_window(self) -> None:
+        clock = Clock()
+        gate, slot, waiter = await self.overloaded(clock)
+        clock.now += SUSTAINED_OVERLOAD_WINDOW_S - 0.1
+        with pytest.raises(OverloadedError):
+            gate.refuse_when_full()
+        clock.now += 0.2
+        gate.refuse_when_full()  # no refusal at the queue for a whole window: lapsed
+        await self.drain(slot, waiter)
+
+    async def test_early_refusals_do_not_keep_it_armed(self) -> None:
+        # only a refusal at the queue (a request that got past auth and found no place) re-arms
+        # it; otherwise a flood would stay refused before auth forever
+        clock = Clock()
+        gate, slot, waiter = await self.overloaded(clock)
+        clock.now += SUSTAINED_OVERLOAD_WINDOW_S - 1
+        with pytest.raises(OverloadedError):
+            gate.refuse_when_full()
+        clock.now += 1.1
+        gate.refuse_when_full()
+        await self.drain(slot, waiter)
+
+    async def test_while_armed_a_queue_with_room_is_not_refused(self) -> None:
+        gate, slot, waiter = await self.overloaded(Clock())
         waiter.cancel()
         await asyncio.gather(waiter, return_exceptions=True)
+        assert not gate.queue_full
+        gate.refuse_when_full()
         slot.release()
 
     def test_refuse_when_full_with_room_does_nothing(self) -> None:
         limiter(inflight=1, queue=1).refuse_when_full()
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now

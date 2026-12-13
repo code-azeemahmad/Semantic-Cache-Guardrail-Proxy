@@ -1,6 +1,6 @@
 # ADR-018: Refuse chat requests before authentication while the admission queue is full
 
-- **Status:** Accepted (owner's choice, 2026-12-13)
+- **Status:** Accepted (owner's choice, 2026-12-13); narrowed to sustained overload by [ADR-020](ADR-020-shorter-model-queue.md)
 - **Date:** 2026-12-13
 - **Phase:** 9
 
