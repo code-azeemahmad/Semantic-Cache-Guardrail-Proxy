@@ -108,7 +108,7 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 
 ## Phase 9: Failure and load tests (1 d)
 
-- [ ] T9.1 `tests/e2e/test_failures.py` (Qdrant/Redis stop-start, invalid primary)
+- [x] T9.1 `tests/e2e/test_failures.py` (Qdrant/Redis stop-start, invalid primary)
 - [ ] T9.2 `loadtest/overload.js` (ramp to 50 VUs)
 - [ ] T9.3 Record AT-1..AT-10 results + screenshots in failure-modes.md
 - [ ] T9.4 **(exit)** All ten acceptance tests pass

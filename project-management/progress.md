@@ -7,9 +7,9 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | Field | Value |
 | --- | --- |
 | Current phase | Phase 9: Failure and load tests (Phase 8 exit passed 2026-12-13) |
-| Next task | T9.1 `tests/e2e/test_failures.py` |
+| Next task | T9.2 `loadtest/overload.js` |
 | Last release | v0.1.0 (2026-12-11, annotated tag); `main` fast-forwarded through T7.9 and pushed with the tag on 2026-12-12 |
-| Blockers | None. Resolved 2026-12-13: `.env` created by the owner for T8.4. Earlier: Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
+| Blockers | None. Resolved 2026-12-13 (T9.1): `gemma2:2b` had slowed to 10–11 s per token (Windows host side); back to ~0.15 s per token after the owner restarted Windows. Earlier: none. Resolved 2026-12-13: `.env` created by the owner for T8.4. Earlier: Resolved 2026-12-12: ADR-016 supersedes ADR-002; `make` installed (GNU Make 4.4.1; lint, typecheck, test verified). Memory resolved in T7.7: WSL2 VM raised to ~5.8 GiB + 4 GB swap, `vm.swappiness=10` |
 | Open decisions | OD-1 … OD-7, OD-9, OD-10 ([docs/decisions/README.md](../docs/decisions/README.md#open-decisions)); OD-12 (raised in T3.8): a stuck-PII-worker threshold independent of the queue wait (would amend ADR-010); OD-13 (raised in T8.4): raise `L2_TIMEOUT_MS`? (would amend ADR-015). Decided 2026-12-13: default threshold stays 0.90 (ADR-007). Decided 2026-12-12: OD-8 Discord, OD-11 serve stale (ADR-017), unset `temperature` stays ineligible, 256 KB body cap enforced (413) |
 
 ## Phase tracker
@@ -25,7 +25,7 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 6 Reliability (v0.1.0) | Done | 2026-12-11 | 2026-12-11 | Mock 500 → fallback → open → recovery; 30 concurrent → 17 served / 13 shed (slowest rejection 0.30–0.45 s); missing primary on real Ollama → qwen2.5:0.5b; tagged v0.1.0 |
 | 7 Observability | Exit passed | 2026-12-11 | 2026-12-12 | k6, `/admin/stats` and Prometheus counters agree exactly (Grafana range stats within `increase()` edge loss); Postgres killed 94 s: hits not slower, 0 log rows lost; auth survives an outage only until cache entries expire (<= 5 min; lifted to 1 h by ADR-017, 2026-12-12); Grafana memory fixed |
 | 8 Evaluation | Exit passed | 2026-12-12 | 2026-12-13 | Seeded dataset (20261212); sweep with guard negation/antonym fix; **0.90 adopted** (ADR-007; rule pick 0.88): QQP dup 39.8%, paraphrases 62.9%, near-miss 1.1% (2/180); latency AT-7 19.0x; reproducible from scratch; OD-13 opened |
-| 9 Failure and load | Not started | | | |
+| 9 Failure and load | In progress | 2026-12-13 | | T9.1 done (owner accepted the host stall as a laptop limit): drills pass on real Ollama: AT-1 breaker open after 10, L2 back 29 s after Qdrant start, Redis back 41 s after start; a second run 3/4 (host stall) |
 | 10 Deploy (v1.0.0) | Not started | | | |
 | 11 Admin UI (v1.1.0) | Not started | | | |
 
@@ -75,6 +75,17 @@ Updated at the end of every task. Newest entry first. Record measured numbers he
 | 2026-12-12 | 300 KB chat body, declared and chunked | 413 `request_too_large` (OpenAI shape, request id) both ways | 413 | 42d03b0 |
 
 ## Log
+
+### 2026-12-13 (T9.1)
+
+- `proxy/tests/e2e/test_failures.py`: four drills on real Ollama (`gemma2:2b`, `qwen2.5:0.5b`, `nomic-embed-text`) with throwaway Postgres, Redis and Qdrant containers (Redis and Qdrant on fixed host ports so they come back at the same address). All four pass, 12.6 min.
+- AT-1 / FM-4: missing primary (`e2e-t91-primary`): every answer from the fallback, breaker open after **10** requests; after the alias was created and the 5 s test cooldown passed, 3 of 3 answered by the primary, breaker closed.
+- AT-2 / FM-1: Qdrant stopped: cached prompt `HIT-L1`, new prompts 200 `MISS`, `/readyz` `qdrant: degraded`; MISS median 2,237 ms up / 1,347 ms down (generation noise, not an L2 cost); L2 back **29 s** after start (`L2_RETRY_S` 30 s), no restart.
+- AT-10 / FM-2: Redis stopped: known key authenticated from Postgres, answers 200, burst 10 halved to 5 admitted then 429 `rate_limited` + `Retry-After`; `HIT-L1` and Redis limits back **41 s** after start, no restart.
+- FM-14: gateway pointed at a closed port: cached answer served, uncached 503 `upstream_unavailable` + `Retry-After`.
+- Findings while getting it green (no gateway change): with ~600 MB free and 1.1 GB swapped, a model left idle is paged out, so the first call after a switch is slow (embed 3.2 s, then 0.2 s; `gemma2:2b` prompt 24.6 s, then 1.2 s). A timed-out L2 lookup stores no vector (FM-9), and an output PII scan past 300 ms skips the cache write (FM-10), both as designed. The drills therefore raise `L2_TIMEOUT_MS`, `TTFT_TIMEOUT_S` and `GUARD_TIMEOUT_MS` and seed until both layers hold the entry. Ollama loads an alias as a separate model; loading it beside the primary exhausted memory, so the AT-1 drill unloads the primary first.
+- Second full run: 3 of 4. The Qdrant drill failed in its recovery loop: L2 returned on schedule, then one `gemma2:2b` request had no first token for over 90 s (gateway `upstream_timeout`, fallback, client timeout at 120 s); the same run's alias load took 4 min 40 s. A memory stall on this host (WSL2 VM ~5.8 GiB, ~600 MB free with three models, two spaCy copies and three containers), not a gateway fault. Owner accepted T9.1 as passed with this recorded as a limit of the laptop (7.5 GB host, 6 GB to WSL2; more for WSL2 would only move the paging to Windows, dev-environment.md §6). Second run: Redis back in 4 s; AT-1 breaker open after 10 again.
+- Earlier attempt the same day: `gemma2:2b` at 10–11 s per token (Windows host side; fixed by a Windows restart).
 
 ### 2026-12-13 (T8.6, Phase 8 exit: pass)
 - **Near-miss wrong hits ≤ 2% at the adopted threshold:** 1.1% (2/180) at 0.90, guard on, verifier off (AT-9 pass).
