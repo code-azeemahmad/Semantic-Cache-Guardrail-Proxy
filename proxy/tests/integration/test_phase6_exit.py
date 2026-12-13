@@ -150,6 +150,14 @@ async def test_thirty_concurrent_requests_fill_the_slot_and_queue_and_shed_the_r
 
     burst = asyncio.gather(*(timed(i) for i in range(CONCURRENT)))
     await asyncio.wait_for(all_rejected.wait(), GATE_WAIT_S)
+    # The burst passed the early check before anyone reached the queue; its refusals at the
+    # queue armed it (ADR-020), so with the queue still full the next request is refused
+    # before its key is checked: a bad key gets 503, not 401.
+    early = await stack.http.post(
+        "/v1/chat/completions",
+        json=chat("one more", cache="bypass"),
+        headers={"Authorization": "Bearer sk-not-a-real-key"},
+    )
     gate.set()
     results = await burst
 
@@ -168,6 +176,8 @@ async def test_thirty_concurrent_requests_fill_the_slot_and_queue_and_shed_the_r
         assert int(response.headers["retry-after"]) >= 1
         assert seconds < REJECT_WITHIN_S
     assert len(stack.mock.chat_requests) == 1 + SERVED  # warm-up + served; shed never sent
+    assert early.status_code == 503
+    assert early.json()["error"]["code"] == "overloaded"
 
 
 # --- 3. Real Ollama, nonexistent primary → qwen2.5:0.5b ---------------------------------

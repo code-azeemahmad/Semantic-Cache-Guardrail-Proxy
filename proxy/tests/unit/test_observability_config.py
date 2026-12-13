@@ -233,7 +233,7 @@ def test_grafana_takes_its_password_from_env_and_disables_anonymous_access() -> 
 EXPECTED_ALERTS = {
     "gateway-breaker-not-closed": ("2m", "gt", 0),
     "gateway-5xx-ratio": ("5m", "gt", 0.05),
-    "gateway-queue-full": ("2m", "gt", 0.999),
+    "gateway-queue-full": ("2m", "gt", 0),  # queue-full refusals per second (ADR-020)
     "gateway-ratelimit-degraded": ("0s", "gt", 0),
     "gateway-not-scraped": ("1m", "lt", 1),
 }
