@@ -109,9 +109,9 @@ Legend: `[ ]` open · `[~]` in progress · `[x]` done · **(exit)** = phase exit
 ## Phase 9: Failure and load tests (1 d)
 
 - [x] T9.1 `tests/e2e/test_failures.py` (Qdrant/Redis stop-start, invalid primary)
-- [ ] T9.2 `loadtest/overload.js` (ramp to 50 VUs)
-- [ ] T9.3 Record AT-1..AT-10 results + screenshots in failure-modes.md
-- [ ] T9.4 **(exit)** All ten acceptance tests pass
+- [x] T9.2 `loadtest/overload.js` (ramp to 50 VUs). AT-6 accepted as host-limited (owner, 2026-12-13): refusals within 1 s with `Retry-After` and flat memory pass; "no request > 12 s" is not measurable on the laptop (model starved by memory)
+- [x] T9.3 Record AT-1..AT-10 results + screenshots in failure-modes.md (2026-12-13: §4 table, AT-4 store test, Grafana steady run in §4.1)
+- [x] T9.4 **(exit)** All ten acceptance tests pass (2026-12-13; AT-6 counted as a pass, host-limited, owner's decision)
 
 ## Phase 10: Deployment, hardening, docs (1.5 d)
 

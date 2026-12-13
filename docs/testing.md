@@ -76,12 +76,12 @@ Results (numbers, screenshots) are recorded in [failure-modes.md](failure-modes.
 | --- | --- | --- | --- |
 | AT-1 | Primary model fails | Breaker opens within 20 requests; answers from `FALLBACK_MODEL` (qwen2.5:0.5b); traffic returns to primary after recovery | integration + e2e |
 | AT-2 | Qdrant stopped | All requests succeed with MISS or HIT-L1; added p95 < 300 ms | integration `test_phase5_isolation.py` (T5.6); e2e `test_failures.py` |
-| AT-3 | Tenant isolation | Tenant B never gets tenant A's answer on L1 or L2 over 100 randomized prompts | integration (CI) |
-| AT-4 | PII handling | Model receives placeholders; Redis, Qdrant, Postgres and logs contain no raw values | integration (CI) |
-| AT-5 | Interrupted stream | Upstream closed within 1 s; nothing written to L1 or L2 | integration (CI) |
+| AT-3 | Tenant isolation | Tenant B never gets tenant A's answer on L1 or L2 over 100 randomized prompts | integration (`make test-int`, local: CI runs only `make test`) |
+| AT-4 | PII handling | Model receives placeholders; Redis, Qdrant, Postgres and logs contain no raw values | unit log scan (`test_pii_never_logged.py`, CI) + integration store scan (`test_at4_pii_stores.py`, local) |
+| AT-5 | Interrupted stream | Upstream closed within 1 s; nothing written to L1 or L2 | unit (`test_disconnect.py`, CI) + integration (`test_phase4_exit.py`, local) |
 | AT-6 | Overload | k6 at 50 VUs: excess gets 429/503 + `Retry-After` within 1 s; no request > 12 s; memory flat | `loadtest/overload.js` |
 | AT-7 | Latency | p50/p95 for HIT-L1, HIT-L2, MISS from 200 requests; L2 hit p95 ≥ 10x faster than miss p95 | `eval/latency_bench.py` |
-| AT-8 | Rate limit correctness | 50 parallel requests, burst 10 → exactly 10 successes, every run | integration (CI) |
+| AT-8 | Rate limit correctness | 50 parallel requests, burst 10 → exactly 10 successes, every run | integration (`make test-int`, local: CI runs only `make test`) |
 | AT-9 | Near-miss protection | Wrong-hit ≤ 2% on near-misses at chosen threshold | `eval/sweep.py` |
 | AT-10 | Redis stopped | Served under degraded limits; recovery without restart | e2e `test_failures.py` |
 
